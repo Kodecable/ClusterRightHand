@@ -5,11 +5,11 @@ import type { SessionEvent } from "../runtime-core.ts";
  * stopped rather than advanced. Today there is one: the `task_failed` a parked task's stop reports, so the
  * WebUI's banner tells the owner why the run ended (doc/design/agent-runtime.md "Session state").
  *
- * Memory only, like the Harness's own failure events: a client that connects after the event sees the run
- * ended and is told nothing more. Nothing durable records it, deliberately: the stop runs while the storage
- * that would carry the record is the thing that keeps failing.
+ * The most recent signals are kept in memory so a client whose durable watch closed can receive the
+ * reason after reconnecting. New input clears the previous run's signal.
  */
 export class SessionSignals {
+	readonly #recent = new Map<string, SessionEvent>();
 	readonly #listeners = new Map<string, Set<(event: SessionEvent) => void>>();
 
 	/** Adds a listener for the session's stream; the returned function removes it. */
@@ -23,8 +23,22 @@ export class SessionSignals {
 		};
 	}
 
-	/** Sends one event to every stream open on the session right now. */
+	latest(sessionId: string): SessionEvent | undefined {
+		return this.#recent.get(sessionId);
+	}
+
+	clear(sessionId: string): void {
+		this.#recent.delete(sessionId);
+	}
+
+	/** Sends the event to live streams and keeps a bounded history for reconnects. */
 	publish(sessionId: string, event: SessionEvent): void {
+		this.#recent.delete(sessionId);
+		this.#recent.set(sessionId, event);
+		if (this.#recent.size > 128) {
+			const oldest = this.#recent.keys().next().value;
+			if (oldest !== undefined) this.#recent.delete(oldest);
+		}
 		for (const listener of this.#listeners.get(sessionId) ?? []) listener(event);
 	}
 }

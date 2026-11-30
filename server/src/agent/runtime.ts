@@ -5,8 +5,6 @@ import {
 	type Extension,
 	Harness,
 	type Registry,
-	type ReportInfo,
-	type ReportTask,
 	type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { SessionUser } from "../auth/sessions.ts";
@@ -191,8 +189,6 @@ export class AgentRuntime {
 		presets: ModelPresets,
 		registry: Registry<ToolRegistration>,
 		extensions: Map<string, Extension>,
-		/** Filled with the failures the Harness reports while it opens: the runtime cannot handle them yet. */
-		reports: ReportInfo[],
 	): Promise<Harness> {
 		const crh = clusterExtension(options, ref, presets);
 		registry.install(crh);
@@ -215,7 +211,7 @@ export class AgentRuntime {
 						ref.current?.compactionStreamId(providerSessionId) ?? streamSessionId(providerSessionId, "compaction"),
 				),
 				registry,
-				onReport: (_error, info) => reports.push(info),
+				onReport: (error, info) => console.error(`agent runtime: ${info.type}:`, info, error),
 				identity: CLIENT_IDENTITY,
 				settings: {
 					// pi's coding-agent defaults (doc/design/agent-runtime.md "Defaults").
@@ -255,9 +251,8 @@ export class AgentRuntime {
 		await presets.load();
 		const registry = createRegistry();
 		const extensions = new Map<string, Extension>();
-		const reports: ReportInfo[] = [];
 		const runtime = new AgentRuntime(
-			await AgentRuntime.#openHarness(options, ref, presets, registry, extensions, reports),
+			await AgentRuntime.#openHarness(options, ref, presets, registry, extensions),
 			options,
 			presets,
 			registry,
@@ -380,8 +375,9 @@ export class AgentRuntime {
 		options.taskGroups.onChange = approvalChanged;
 		// Resume only now: a resumed run finds the runtime (compaction and tool metering look it up) and the
 		// review hooks above, so it cannot create a marked request nobody reviews.
-		runtime.#harness.resume(); // runs and tool calls the last process left unfinished
 		runtime.#supervise();
+		await runtime.#reconcileParkedTasks(runtime.#harness);
+		runtime.#harness.resume(); // runs and tool calls the last process left unfinished
 		// Durable has resumed the runs; correct every cached session state before requests are accepted.
 		await reconcileSessionStates(runtime.#host);
 		// Waits whose session's run is over (stopped or ended while crhs was down) can never be acted on.
@@ -396,51 +392,80 @@ export class AgentRuntime {
 		await wakePendingAgents(runtime.#host);
 		// Completion notices of jobs that settled while crhs was down reach their owners the same way.
 		await wakePendingJobNotices(runtime.#host);
-		// A task parked while the runtime opened has nobody to end its run yet; do it now (see #handleReports).
-		runtime.#handleReports(reports);
 		return runtime;
 	}
 
 	/**
-	 * What the Harness reported: its failures are non-fatal by design, but a task it parked will never run
-	 * again, and any run waiting for it would wait for ever with nothing to show (doc/design/agent-runtime.md
-	 * "Session state"). Such a run is stopped here, so the owner sees an ended run and can retry, instead of a
-	 * session that looks busy until someone presses Stop.
+	 * pi-durable counts interrupted attempts when the Harness opens. CRH uses fixed Harness settings,
+	 * so its restart limit can be reached only at open or reopen. Inspect persisted state to recover
+	 * tasks parked on earlier opens, which the Harness does not report again. Recheck pi-durable's
+	 * scheduler semantics when upgrading the dependency or enabling dynamic restart limits.
 	 */
-	#handleReports(reports: ReportInfo[]): void {
-		for (const report of reports) {
-			if (report.type === "task_parked") {
-				void this.#stopParkedTask(report.task).catch((err: unknown) => {
-					console.error("agent runtime: stopping the session of a parked task failed:", err);
-				});
-				continue;
+	async #reconcileParkedTasks(harness: Harness): Promise<void> {
+		let inspection: Awaited<ReturnType<Harness["inspect"]>>;
+		try {
+			inspection = await harness.inspect(this.#host.context);
+		} catch (err) {
+			console.error("agent runtime: inspecting parked tasks failed:", err);
+			return;
+		}
+		const attemptedSessions = new Set<string>();
+		for (const { record, state } of inspection.tasks) {
+			if (state.kind !== "blocked" || state.reason !== "restart_limit") continue;
+			// Parking means the Harness exhausted its restart budget. Stop the affected run once per pass
+			// and leave recovery of any committed cancellation to the Harness.
+			try {
+				await this.#stopParkedTask(harness, record, attemptedSessions);
+			} catch (err) {
+				console.error("agent runtime: stopping the session of a parked task failed:", err);
 			}
-			console.error(`agent runtime: ${report.type}: ${JSON.stringify(report)}`);
 		}
 	}
 
-	/** Ends the run of the session whose conversation owns a task the Harness has given up on. */
-	async #stopParkedTask(task: ReportTask): Promise<void> {
+	async #stopParkedTask(
+		harness: Harness,
+		task: Awaited<ReturnType<Harness["inspect"]>>["tasks"][number]["record"],
+		attemptedSessions: Set<string>,
+	): Promise<void> {
 		const row = await this.#host.db
 			.selectFrom("sessions")
 			.select("id")
 			.where("conversation_id", "=", String(task.conversationId))
 			.executeTakeFirst();
-		if (!row || this.#closing) return;
+		if (this.#closing || this.#harness !== harness) return;
+		const current = await harness.getTask(task.id, this.#host.context);
+		if (
+			!current ||
+			current.state.status === "terminal" ||
+			current.abortRequested ||
+			current.restarts !== task.restarts
+		) {
+			return;
+		}
+		if (!row || task.background) {
+			await harness.abortTask(task.id, this.#host.context);
+			return;
+		}
+		if (attemptedSessions.has(row.id)) return;
+		attemptedSessions.add(row.id);
 		console.error(
 			`agent runtime: task ${task.id} (${task.kind}) was cut off too many times and is parked; ` +
 				`stopping session ${row.id}, whose run cannot finish`,
 		);
-		// The banner says what happened, so the stop does not look like a run that simply went idle.
-		this.#host.signals.publish(row.id, {
-			type: "task_failed",
-			taskId: Number(task.id),
-			kind: task.kind,
-			message:
-				"The agent runtime could not finish this run after restarting it several times, so the run was " +
-				"stopped. Send the message again to retry.",
-		});
-		await abort(this.#host, row.id, undefined, { source: "internal" });
+		const notify = (message: string) =>
+			this.#host.signals.publish(row.id, {
+				type: "task_failed",
+				taskId: Number(task.id),
+				kind: task.kind,
+				message,
+			});
+		try {
+			await abort(this.#host, row.id, undefined, { source: "internal" });
+		} catch (err) {
+			notify("The task was parked after repeated restarts. The server could not finish stopping the run.");
+			throw err;
+		}
+		notify("The run was stopped after repeated restarts. Send the message again to retry.");
 	}
 
 	/** Reopens a Harness that failed; commits are atomic, so the store is consistent and work resumes. */
@@ -450,7 +475,6 @@ export class AgentRuntime {
 			console.error("agent runtime: the Harness failed, reopening:", end.error);
 			for (let attempt = 0; !this.#closing; attempt++) {
 				await new Promise((r) => setTimeout(r, Math.min(30_000, 500 * 2 ** attempt)));
-				const reports: ReportInfo[] = [];
 				try {
 					this.#harness = await AgentRuntime.#openHarness(
 						this.#options,
@@ -458,9 +482,7 @@ export class AgentRuntime {
 						this.modelPresets,
 						this.#registry,
 						this.#extensions,
-						reports,
 					);
-					this.#harness.resume();
 					this.#host.inboxes.clear();
 					this.reopened++;
 				} catch (err) {
@@ -472,6 +494,8 @@ export class AgentRuntime {
 				// armed any more. Correct the states and re-arm the watches exactly as open() does, and end the
 				// waits of the sessions whose run is over: nothing can decide them any more.
 				try {
+					await this.#reconcileParkedTasks(this.#harness);
+					this.#harness.resume();
 					await reconcileSessionStates(this.#host);
 					await endOrphanWaits(this.#host);
 					await this.#options.jobs?.reconcile();
@@ -481,7 +505,6 @@ export class AgentRuntime {
 				} catch (err) {
 					console.error("agent runtime: reconciling after a reopen failed:", err);
 				}
-				this.#handleReports(reports);
 				return;
 			}
 		});
@@ -720,8 +743,13 @@ export class AgentRuntime {
 	 * Streams the session's events: `onEvents` first gets a snapshot event, then batches as commits land.
 	 * Returns a function that stops the stream.
 	 */
-	async watch(sessionId: string, onEvents: (events: SessionEvent[]) => Promise<void> | void, signal?: AbortSignal) {
-		return watch(this.#host, sessionId, onEvents, signal);
+	async watch(
+		sessionId: string,
+		onEvents: (events: SessionEvent[]) => Promise<void> | void,
+		signal?: AbortSignal,
+		onWatchEnded?: () => void,
+	) {
+		return watch(this.#host, sessionId, onEvents, signal, onWatchEnded);
 	}
 
 	/** A page of a session's history for `GET /sessions/:id/entries`, oldest first. */

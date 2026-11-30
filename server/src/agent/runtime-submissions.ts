@@ -288,6 +288,7 @@ async function submitInput(
 	}
 	// The entry's data is a plain JSON object; TypeScript only wants the index signature spelled out.
 	const submission = await conversation.submit(draft as unknown as SubmissionDraft, host.context);
+	host.signals.clear(sessionId);
 	await recordInput(host, sessionId, submission, options.lastUsedFrom);
 	void host.audit?.record({
 		actor: { ...actor, onBehalfOfUserId: row.owner_user_id },

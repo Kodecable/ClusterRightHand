@@ -2,9 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import type { Storage } from "@earendil-works/pi-durable";
+import { Harness, type Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ModelConfig } from "../src/agent/models.ts";
 import { AgentRuntime, type SessionEvent } from "../src/agent/runtime.ts";
 import { Audit } from "../src/audit/audit.ts";
@@ -376,7 +376,21 @@ describe("startup reconciliation", () => {
 	 * A tool call in flight when the Harness fails: its durable task is `running` at that moment. The reopen
 	 * must resume it, or the run never ends and the session shows `running` until someone stops it.
 	 */
-	it("resumes a tool call that was running when the Harness failed", async () => {
+	it.each(["healthy", "unavailable"])("resumes across reopen (inspection %s)", async (inspection) => {
+		const inspect = vi.fn(async () => {
+			throw new Error("parked-task inspection unavailable");
+		});
+		if (inspection === "unavailable") {
+			const openHarness = Harness.open;
+			const openSpy = vi.spyOn(Harness, "open").mockImplementation(async (...args) => {
+				const harness = await openHarness(...args);
+				vi.spyOn(harness, "inspect").mockImplementationOnce(inspect);
+				return harness;
+			});
+			onTestFinished(() => {
+				openSpy.mockRestore();
+			});
+		}
 		const storage = failingStorage();
 		const first = await AgentRuntime.open({
 			callRunner: new CallRunner(),
@@ -428,6 +442,7 @@ describe("startup reconciliation", () => {
 				10_000,
 			);
 			expect(await waitSubmission(first, session.id, submission)).toMatchObject({ status: "done" });
+			expect(inspect).toHaveBeenCalledTimes(inspection === "unavailable" ? 2 : 0);
 		} finally {
 			await first.close();
 		}
@@ -763,7 +778,7 @@ describe("startup reconciliation", () => {
 	 * byte) and the Harness fails on each reopen until the task that keeps writing it is parked. A parked task
 	 * never runs again, so its run is stopped rather than left looking busy for ever.
 	 */
-	it("stops the run whose task the Harness parked", async () => {
+	it.each(["success", "failure"])("reports the outcome of stopping a parked run (%s)", async (outcome) => {
 		const storage = poisonedStorage();
 		const first = await AgentRuntime.open({
 			callRunner: new CallRunner(),
@@ -780,6 +795,15 @@ describe("startup reconciliation", () => {
 				rulePreset: "yolo",
 				title: "a poisoned child answer",
 			});
+			const jobs = first.jobs;
+			if (!jobs) throw new Error("expected a job service");
+			const silenceSessionJobs = jobs.silenceSessionJobs.bind(jobs);
+			if (outcome === "failure") {
+				vi.spyOn(jobs, "silenceSessionJobs").mockImplementation(async (sessionIds) => {
+					if (sessionIds[0] === session.id) throw new Error("job store unavailable");
+					await silenceSessionJobs(sessionIds);
+				});
+			}
 			let releaseChild!: () => void;
 			const childGate = new Promise<void>((resolve) => {
 				releaseChild = resolve;
@@ -799,6 +823,8 @@ describe("startup reconciliation", () => {
 			const stopWatch = await first.watch(session.id, (events) => {
 				seen.push(...events);
 			});
+			const watchEnded = vi.fn();
+			const stopConnection = await first.watch(session.id, () => {}, undefined, watchEnded);
 			try {
 				const submission = await first.submit(session.id, localOwner, "go", "reopen-tool-3");
 				await waitFor("the child session", async () =>
@@ -809,22 +835,131 @@ describe("startup reconciliation", () => {
 				);
 				releaseChild();
 				await waitFor("a reopen", () => (first.reopened > 0 ? true : undefined), 30_000);
-				await waitFor(
-					"idle after the reopens",
-					async () => ((await localRow(session.id)).state === "idle" ? true : undefined),
+				const notice = await waitFor(
+					"parked run outcome",
+					() => seen.find((event) => event.type === "task_failed"),
 					30_000,
 				);
-				// The stopped run leaves its message unanswered; the session is idle and can take a new one.
-				expect(await waitSubmission(first, session.id, submission)).toMatchObject({ status: "unanswered" });
-				// The banner the WebUI shows for `task_failed` explains the stop instead of the run just going idle.
-				expect(
-					seen.some((event) => event.type === "task_failed" && event.message.includes("Send the message again")),
-				).toBe(true);
+				if (outcome === "success") {
+					expect((await localRow(session.id)).state).toBe("idle");
+					expect(await waitSubmission(first, session.id, submission)).toMatchObject({ status: "unanswered" });
+					expect(notice.message).toContain("Send the message again");
+				} else {
+					expect(notice.message).toContain("could not finish stopping the run");
+				}
+				expect(watchEnded).toHaveBeenCalledOnce();
+				const afterReconnect: SessionEvent[] = [];
+				const stopReconnected = await first.watch(session.id, (events) => {
+					afterReconnect.push(...events);
+				});
+				try {
+					expect(afterReconnect[0]?.type).toBe("snapshot");
+					expect(afterReconnect).toContainEqual(notice);
+				} finally {
+					stopReconnected();
+				}
 			} finally {
+				stopConnection();
 				stopWatch();
 			}
 		} finally {
 			await first.close();
+		}
+	});
+
+	/**
+	 * The same incident as a crash: the Harness parked the task and the process died before the run could be
+	 * stopped, so nothing in memory reports it. Parking is durable, so the next open must find it in the stored
+	 * tasks and stop the run before resume() runs anything again.
+	 */
+	it("stops a parked run the last process left behind", async () => {
+		const storage = poisonedStorage();
+		const first = await AgentRuntime.open({
+			callRunner: new CallRunner(),
+			db: localDb,
+			storage: storage.factory,
+			models,
+			cluster: localCluster,
+			taskGroups: localGroups,
+			audit: new Audit(localDb),
+		});
+		let sessionId = "";
+		let submissionId = "";
+		const errors: string[] = [];
+		const log = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			errors.push(args.map(String).join(" "));
+		});
+		try {
+			const session = await first.createSession(localOwner, {
+				model: localModel(),
+				rulePreset: "yolo",
+				title: "parked when the process died",
+			});
+			sessionId = session.id;
+			// The stop fails, which leaves the run in place the way a process that died right after the parking
+			// would: the task is parked in storage and nothing in memory knows the run can never finish.
+			const jobs = first.jobs;
+			if (!jobs) throw new Error("expected a job service");
+			const silenceSessionJobs = jobs.silenceSessionJobs.bind(jobs);
+			vi.spyOn(jobs, "silenceSessionJobs").mockImplementation(async (sessionIds) => {
+				if (sessionIds[0] === session.id) throw new Error("job store unavailable");
+				await silenceSessionJobs(sessionIds);
+			});
+			let releaseChild!: () => void;
+			const childGate = new Promise<void>((resolve) => {
+				releaseChild = resolve;
+			});
+			faux.setResponses([
+				fauxAssistantMessage([fauxToolCall("subagent", { task: "child work" })], { stopReason: "toolUse" }),
+				async () => {
+					await childGate;
+					return fauxAssistantMessage([fauxText("poison\u0000")]);
+				},
+				...Array.from({ length: 8 }, () => fauxAssistantMessage([fauxText("poison\u0000")])),
+				fauxAssistantMessage([fauxText("parent done")]),
+			]);
+			submissionId = await first.submit(session.id, localOwner, "go", "startup-parked");
+			await waitFor("the child session", async () =>
+				(await localDb.selectFrom("sessions").select("id").where("parent_session_id", "=", session.id).execute())
+					.length > 0
+					? true
+					: undefined,
+			);
+			releaseChild();
+			await waitFor("a reopen", () => (first.reopened > 0 ? true : undefined), 30_000);
+			await waitFor(
+				"the failed stop",
+				() => (errors.some((line) => line.includes("stopping the session of a parked task failed")) ? true : undefined),
+				30_000,
+			);
+			expect((await localRow(session.id)).state).toBe("running");
+		} finally {
+			log.mockRestore();
+			await first.close();
+		}
+
+		const second = await open();
+		try {
+			// No signal survived the first process: this notice can only come from the inspection at open.
+			expect(await localRow(sessionId)).toMatchObject({ state: "idle" });
+			const events: SessionEvent[] = [];
+			const stop = await second.watch(sessionId, (batch) => {
+				events.push(...batch);
+			});
+			try {
+				const notice = await waitFor(
+					"the retained notice",
+					() => events.find((event) => event.type === "task_failed"),
+					10_000,
+				);
+				expect(notice.message).toContain("Send the message again");
+			} finally {
+				stop();
+			}
+			// The stopped run leaves its message unanswered, and the session takes the next one.
+			expect(await waitSubmission(second, sessionId, submissionId)).toMatchObject({ status: "unanswered" });
+		} finally {
+			await second.close();
 		}
 	});
 });

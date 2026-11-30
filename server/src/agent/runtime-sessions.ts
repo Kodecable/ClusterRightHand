@@ -915,31 +915,50 @@ export async function watch(
 	sessionId: string,
 	onEvents: (events: SessionEvent[]) => Promise<void> | void,
 	signal?: AbortSignal,
+	onWatchEnded?: () => void,
 ) {
 	const { row, conversation } = await loadConversation(host, sessionId);
 	const context = signal ? withAbortSignal(signal, host.context) : host.context;
 	const stream = await watchEvents(host.harness(), Number(row.conversation_id) as unknown as ConversationId, context);
-	await onEvents([await snapshotEvent(host, conversation, stream.snapshot)]);
-	// The client may have gone while the snapshot was being sent; starting the watch then would throw.
-	if (signal?.aborted) return () => stream.stop();
-	// A stop the runtime performs itself (a parked task) cannot reach the client through a commit: it is a
-	// memory-only event on this stream, like the Harness's own failure events.
-	const unsubscribe = host.signals.subscribe(sessionId, (event) => {
-		void Promise.resolve(onEvents([event])).catch(() => {});
-	});
-	stream.start(async (events) => {
-		// The system prompt and tool schemas come as system messages: large, and nothing a chat UI shows. The
-		// snapshot path filters them out; the live path must not reintroduce them through message_end.
-		const converted = events
-			.filter(isShownEvent)
-			.map(toSessionEvent)
-			.filter((event): event is SessionEvent => event !== null);
-		if (converted.length > 0) await onEvents(converted);
-	});
-	return () => {
-		unsubscribe();
-		stream.stop();
+	let unsubscribe: (() => void) | undefined;
+	const stop = () => {
+		unsubscribe?.();
+		void stream.stop();
 	};
+	if (onWatchEnded) {
+		void stream.closed.then((end) => {
+			if (end.reason !== "stopped" && end.reason !== "cancelled") onWatchEnded();
+		});
+	}
+	try {
+		await onEvents([await snapshotEvent(host, conversation, stream.snapshot)]);
+		if (signal?.aborted) {
+			stop();
+			return stop;
+		}
+		unsubscribe = host.signals.subscribe(sessionId, (event) => {
+			void Promise.resolve()
+				.then(() => onEvents([event]))
+				.catch(() => {});
+		});
+		const recent = host.signals.latest(sessionId);
+		if (recent) await onEvents([recent]);
+		if (signal?.aborted) {
+			stop();
+			return stop;
+		}
+		stream.start(async (events) => {
+			const converted = events
+				.filter(isShownEvent)
+				.map(toSessionEvent)
+				.filter((event): event is SessionEvent => event !== null);
+			if (converted.length > 0) await onEvents(converted);
+		});
+		return stop;
+	} catch (err) {
+		stop();
+		throw err;
+	}
 }
 
 /**

@@ -265,7 +265,7 @@ export function sessionEventRoutes(db: Db, options: SessionEventRoutesOptions) {
 				// Shutdown may have begun between authentication and the stream opening: end it now.
 				if (drain?.shutdown.signal.aborted) stream.abort();
 				if (abort.signal.aborted) return;
-				stop = await runtime.watch(v.session.id, write, abort.signal);
+				stop = await runtime.watch(v.session.id, write, abort.signal, () => stream.abort());
 				// The snapshot is on its way first; a job change from now on reaches this stream. A job of a
 				// subagent belongs to the child's stream, not to its parent's.
 				unsubscribeJobs = options.jobs?.onChanged((job) => {
