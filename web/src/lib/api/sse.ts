@@ -112,6 +112,7 @@ export function subscribeSse({
 	if (!create) return () => {};
 
 	let source: EventSource | null = null;
+	let generation = 0;
 	let closed = false;
 	let attempts = 0;
 	let everOpened = false;
@@ -165,10 +166,10 @@ export function subscribeSse({
 		if (connected) armIdleTimer();
 	};
 
-	const fail = async (error: unknown) => {
+	const fail = async (error: unknown, failedGeneration: number) => {
 		stopIdleTimer();
 		const status = eventStatus(error) ?? (await statusProbe(url));
-		if (closed) return;
+		if (closed || failedGeneration !== generation) return;
 		if (status === 401) {
 			closed = true;
 			notifyUnauthorized();
@@ -185,10 +186,12 @@ export function subscribeSse({
 	};
 
 	const connect = () => {
-		if (closed) return;
+		if (closed || source !== null) return;
+		const currentGeneration = ++generation;
 		const current = create(url);
 		source = current;
 		current.addEventListener("open", () => {
+			if (closed || source !== current) return;
 			const reconnected = everOpened;
 			everOpened = true;
 			attempts = 0;
@@ -201,13 +204,18 @@ export function subscribeSse({
 			connected = false;
 			current.close();
 			source = null;
-			void fail(error);
+			void fail(error, currentGeneration);
 		});
 		// The heartbeat is what tells a live quiet stream from a dead one. It is not forwarded unless the caller
 		// also asks for it in `events`.
-		current.addEventListener(heartbeat, noteActivity);
+		if (!events.includes(heartbeat)) {
+			current.addEventListener(heartbeat, () => {
+				if (!closed && source === current) noteActivity();
+			});
+		}
 		for (const name of events) {
 			current.addEventListener(name, (event) => {
+				if (closed || source !== current) return;
 				noteActivity();
 				const payload = (event as MessageEvent).data;
 				if (typeof payload !== "string") return;

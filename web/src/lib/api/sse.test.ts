@@ -298,4 +298,18 @@ describe("subscribeSse", () => {
 		window.dispatchEvent(new Event("online"));
 		expect(sources).toHaveLength(2);
 	});
+	test("ignores a failed connection's probe after online opened a replacement", async () => {
+		vi.useFakeTimers();
+		const probe = Promise.withResolvers<number>();
+		const terminal = vi.fn();
+		const sources = setup({ statusProbe: () => probe.promise, onTerminal: terminal });
+		sources[0]?.emit("error", "");
+		window.dispatchEvent(new Event("online"));
+		sources[1]?.emit("open", "");
+		probe.resolve(404);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(sources).toHaveLength(2);
+		expect(sources[1]?.closed).toBe(false);
+		expect(terminal).not.toHaveBeenCalled();
+	});
 });
