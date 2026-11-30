@@ -173,8 +173,10 @@ test("an administrator opens any user's library from the control", async ({ page
 	await expect(page).toHaveURL(/user(%3A|:)alice/);
 });
 
-test("hides the size and updated columns on a narrow screen", async ({ page }) => {
-	await page.setViewportSize({ width: 700, height: 900 });
+test("hides the size and updated columns in a narrow container", async ({ page }) => {
+	// The list decides by its own width (doc/design/webui.md "Shared components"), not by the window: a
+	// 520 px page leaves it less than 600 px, and it drops the detail columns.
+	await page.setViewportSize({ width: 520, height: 900 });
 	await mockApi(page, {
 		state: {
 			libraries: [OPS_LIBRARY, TEAM_LIBRARY],

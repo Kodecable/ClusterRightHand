@@ -184,14 +184,29 @@ describe("FileManager", () => {
 		expect(button.querySelector("svg")).toHaveClass("lucide-pencil-line");
 	});
 
-	test("hides the size and updated columns on a narrow screen", async () => {
-		Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
-		renderManager(makeSource());
-		await screen.findByRole("table");
-		await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Size" })).not.toBeInTheDocument());
-		expect(screen.queryByRole("columnheader", { name: "Updated" })).not.toBeInTheDocument();
-		expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
-		Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+	test("hides the size and updated columns in a narrow container", async () => {
+		// The list measures its own box, not the window: a docked panel is narrow on a wide screen.
+		const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(500);
+		try {
+			renderManager(makeSource());
+			await screen.findByRole("table");
+			await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Size" })).not.toBeInTheDocument());
+			expect(screen.queryByRole("columnheader", { name: "Updated" })).not.toBeInTheDocument();
+			expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
+		} finally {
+			width.mockRestore();
+		}
+	});
+
+	test("keeps the size and updated columns in a wide container", async () => {
+		const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+		try {
+			renderManager(makeSource());
+			expect(await screen.findByRole("columnheader", { name: "Size" })).toBeInTheDocument();
+			expect(screen.getByRole("columnheader", { name: "Updated" })).toBeInTheDocument();
+		} finally {
+			width.mockRestore();
+		}
 	});
 
 	test("moves and deletes a file after confirming", async () => {

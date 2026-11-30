@@ -33,10 +33,15 @@ export function SessionsLayout() {
 			>
 				<SessionList selectedId={params.sessionId} />
 			</aside>
-			{/* One reading column for the session page and the draft page alike (doc/design/webui.md "Session page"). */}
+			{/*
+			 * One reading column for the session page and the draft page alike (doc/design/webui.md "Session page").
+			 * It is a named query container, so a rule inside the session measures the pane rather than the window:
+			 * the tools dock changes this column's width without the viewport moving.
+			 */}
 			<div
+				data-slot="session-pane"
 				className={cn(
-					"min-w-0 flex-1 overflow-hidden [--session-column:52rem]",
+					"@container/session min-w-0 flex-1 overflow-hidden [--session-column:52rem]",
 					openSession ? "block" : "hidden lg:block",
 				)}
 			>

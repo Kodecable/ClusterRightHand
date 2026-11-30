@@ -246,7 +246,10 @@ behaves the same on every page:
   `FileSource` with `list` and `stat`, and optionally `download`, `upload`, `delete`, `rename` and
   `preview`. A missing operation hides its action. Its toolbar (a home icon, the path breadcrumb and
   an actions slot) and its list are exported as `FileToolbar` and `FileList`, so a page supplies its
-  own actions; directories list before files, and a narrow screen hides the size and updated columns.
+  own actions; directories list before files, and a narrow list hides the size and updated columns.
+  "Narrow" is the list's own width, not the window's (`useElementWidth`): the same component sits in a
+  full-page library and in a docked panel beside a session, where the panel narrows without the
+  viewport changing.
   Previews are images only (PNG, JPEG, GIF, WebP up to 20 MiB), loaded when opened; lists show no
   thumbnails. Uploads run through `useUploadQueue` — sequential, with byte progress, speed, time left,
   skip-on-error and cancel — and are shown in `UploadProgressDialog`. **`FilePickerDialog`** is the
@@ -643,6 +646,12 @@ SQLite only titles are searched ([Session content search](#session-content-searc
 The transcript is a virtual list. Older history is loaded when the reader scrolls up, and the reading
 position is corrected explicitly after the new rows are measured, because the virtual list alone
 drifts while rows are measured.
+
+The session pane is a query container (`@container/session`) and code inside it measures the pane, not
+the window: a splitter can narrow the pane while the viewport stays wide (`useElementWidth`, and the
+turn rail's own ResizeObserver). Only device idioms — the navigation drawer, the bottom sheets of the
+background bar — follow the viewport or the pointer, because they describe the device rather than the
+room the pane has.
 
 The transcript, its footer and the composer share one maximum column width. The scroller itself stays
 full width, so its scrollbar sits at the pane's edge, while every rendered row's content is centered in a

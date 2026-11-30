@@ -13,7 +13,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { useIsMobile } from "@/hooks/use-mobile";
+import { useElementWidth } from "@/hooks/use-element-width";
 import { errorMessage } from "@/lib/api/client";
 import { formatBytes } from "@/lib/format";
 import { FileManagerPreview } from "./preview-dialog";
@@ -26,6 +26,13 @@ import {
 	joinPath,
 	normalizeFilePath,
 } from "./types";
+
+/**
+ * Below this much table width the list keeps only the name and the actions: the path already says where a
+ * file is. Measured on the list's own box, not the window, because a docked panel or a resizable column
+ * narrows the table without the viewport changing (doc/design/webui.md "Shared components").
+ */
+const COMPACT_WIDTH = 600;
 
 export interface FileListProps {
 	source: FileSource;
@@ -49,7 +56,8 @@ export interface FileListProps {
  */
 export function FileList({ source, path, onPathChange, rootLabel, selection, version, onReload }: FileListProps) {
 	const { t, i18n } = useLingui();
-	const narrow = useIsMobile();
+	const [measureRef, width] = useElementWidth<HTMLDivElement>();
+	const narrow = width > 0 && width < COMPACT_WIDTH;
 	const [listing, setListing] = useState<{ files: FileEntry[]; directories: string[] }>({ files: [], directories: [] });
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<unknown>();
@@ -241,27 +249,29 @@ export function FileList({ source, path, onPathChange, rootLabel, selection, ver
 
 	return (
 		<>
-			<DataTable
-				label={t`Files in ${loadingLabel}`}
-				columns={columns}
-				data={rows}
-				getRowId={(entry) => entry.path}
-				loading={loading}
-				error={error}
-				onRetry={onReload}
-				onRowActivate={openEntry}
-				rowActivateColumn="name"
-				rowLabel={(entry) => entry.path}
-				empty={
-					<TableEmpty>
-						{canUpload ? (
-							<Trans>This folder is empty. Drop files here to upload them.</Trans>
-						) : (
-							<Trans>This folder is empty.</Trans>
-						)}
-					</TableEmpty>
-				}
-			/>
+			<div ref={measureRef} className="min-w-0" data-testid="file-list-measure">
+				<DataTable
+					label={t`Files in ${loadingLabel}`}
+					columns={columns}
+					data={rows}
+					getRowId={(entry) => entry.path}
+					loading={loading}
+					error={error}
+					onRetry={onReload}
+					onRowActivate={openEntry}
+					rowActivateColumn="name"
+					rowLabel={(entry) => entry.path}
+					empty={
+						<TableEmpty>
+							{canUpload ? (
+								<Trans>This folder is empty. Drop files here to upload them.</Trans>
+							) : (
+								<Trans>This folder is empty.</Trans>
+							)}
+						</TableEmpty>
+					}
+				/>
+			</div>
 
 			{renaming && (
 				<MoveFileDialog

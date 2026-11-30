@@ -388,7 +388,7 @@ export function SessionDecisionDock({ decisions }: { decisions: SessionDecision[
 			data-testid="session-decisions"
 			data-decision={first.kind}
 			data-decision-id={decisionId(first)}
-			className="max-h-[50%] min-h-0 shrink-0 overflow-y-auto bg-background p-2 sm:p-3 [&_[data-slot=decision]]:bg-background"
+			className="max-h-[50%] min-h-0 shrink-0 overflow-y-auto bg-background p-2 @sm/session:p-3 [&_[data-slot=decision]]:bg-background"
 		>
 			<div className="mx-auto w-full max-w-(--session-column)">
 				{/* Keyed by the item, so the next decision mounts fresh: no "submitted" notice, pasted text,
