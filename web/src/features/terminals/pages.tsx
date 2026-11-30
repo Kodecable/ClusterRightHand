@@ -28,6 +28,7 @@ import { useSubmitAuthorization } from "@/features/authorizations/api";
 import { errorMessage, isNotFound } from "@/lib/api/client";
 import { usePageTitle } from "@/lib/page-title";
 import { useAuth } from "@/lib/session";
+import { terminalCommand, terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
 import { linkClass } from "@/lib/utils";
 import {
 	terminalKeys,
@@ -43,7 +44,6 @@ import {
 } from "./api";
 import { MAX_DIMENSION, type TerminalDimensions } from "./fit";
 import { NewTerminalDialog } from "./new-terminal-dialog";
-import { terminalCommand, terminalHeading, terminalStateLabel, terminalStateTone } from "./terminal-format";
 import { type TerminalLiveState, TerminalView, type TerminalViewHandle } from "./terminal-view";
 
 /** One terminal list row: node, program title (with the privileged mark), user, state, creating session, associations, age. */
@@ -605,6 +605,7 @@ export function TerminalPage() {
 			)}
 			{view.state !== "opening" && (
 				<TerminalView
+					mode="page"
 					ref={viewer}
 					terminal={view}
 					onState={(next) => {

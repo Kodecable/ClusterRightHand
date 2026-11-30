@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { navItemForPath } from "@/app/shell/nav";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -10,6 +10,7 @@ import { useServerLocaleSync } from "@/hooks/use-user-settings";
 import { APP_NAME } from "@/lib/meta";
 import { PageTitleProvider } from "@/lib/page-title";
 import { useAuth } from "@/lib/session";
+import { ShellChromeProvider } from "@/lib/shell-chrome";
 import { readStorage, writeStorage } from "@/lib/storage";
 import { useVisualViewportHeight } from "@/lib/use-visual-viewport-height";
 import { AppSidebar } from "./app-sidebar";
@@ -33,6 +34,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 	const href = useRouterState({ select: (state) => state.location.href });
 	const [open, setOpen] = useState(readSidebarOpen);
+	// A page may fold the navigation to its icon rail while it needs the width (the session tools dock). That is
+	// not the user's choice, so it stays out of the stored preference: folding back restores what they picked.
+	const [folded, setFolded] = useState(false);
 	// A detail page may title the shell with the object's own summary (a task's
 	// command) instead of the navigation item; see `usePageTitle`.
 	const [pageTitle, setPageTitle] = useState<string>();
@@ -54,6 +58,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 		writeStorage(SIDEBAR_STORAGE_KEY, String(next));
 	};
 
+	const chrome = useMemo(() => ({ foldNavigation: setFolded }), []);
+
 	// A logout (or a 401 from any query) must clear the previous user's cache
 	// and send the browser to the login page, keeping the current target.
 	useEffect(() => {
@@ -66,27 +72,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 	// the shell full-size when only the visual viewport follows the keyboard.
 	return (
 		<PageTitleProvider setTitle={setPageTitle}>
-			<SidebarProvider
-				open={open}
-				onOpenChange={changeOpen}
-				className="h-[var(--app-height,100svh)] min-h-[var(--app-height,100svh)] overflow-hidden"
-			>
-				<AppSidebar />
-				<SidebarInset className="h-[var(--app-height,100svh)] min-h-0 min-w-0 overflow-hidden">
-					<header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-						<SidebarTrigger data-testid="sidebar-trigger" aria-label={t`Toggle sidebar`} />
-						<Separator orientation="vertical" />
-						<h1 className="truncate text-sm font-medium" data-testid="page-title" data-path={pathname}>
-							{title}
-						</h1>
-					</header>
-					<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="page-content">
-						{children}
-					</div>
-				</SidebarInset>
-				{/* One dialog and one Ctrl/⌘+K listener for every authenticated page. */}
-				<SessionSearchDialog />
-			</SidebarProvider>
+			<ShellChromeProvider value={chrome}>
+				<SidebarProvider
+					open={open && !folded}
+					onOpenChange={(next) => {
+						// The trigger, the shortcut or a resize: the user asked for the navigation, so it unfolds for good.
+						setFolded(false);
+						changeOpen(next);
+					}}
+					className="h-[var(--app-height,100svh)] min-h-[var(--app-height,100svh)] overflow-hidden"
+				>
+					<AppSidebar />
+					<SidebarInset className="h-[var(--app-height,100svh)] min-h-0 min-w-0 overflow-hidden">
+						<header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+							<SidebarTrigger data-testid="sidebar-trigger" aria-label={t`Toggle sidebar`} />
+							<Separator orientation="vertical" />
+							<h1 className="truncate text-sm font-medium" data-testid="page-title" data-path={pathname}>
+								{title}
+							</h1>
+						</header>
+						<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="page-content">
+							{children}
+						</div>
+					</SidebarInset>
+					{/* One dialog and one Ctrl/⌘+K listener for every authenticated page. */}
+					<SessionSearchDialog />
+				</SidebarProvider>
+			</ShellChromeProvider>
 		</PageTitleProvider>
 	);
 }

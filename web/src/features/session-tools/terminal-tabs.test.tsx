@@ -1,0 +1,237 @@
+import type { PtyView } from "@crh/api";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useEffect, useRef } from "react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ShellChromeProvider } from "@/lib/shell-chrome";
+import { renderWithRouter } from "@/test/render";
+import { SessionToolsProvider, useSessionToolsRequired } from "./context";
+import SessionToolsDock from "./dock";
+
+function terminal(overrides: Partial<PtyView> = {}): PtyView {
+	return {
+		id: "pty-1",
+		nodeId: "node-1",
+		nodeName: "worker-01",
+		userId: "user-1",
+		username: "ops",
+		privileged: false,
+		argv: [],
+		size: { rows: 24, cols: 80 },
+		title: "build log",
+		state: "running",
+		exitCode: null,
+		creatingSessionId: null,
+		sessionIds: [],
+		idleTimeoutMs: null,
+		openedAt: "2026-01-01T00:00:00.000Z",
+		endedAt: null,
+		lastActivityAt: "2026-01-01T00:00:00.000Z",
+		viewers: [],
+		authorization: null,
+		authorizationPhase: null,
+		rejection: null,
+		approval: null,
+		approvalRequest: null,
+		...overrides,
+	};
+}
+
+const fixture = vi.hoisted(() => ({
+	terminals: [] as PtyView[],
+	ptyEnabled: true,
+	ownerUserId: "user-1" as string | undefined,
+	userId: "user-1",
+	associate: vi.fn(),
+	create: vi.fn(),
+	resize: vi.fn(),
+	pickTerminal: "pty-1" as string | undefined,
+}));
+
+vi.mock("@/features/terminals/api", () => ({
+	usePtyEnabled: () => ({ data: fixture.ptyEnabled }),
+	useTerminals: () => ({
+		data: { enabled: fixture.ptyEnabled, terminals: fixture.terminals },
+		isError: false,
+		isFetching: false,
+	}),
+	useTerminal: (id: string) => ({
+		data: fixture.terminals.find((candidate) => candidate.id === id),
+		isPending: false,
+		error: null,
+		refetch: () => {},
+	}),
+	useResizeTerminal: () => ({ mutate: fixture.resize, isPending: false, error: null }),
+	useAssociateSession: () => ({ mutate: fixture.associate }),
+	useCreateTerminal: () => ({ mutateAsync: fixture.create, isPending: false }),
+}));
+// The emulator needs a canvas; the tab's own behaviour is what this test covers. The stand-in reports one
+// running frame and answers a fit with a fixed grid, which is all the tab decides about.
+vi.mock("@/features/terminals/terminal-view", () => ({
+	TerminalView: ({
+		ref,
+		onState,
+	}: {
+		ref?: { current: unknown };
+		onState?: (state: { rows: number; cols: number; state: string }) => void;
+	}) => {
+		// One frame per mount, whatever the callback's identity: the tab re-renders on every state update.
+		const frame = useRef(onState);
+		frame.current = onState;
+		useEffect(() => {
+			if (ref !== undefined) ref.current = { fillViewer: () => ({ rows: 40, cols: 50 }) };
+			frame.current?.({ rows: 24, cols: 80, state: "running" });
+		}, [ref]);
+		return <div data-testid="terminal-view" />;
+	},
+}));
+vi.mock("@/components/entity-picker", () => ({
+	EntityPicker: ({ kind, onChange }: { kind: string; onChange: (id: string | null) => void }) => (
+		<button
+			type="button"
+			data-testid={`pick-${kind}`}
+			onClick={() => onChange(kind === "terminal" ? (fixture.pickTerminal ?? "pty-1") : "node-1")}
+		>
+			pick
+		</button>
+	),
+}));
+vi.mock("@/features/sessions/api", () => ({
+	useSession: () => ({ data: { ownerUserId: fixture.ownerUserId } }),
+}));
+vi.mock("@/lib/session", () => ({
+	useAuth: () => ({ user: { id: fixture.userId, username: "ops", kind: "member" }, status: "signedIn" }),
+}));
+
+/** A launcher button that opens the dock, as the session header's does. */
+function Opener() {
+	const tools = useSessionToolsRequired();
+	return (
+		<button type="button" data-testid="open-tools" onClick={tools.toggle}>
+			open
+		</button>
+	);
+}
+
+async function openDock() {
+	const result = await renderWithRouter(
+		<ShellChromeProvider value={{ foldNavigation: () => {} }}>
+			<SessionToolsProvider areaWidth={1400} sessionId="session-1">
+				<Opener />
+				<SessionToolsDock />
+			</SessionToolsProvider>
+		</ShellChromeProvider>,
+	);
+	await userEvent.click(screen.getByTestId("open-tools"));
+	return result;
+}
+
+beforeEach(() => {
+	fixture.terminals = [terminal({ id: "pty-1" }), terminal({ id: "pty-2", title: "deploy", userId: "user-2" })];
+	fixture.ptyEnabled = true;
+	fixture.ownerUserId = "user-1";
+	fixture.userId = "user-1";
+	fixture.associate.mockReset();
+	fixture.create.mockReset();
+});
+
+describe("terminals in the session tools dock", () => {
+	test("the launcher offers the terminal actions only while the subsystem is on", async () => {
+		fixture.ptyEnabled = false;
+		await openDock();
+		expect(screen.getByTestId("session-tools-launcher-files")).toBeVisible();
+		expect(screen.queryByTestId("session-tools-launcher-new-terminal")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("session-tools-launcher-open-terminal")).not.toBeInTheDocument();
+	});
+
+	test("opening an existing terminal attaches it in a tab and links it to the session", async () => {
+		await openDock();
+		fixture.pickTerminal = "pty-1";
+		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+		const dialog = await screen.findByTestId("open-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+
+		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
+		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
+		expect(screen.getByTestId("session-tools-tab-terminal:pty-1")).toHaveTextContent("build log");
+		expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-1", sessionId: "session-1" }, expect.anything());
+		// Somebody already chose this terminal's size, so opening it fits nothing.
+		expect(fixture.resize).not.toHaveBeenCalled();
+	});
+
+	test("a new terminal opens in a tab as soon as it is created", async () => {
+		const created = terminal({ id: "pty-9", title: "" });
+		fixture.terminals.push(created);
+		fixture.create.mockResolvedValue(created);
+		await openDock();
+		await userEvent.click(screen.getByTestId("session-tools-launcher-new-terminal"));
+		const dialog = await screen.findByTestId("new-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminalNode"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open terminal" }));
+
+		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
+		expect(screen.getByTestId("session-tools-tab-terminal:pty-9")).toBeInTheDocument();
+		expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-9", sessionId: "session-1" }, expect.anything());
+		// A new terminal has no size anyone chose: the column fits it once, as it opens.
+		await waitFor(() => expect(fixture.resize).toHaveBeenCalledWith({ id: "pty-9", size: { rows: 40, cols: 50 } }));
+		expect(fixture.resize).toHaveBeenCalledTimes(1);
+	});
+
+	test("never links a terminal the caller does not own, nor on someone else's session", async () => {
+		// An administrator opening another user's terminal from their session.
+		await openDock();
+		// The picker can return another user's terminal; the tab opens and nothing is linked.
+		fixture.pickTerminal = "pty-2";
+		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+		const dialog = await screen.findByTestId("open-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		await screen.findByTestId("session-tools-terminal");
+		expect(fixture.associate).not.toHaveBeenCalled();
+	});
+
+	test("a session that belongs to another user links nothing", async () => {
+		fixture.ownerUserId = "user-2";
+		await openDock();
+		fixture.pickTerminal = "pty-1";
+		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+		const dialog = await screen.findByTestId("open-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		await screen.findByTestId("session-tools-terminal");
+		expect(fixture.associate).not.toHaveBeenCalled();
+	});
+
+	test("the arrow keys move between the strip's tabs", async () => {
+		await openDock();
+		for (const id of ["pty-1", "pty-2"]) {
+			fixture.pickTerminal = id;
+			await userEvent.click(screen.getByTestId("session-tools-new-tab"));
+			await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+			const dialog = await screen.findByTestId("open-terminal-dialog");
+			await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+			await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		}
+		const first = screen.getByTestId("session-tools-tab-terminal:pty-1");
+		expect(screen.getByTestId("session-tools-tab-terminal:pty-2")).toHaveAttribute("aria-selected", "true");
+		first.focus();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(screen.getByTestId("session-tools-tab-terminal:pty-2")).toHaveAttribute("aria-selected", "true");
+		await userEvent.keyboard("{Home}");
+		expect(screen.getByTestId("session-tools-tab-terminal:pty-1")).toHaveAttribute("aria-selected", "true");
+	});
+
+	test("the same terminal opens one tab, not two", async () => {
+		await openDock();
+		for (const _ of [0, 1]) {
+			// Each view replaces the launcher, so the second round starts from the strip's new-tab button.
+			await userEvent.click(screen.getByTestId("session-tools-new-tab"));
+			await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+			const dialog = await screen.findByTestId("open-terminal-dialog");
+			await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+			await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		}
+		await waitFor(() => expect(screen.getAllByTestId("session-tools-terminal")).toHaveLength(1));
+	});
+});

@@ -130,6 +130,11 @@ msgstr "{0} 会获得该用户组授予的节点访问权限。"
 #~ msgid "{0} min"
 #~ msgstr "{0} 分钟"
 
+#. placeholder {0}: tools.width
+#: src/features/session-tools/splitter.tsx
+msgid "{0} pixels wide"
+msgstr "宽 {0} 像素"
+
 #. placeholder {0}: command.method
 #. placeholder {1}: command.target
 #: src/features/authorizations/pages.tsx
@@ -1317,6 +1322,10 @@ msgid "Choose a signing credential"
 msgstr "选择签名凭据"
 
 #: src/components/entity-picker/entity-picker.tsx
+msgid "Choose a terminal"
+msgstr "选择一个终端"
+
+#: src/components/entity-picker/entity-picker.tsx
 msgid "Choose a user"
 msgstr "选择一个用户"
 
@@ -1394,6 +1403,10 @@ msgid "Choose SSH credentials"
 msgstr "选择 SSH 凭据"
 
 #: src/components/entity-picker/entity-picker.tsx
+msgid "Choose terminals"
+msgstr "选择终端"
+
+#: src/components/entity-picker/entity-picker.tsx
 msgid "Choose user groups"
 msgstr "选择用户组"
 
@@ -1442,6 +1455,10 @@ msgstr "时钟警告阈值"
 msgid "Close"
 msgstr "关闭"
 
+#: src/features/session-tools/tabs.tsx
+msgid "Close {label}"
+msgstr "关闭 {label}"
+
 #: src/features/terminals/pages.tsx
 msgid "Close terminal"
 msgstr "关闭终端"
@@ -1462,6 +1479,10 @@ msgstr "集群"
 #: src/features/sessions/background-bar.tsx
 msgid "Collapse the subagent's jobs"
 msgstr "收起子 Agent 的后台任务"
+
+#: src/features/session-tools/tabs.tsx
+#~ msgid "Collapse the tools"
+#~ msgstr "收起工具栏"
 
 #: src/features/system-settings/metrics-section.tsx
 msgid "Collect host metrics"
@@ -2487,7 +2508,7 @@ msgstr "退出码 {0}"
 msgid "Exit code {exitCode}"
 msgstr "退出码 {exitCode}"
 
-#: src/features/terminals/terminal-format.ts
+#: src/lib/terminal-format.ts
 msgid "Exited"
 msgstr "已退出"
 
@@ -2636,6 +2657,10 @@ msgstr "完成时间"
 #: src/features/settings/user-settings-dialog.tsx
 msgid "First available model"
 msgstr "第一个可用的模型"
+
+#: src/features/session-tools/terminal-tab.tsx
+msgid "Fit to the panel"
+msgstr "适应面板"
 
 #: src/features/terminals/pages.tsx
 msgid "Fit to window"
@@ -3244,6 +3269,7 @@ msgstr "退出登录"
 msgid "login shell"
 msgstr "登录 shell"
 
+#: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
 msgid "Login shell"
 msgstr "登录 shell"
@@ -3587,6 +3613,11 @@ msgstr "新建 SSH 凭据"
 msgid "New SSH node"
 msgstr "新建 SSH 节点"
 
+#: src/features/session-tools/tabs.tsx
+msgid "New tab"
+msgstr "新建标签页"
+
+#: src/features/session-tools/launcher.tsx
 #: src/features/terminals/new-terminal-dialog.tsx
 #: src/features/terminals/pages.tsx
 msgid "New terminal"
@@ -3870,6 +3901,10 @@ msgstr "还没有任务"
 msgid "No terminals yet"
 msgstr "还没有终端"
 
+#: src/features/session-tools/open-terminal-dialog.tsx
+msgid "No terminals yet. New terminal opens one."
+msgstr "还没有终端。可点“新建终端”打开一个。"
+
 #: src/features/schedules/schedule-form.tsx
 msgid "No upcoming runs"
 msgstr "没有即将触发的运行"
@@ -3890,6 +3925,7 @@ msgstr "还没有用户"
 #: src/components/task-facts.tsx
 #: src/features/node-groups/pages.tsx
 #: src/features/nodes/access-grants.tsx
+#: src/features/session-tools/launcher.tsx
 #: src/features/tasks/pages.tsx
 #: src/features/tasks/task-columns.tsx
 #: src/features/tasks/task-group-result.tsx
@@ -3901,6 +3937,10 @@ msgstr "节点"
 #: src/features/nodes/access-grants.tsx
 msgid "Node access"
 msgstr "节点访问权限"
+
+#: src/features/session-tools/launcher.tsx
+msgid "Node files"
+msgstr "节点文件"
 
 #: src/components/entity-picker/entity-picker.tsx
 #: src/features/nodes/access-grants.tsx
@@ -4182,6 +4222,11 @@ msgstr "此节点只记录了可达性。主机指标不可用：采集可能已
 msgid "Only targets without an existing grant are listed."
 msgstr "只列出尚未授权的目标。"
 
+#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/open-terminal-dialog.tsx
+msgid "Open"
+msgstr "打开"
+
 #. placeholder {0}: event.targetType
 #. placeholder {1}: event.targetId
 #: src/features/audit/pages.tsx
@@ -4215,11 +4260,17 @@ msgstr "打开大图"
 msgid "Open library"
 msgstr "打开资料库"
 
+#: src/features/session-tools/terminal-tab.tsx
+msgid "Open on its own page"
+msgstr "在独立页面打开"
+
 #. placeholder {0}: (run.sessionId ?? "").slice(0, 8)
 #: src/features/schedules/run-history.tsx
 msgid "Open session {0}"
 msgstr "打开会话 {0}"
 
+#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/open-terminal-dialog.tsx
 #: src/features/terminals/new-terminal-dialog.tsx
 msgid "Open terminal"
 msgstr "打开终端"
@@ -4249,7 +4300,7 @@ msgstr "开放至 <0/>（由 uid {0} 于 <1/> 开启）"
 #~ msgid "Opened"
 #~ msgstr "打开时间"
 
-#: src/features/terminals/terminal-format.ts
+#: src/lib/terminal-format.ts
 msgid "Opening"
 msgstr "正在打开"
 
@@ -4978,6 +5029,10 @@ msgstr "每 30 天重置"
 msgid "Resize terminal"
 msgstr "调整终端尺寸"
 
+#: src/features/session-tools/splitter.tsx
+msgid "Resize the session tools"
+msgstr "调整工具栏宽度"
+
 #: src/features/settings/model-dialog.tsx
 #: src/features/settings/provider-dialog.tsx
 msgid "Responses"
@@ -5152,7 +5207,7 @@ msgstr "运行中"
 #: src/features/jobs/job.tsx
 #: src/features/sessions/session-indicator.ts
 #: src/features/sessions/tool-card.tsx
-#: src/features/terminals/terminal-format.ts
+#: src/lib/terminal-format.ts
 msgid "Running"
 msgstr "运行中"
 
@@ -5318,6 +5373,10 @@ msgid "Search SSH credentials…"
 msgstr "搜索 SSH 凭据…"
 
 #: src/components/entity-picker/entity-picker.tsx
+msgid "Search terminals…"
+msgstr "搜索终端…"
+
+#: src/components/entity-picker/entity-picker.tsx
 msgid "Search user groups…"
 msgstr "搜索用户组…"
 
@@ -5427,6 +5486,12 @@ msgstr "会话列表"
 #: src/features/sessions/session-header.tsx
 msgid "Session title"
 msgstr "会话标题"
+
+#: src/features/session-tools/button.tsx
+#: src/features/session-tools/dock.tsx
+#: src/features/session-tools/tabs.tsx
+msgid "Session tools"
+msgstr "会话工具"
 
 #: src/app/shell/nav.ts
 #: src/features/sessions/session-header.tsx
@@ -5961,6 +6026,9 @@ msgstr "{0} 的任务"
 msgid "Technical details"
 msgstr "技术信息"
 
+#: src/components/entity-picker/api.ts
+#: src/features/session-tools/open-terminal-dialog.tsx
+#: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
 msgid "Terminal"
 msgstr "终端"
@@ -6263,6 +6331,10 @@ msgstr "任务组已被清理或不存在"
 msgid "The task was cleaned up or does not exist"
 msgstr "任务已被清理或不存在"
 
+#: src/features/session-tools/use-open-terminal.ts
+msgid "The terminal could not be linked to this session."
+msgstr "无法把该终端关联到当前会话。"
+
 #: src/features/terminals/pages.tsx
 msgid "The terminal is gone"
 msgstr "终端已不存在"
@@ -6434,6 +6506,10 @@ msgstr "仅此请求"
 msgid "This route"
 msgstr "此路由"
 
+#: src/components/entity-picker/api.ts
+msgid "This session"
+msgstr "本会话"
+
 #: src/features/schedules/schedule-actions.tsx
 msgid "This stops the current run. Its history will show it as preempted."
 msgstr "这会停止当前运行，运行历史会把它显示为被抢占。"
@@ -6441,6 +6517,10 @@ msgstr "这会停止当前运行，运行历史会把它显示为被抢占。"
 #: src/features/nodes/access-grants.tsx
 msgid "This target is already granted to this user or user group."
 msgstr "该目标已授权给这个用户或用户组。"
+
+#: src/features/session-tools/terminal-tab.tsx
+msgid "This terminal is gone."
+msgstr "该终端已不存在。"
 
 #: src/components/decision/approval-panel.tsx
 msgid "This tool only"
@@ -6977,6 +7057,10 @@ msgstr "等待配额"
 #: src/components/task-facts.tsx
 msgid "Waiting for the owner's authorization."
 msgstr "等待所有者授权。"
+
+#: src/features/session-tools/terminal-tab.tsx
+msgid "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
+msgstr "正在等待终端打开。审批与签名在<0>终端页面</0>处理。"
 
 #: src/features/terminals/pages.tsx
 msgid "Waiting for the terminal to open…"

@@ -23,6 +23,7 @@ const SEARCH_PLACEHOLDERS: Record<EntityKind, MessageDescriptor> = {
 	sshCredential: msg`Search SSH credentials…`,
 	signingCredential: msg`Search signing credentials…`,
 	session: msg`Search sessions…`,
+	terminal: msg`Search terminals…`,
 };
 
 /** The default empty trigger text per kind and mode. */
@@ -39,6 +40,7 @@ const SINGLE_PLACEHOLDERS: Record<EntityKind, MessageDescriptor> = {
 	sshCredential: msg`Choose an SSH credential`,
 	signingCredential: msg`Choose a signing credential`,
 	session: msg`Choose a session`,
+	terminal: msg`Choose a terminal`,
 };
 
 const MULTI_PLACEHOLDERS: Record<EntityKind, MessageDescriptor> = {
@@ -54,6 +56,7 @@ const MULTI_PLACEHOLDERS: Record<EntityKind, MessageDescriptor> = {
 	sshCredential: msg`Choose SSH credentials`,
 	signingCredential: msg`Choose signing credentials`,
 	session: msg`Choose sessions`,
+	terminal: msg`Choose terminals`,
 };
 
 interface BaseProps {
@@ -78,6 +81,8 @@ interface BaseProps {
 	sessionOwnerId?: string;
 	/** For the session kind: `all` is the administrator scope that can list another owner's sessions. */
 	sessionScope?: "mine" | "all";
+	/** For the terminal kind: that session's terminals are listed first and marked. */
+	sessionId?: string;
 	/** Replaces the trigger's label and chevron, e.g. a page control with its own wording. */
 	trigger?: ReactNode;
 }
@@ -145,7 +150,7 @@ export function EntityPicker(props: EntityPickerProps) {
 	const [inputValue, setInputValue] = useState("");
 	const query = inputValue.trim();
 	const debouncedQuery = useDebouncedValue(query, 200);
-	const sessionScope = { ownerId: props.sessionOwnerId, scope: props.sessionScope };
+	const sessionScope = { ownerId: props.sessionOwnerId, scope: props.sessionScope, sessionId: props.sessionId };
 	const search = useEntitySearch(props.kind, debouncedQuery, open, sessionScope);
 
 	const selectedIds = props.multiple === true ? props.value : props.value === null ? [] : [props.value];

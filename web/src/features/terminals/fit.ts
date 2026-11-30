@@ -84,6 +84,7 @@ export function fittedFontSize(
 	fontSize: number,
 	cols: number,
 	rows: number,
+	max: number = MAX_FONT_SIZE,
 ): number | undefined {
 	if (
 		!positive(area.width) ||
@@ -98,11 +99,12 @@ export function fittedFontSize(
 	) {
 		return undefined;
 	}
+	const cap = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, max));
 	const widthFont = (fontSize * area.width) / (cell.width * cols);
 	const heightAtWidth = ((cell.height * widthFont) / fontSize) * rows;
-	if (heightAtWidth <= area.height) return clampFontSize(widthFont * FIT_MARGIN);
+	if (heightAtWidth <= area.height) return Math.min(clampFontSize(widthFont * FIT_MARGIN), cap);
 	const heightFont = (fontSize * area.height) / (cell.height * rows);
-	return clampFontSize(heightFont * FIT_MARGIN);
+	return Math.min(clampFontSize(heightFont * FIT_MARGIN), cap);
 }
 
 /**
@@ -153,18 +155,19 @@ export function fitCellFont(
 	rows: number,
 	fontSize: number,
 	probe: FitProbe,
+	max?: number,
 ): CellMetrics | undefined {
 	if (!positive(width) || !positive(budget)) return undefined;
 	const area = { width, height: budget };
 	const cell = probe.measure();
 	if (cell === undefined) return undefined;
-	const target = fittedFontSize(area, cell, fontSize, cols, rows);
+	const target = fittedFontSize(area, cell, fontSize, cols, rows, max);
 	if (target === undefined) return undefined;
 	if (Math.abs(fontSize - target) >= 0.05) probe.applyFont(target);
 	let chosen = probe.measure();
 	if (chosen === undefined) return undefined;
 	if (gridOverflows(area, chosen, cols, rows)) {
-		const corrected = fittedFontSize(area, chosen, target, cols, rows);
+		const corrected = fittedFontSize(area, chosen, target, cols, rows, max);
 		if (corrected !== undefined && corrected < target) {
 			probe.applyFont(corrected);
 			const correctedCell = probe.measure();
@@ -185,6 +188,18 @@ function clampGrid(cols: number, rows: number): TerminalDimensions {
 		cols: clampDimension(Math.floor(cols * scale)),
 		rows: clampDimension(Math.floor(rows * scale)),
 	};
+}
+
+/**
+ * The grid that fills `area` at the default font, taking its shape from the area itself. Used where a
+ * terminal is sized for its own pane — the session tools dock — rather than for a page-wide viewer that
+ * keeps the 80:24 shape ([`fitGrid`]).
+ */
+export function fillGrid(area: FitArea, cell: CellMetrics): TerminalDimensions | undefined {
+	if (!positive(area.width) || !positive(area.height) || !positive(cell.width) || !positive(cell.height)) {
+		return undefined;
+	}
+	return clampGrid(Math.floor(area.width / cell.width), Math.floor(area.height / cell.height));
 }
 
 /**

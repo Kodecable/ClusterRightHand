@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SessionToolsButton } from "@/features/session-tools/button";
 import { displaySessionTitle } from "@/lib/session-title";
 import { usePatchSession, useSession } from "./api";
 import { SessionExtensions } from "./extensions-dialog";
@@ -176,6 +177,7 @@ export function SessionHeader({ session }: { session: SessionView }) {
 				</div>
 				<ForkedFrom session={session} />
 			</div>
+			<SessionToolsButton />
 			<SessionExtensions session={session} />
 			{session.capabilities.manageShares && (
 				<Button

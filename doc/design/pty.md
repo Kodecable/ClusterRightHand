@@ -425,6 +425,14 @@ from the next request.
 
 ## WebUI
 
+- The session tools dock (doc/design/webui.md "Session tools") holds a terminal beside the session: the
+  same object and the same viewer as `/terminals/:id`, bounded to the column (the screen takes its height,
+  the text never grows past the default) with **Fit to the panel** as its explicit resize (the grid the
+  column's area holds, not the 80:24 shape) and
+  a link to the page for approvals, signatures and viewers. Opening or creating a terminal there associates
+  it with the session when that session belongs to the signed-in user, so the session's agent can use it;
+  the association is audited like any other and the terminal page can remove it. The draft has no session,
+  so it associates nothing.
 - **Terminals** is in the **Work** group of the navigation, directly below **Library**, hidden while
   `pty.enabled` is off. The page lists the terminals the user can see (all of them for an
   administrator): node, the program's title, user, state, creating session, associated sessions and

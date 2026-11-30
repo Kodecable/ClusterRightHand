@@ -3,12 +3,15 @@ import { Trans } from "@lingui/react/macro";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 import { ExtraKeysBar } from "./extra-keys";
 import {
 	BASE_FONT_SIZE,
 	type CellMetrics,
+	fillGrid,
 	fitCellFont,
 	fitGrid,
+	MAX_FONT_SIZE,
 	TERMINAL_FONT_FAMILY,
 	TERMINAL_LINE_HEIGHT,
 	type TerminalDimensions,
@@ -34,12 +37,28 @@ export interface TerminalLiveState {
 }
 
 export interface TerminalViewHandle {
-	/** The rows/columns that fill the viewer's area at the default font, without applying them. */
+	/** The rows/columns that fill the viewer's area at the default font, keeping the terminal's 80:24 shape. */
 	fitToWindow(): TerminalDimensions | undefined;
+	/** The rows/columns that fill the viewer's area at the default font, in the area's own shape. */
+	fillViewer(): TerminalDimensions | undefined;
 }
+
+/**
+ * How a viewer is sized. The two modes are opposites, and every viewer names the one it is:
+ *
+ * - `page` (doc/design/webui.md "Terminals page"): the terminal's own grid sizes the box. The font shrinks
+ *   to fit the page's width and may grow past the default on a wide screen, the height budget is the layout
+ *   viewport minus everything above the box, and the page scrolls when the grid does not fit.
+ * - `panel` (doc/design/webui.md "Session tools"): the box sizes the grid. The screen takes the height the
+ *   column gives it, the extra-keys bar and its hint keep their own, the text never grows past the default,
+ *   and the height budget is the box's own. A fit changes the grid and never the box, so the bar cannot be
+ *   covered and the fit cannot oscillate.
+ */
+export type TerminalViewMode = "page" | "panel";
 
 export interface TerminalViewProps {
 	terminal: PtyView;
+	mode: TerminalViewMode;
 	/** A `state` or `snapshot` frame changed the size, the viewers or the lifecycle. */
 	onState?: (state: TerminalLiveState) => void;
 	/** The process ended; the last screen stays. */
@@ -49,6 +68,66 @@ export interface TerminalViewProps {
 	/** A protocol or server error frame. */
 	onError?: (message: string) => void;
 }
+
+/** A computed length as a number; an unset or invalid value counts as zero. */
+function styleLength(style: CSSStyleDeclaration, property: string): number {
+	const parsed = Number.parseFloat(style.getPropertyValue(property));
+	return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * The height a full grid may use in page mode: the layout viewport minus everything above the box (read
+ * as if its scrolling ancestors were at the start, so scrolling the page cannot change it), the extra-keys
+ * bar, and the box's own vertical padding and border.
+ */
+function pageHeightBudget(scroll: HTMLElement, extraKeysHeight: number): number | undefined {
+	const style = getComputedStyle(scroll);
+	const boxChrome =
+		styleLength(style, "padding-top") +
+		styleLength(style, "padding-bottom") +
+		styleLength(style, "border-top-width") +
+		styleLength(style, "border-bottom-width");
+	return viewportHeightBudget(window.innerHeight, unscrolledTop(scroll), extraKeysHeight, boxChrome);
+}
+
+/** The height a full grid may use in panel mode: what the box has, minus its vertical padding. */
+function panelHeightBudget(scroll: HTMLElement): number | undefined {
+	const style = getComputedStyle(scroll);
+	const inner = scroll.clientHeight - styleLength(style, "padding-top") - styleLength(style, "padding-bottom");
+	return inner > 0 ? inner : undefined;
+}
+
+/** The one place the two modes differ, so a viewer cannot mix half of each. */
+const SIZING: Record<
+	TerminalViewMode,
+	{
+		budget(scroll: HTMLElement, extraKeysHeight: number): number | undefined;
+		/** The largest font the mode allows; the panel keeps the default so the box cannot grow. */
+		maxFont: number;
+		/** Whether a height change refits; in page mode the height follows the font instead. */
+		refitOnHeight: boolean;
+		root: string;
+		screen: string;
+		bar: string;
+	}
+> = {
+	page: {
+		budget: pageHeightBudget,
+		maxFont: MAX_FONT_SIZE,
+		refitOnHeight: false,
+		root: "grid min-w-0 gap-2",
+		screen: "",
+		bar: "",
+	},
+	panel: {
+		budget: (scroll) => panelHeightBudget(scroll),
+		maxFont: BASE_FONT_SIZE,
+		refitOnHeight: true,
+		root: "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+		screen: "min-h-0 flex-1",
+		bar: "shrink-0",
+	},
+};
 
 /** The same-origin attach URL; the session cookie authenticates it, as it does the REST routes. */
 function attachUrl(id: string): string {
@@ -113,17 +192,20 @@ export function unscrolledTop(element: HTMLElement): number {
  */
 export function TerminalView({
 	terminal,
+	mode,
 	ref,
 	onState,
 	onExited,
 	onClosed,
 	onError,
 }: TerminalViewProps & { ref?: Ref<TerminalViewHandle> }) {
+	const sizing = SIZING[mode];
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const extraKeysRef = useRef<HTMLDivElement>(null);
 	const terminalRef = useRef<Terminal | undefined>(undefined);
 	const fitFontRef = useRef<(() => void) | undefined>(undefined);
+	const fillViewerRef = useRef<(() => TerminalDimensions | undefined) | undefined>(undefined);
 	const fitToWindowRef = useRef<(() => TerminalDimensions | undefined) | undefined>(undefined);
 	const sticky = useMemo(() => new StickyModifiers(), []);
 	const [reconnecting, setReconnecting] = useState(false);
@@ -140,6 +222,9 @@ export function TerminalView({
 		() => ({
 			fitToWindow() {
 				return fitToWindowRef.current?.();
+			},
+			fillViewer() {
+				return fillViewerRef.current?.();
 			},
 		}),
 		[],
@@ -180,21 +265,8 @@ export function TerminalView({
 		 * actions, meta line) comes out of the budget and scrolling the page does not change it. The
 		 * extra-keys bar and the scroll area's vertical padding and border come out too.
 		 */
-		const heightBudget = (): number | undefined => {
-			const extraKeys = extraKeysRef.current?.getBoundingClientRect().height ?? 0;
-			const style = getComputedStyle(scroll);
-			const length = (value: string): number => {
-				const parsed = Number.parseFloat(value);
-				return Number.isFinite(parsed) ? parsed : 0;
-			};
-			// The scroll area draws its padding and border around the grid, so the box is that much taller.
-			const boxChrome =
-				length(style.paddingTop) +
-				length(style.paddingBottom) +
-				length(style.borderTopWidth) +
-				length(style.borderBottomWidth);
-			return viewportHeightBudget(window.innerHeight, unscrolledTop(scroll), extraKeys, boxChrome);
-		};
+		const heightBudget = (): number | undefined =>
+			sizing.budget(scroll, extraKeysRef.current?.getBoundingClientRect().height ?? 0);
 
 		/**
 		 * Sizes the font so the full `rows × cols` grid fits: the width picks it and the height budget
@@ -206,12 +278,20 @@ export function TerminalView({
 			const budget = heightBudget();
 			if (width === undefined || budget === undefined) return;
 			const current = term.options.fontSize ?? BASE_FONT_SIZE;
-			fitCellFont(width, budget, term.cols, term.rows, current, {
-				measure: () => measureCell(term),
-				applyFont: (fontSize) => {
-					term.options.fontSize = fontSize;
+			fitCellFont(
+				width,
+				budget,
+				term.cols,
+				term.rows,
+				current,
+				{
+					measure: () => measureCell(term),
+					applyFont: (fontSize) => {
+						term.options.fontSize = fontSize;
+					},
 				},
-			});
+				sizing.maxFont,
+			);
 		};
 		fitFontRef.current = fitFont;
 
@@ -231,21 +311,45 @@ export function TerminalView({
 		};
 		fitToWindowRef.current = fitToWindow;
 
+		/**
+		 * The grid the panel's own area holds at the default font: its columns and rows come from its
+		 * width and height, so a narrow dock does not get a 80:24 grid with tiny text.
+		 */
+		const fillViewer = (): TerminalDimensions | undefined => {
+			const width = contentWidth();
+			const budget = heightBudget();
+			if (width === undefined || budget === undefined) return undefined;
+			const cell = measureCellAt(term, BASE_FONT_SIZE);
+			if (cell === undefined) return undefined;
+			return fillGrid({ width, height: budget }, cell);
+		};
+		fillViewerRef.current = fillViewer;
+
 		// Only a width or a layout-viewport height change refits: the area's height now follows the
 		// font, and a visual-viewport change must not touch the text. A rotation changes both.
 		let lastWidth = -1;
+		let lastHeight = -1;
 		let lastViewportHeight = window.innerHeight;
 		const resizeObserver = new ResizeObserver(() => {
 			const width = scroll.clientWidth;
-			if (Math.abs(width - lastWidth) < 1) return;
+			const height = sizing.refitOnHeight ? scroll.clientHeight : 0;
+			if (Math.abs(width - lastWidth) < 1 && Math.abs(height - lastHeight) < 1) return;
 			lastWidth = width;
+			lastHeight = height;
 			fitFont();
 		});
 		resizeObserver.observe(scroll);
 		const onWindowResize = () => {
-			if (window.innerHeight === lastViewportHeight && Math.abs(scroll.clientWidth - lastWidth) < 1) return;
+			if (
+				window.innerHeight === lastViewportHeight &&
+				Math.abs(scroll.clientWidth - lastWidth) < 1 &&
+				(!sizing.refitOnHeight || Math.abs(scroll.clientHeight - lastHeight) < 1)
+			) {
+				return;
+			}
 			lastViewportHeight = window.innerHeight;
 			lastWidth = scroll.clientWidth;
+			lastHeight = sizing.refitOnHeight ? scroll.clientHeight : 0;
 			fitFont();
 		};
 		window.addEventListener("resize", onWindowResize);
@@ -390,7 +494,7 @@ export function TerminalView({
 			fitToWindowRef.current = undefined;
 		};
 		// One terminal per effect; a new id builds a new emulator and attachment.
-	}, [terminal.id, sticky]);
+	}, [terminal.id, sticky, sizing]);
 
 	// The server's answer to an explicit resize (and every viewer's state frame) changes the grid.
 	useEffect(() => {
@@ -403,7 +507,7 @@ export function TerminalView({
 	}, [terminal.size.cols, terminal.size.rows]);
 
 	return (
-		<div className="grid min-w-0 gap-2" data-testid="terminal-view">
+		<div className={cn(sizing.root)} data-testid="terminal-view" data-mode={mode}>
 			{reconnecting && (
 				<p role="status" className="text-xs text-warn">
 					<Trans>Reconnecting to the terminal…</Trans>
@@ -417,7 +521,7 @@ export function TerminalView({
 			<div
 				ref={scrollRef}
 				data-testid="terminal-screen"
-				className="w-full max-w-full min-w-0 overflow-auto rounded-lg border bg-[#0b0e14] p-2"
+				className={cn("w-full max-w-full min-w-0 overflow-auto rounded-lg border bg-[#0b0e14] p-2", sizing.screen)}
 			>
 				{/* The outer box is never narrower than the area, so the inner one centers instead of
 				    shifting a too-wide grid past the left, unreachable edge of the scroll area. */}
@@ -425,16 +529,19 @@ export function TerminalView({
 					<div ref={containerRef} className="mx-auto w-max" />
 				</div>
 			</div>
-			<ExtraKeysBar
-				terminalRef={terminalRef}
-				sticky={sticky}
-				barRef={extraKeysRef}
-				hint={
-					<p data-testid="terminal-mouse-hint" className="min-w-0 text-xs text-muted-foreground">
-						<Trans>Hold Shift while selecting text when a program uses the mouse.</Trans>
-					</p>
-				}
-			/>
+			{/* The bar keeps its height while the screen takes the rest, so a fitted grid cannot cover it. */}
+			<div className={sizing.bar === "" ? undefined : sizing.bar}>
+				<ExtraKeysBar
+					terminalRef={terminalRef}
+					sticky={sticky}
+					barRef={extraKeysRef}
+					hint={
+						<p data-testid="terminal-mouse-hint" className="min-w-0 text-xs text-muted-foreground">
+							<Trans>Hold Shift while selecting text when a program uses the mouse.</Trans>
+						</p>
+					}
+				/>
+			</div>
 		</div>
 	);
 }

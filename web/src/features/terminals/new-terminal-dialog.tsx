@@ -1,4 +1,4 @@
-import type { PtyCreateBody, PtySize } from "@crh/api";
+import type { PtyCreateBody, PtySize, PtyView } from "@crh/api";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
@@ -28,7 +28,17 @@ function parseDimension(value: string): number | undefined {
  * command (split like a shell line), the privileged mode and a size. A privileged terminal opens on its
  * page, where its signature wait is shown; every created terminal goes there so the attach happens once.
  */
-export function NewTerminalDialog({ onClose }: { onClose: () => void }) {
+export function NewTerminalDialog({
+	onClose,
+	onCreated,
+}: {
+	onClose: () => void;
+	/**
+	 * A caller that shows the terminal itself (the session tools dock) takes it here instead of navigating.
+	 * `sized` says the form asked for rows and columns, so the caller must not fit the terminal itself.
+	 */
+	onCreated?: (terminal: PtyView, sized: boolean) => void;
+}) {
 	const { t } = useLingui();
 	const navigate = useNavigate();
 	const create = useCreateTerminal();
@@ -76,6 +86,10 @@ export function NewTerminalDialog({ onClose }: { onClose: () => void }) {
 		try {
 			const terminal = await create.mutateAsync(body);
 			onClose();
+			if (onCreated !== undefined) {
+				onCreated(terminal, size !== undefined);
+				return;
+			}
 			await navigate({ to: "/terminals/$id", params: { id: terminal.id } });
 		} catch (caught) {
 			setError(errorMessage(caught));

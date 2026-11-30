@@ -530,6 +530,11 @@ taller than the window, and the last rows stay visible without scrolling. Scroll
 change that budget. The terminal box is exactly as tall as the grid at that font plus its padding and
 border; the page scrolls when that is taller than the budget, and below the minimum font the terminal
 area scrolls horizontally instead of cropping, and the page itself never scrolls sideways.
+`TerminalView` has exactly two sizings, and every viewer names the one it is: **page** (this page, where
+the grid sizes the box as described) and **panel** ([Session tools](#session-tools), where the box sizes
+the grid — the screen takes the height the column gives it, the extra-keys bar and its hint keep their
+own, the text never grows past the default, and the height budget is the box's own). They are opposite by
+design, so a viewer is the one it names and never half of each.
 The font is recomputed when the available width or the layout viewport height changes, on mount, on a
 state or snapshot frame and after an explicit resize; a change of the visual viewport, of the box's
 own height or of the page's scroll position never refits it, and a measured second pass corrects
@@ -712,19 +717,21 @@ two lists concatenate — outline turns are always older than the loaded ones �
 
 ### Session header
 
-The header holds the title, the breadcrumb of a subagent, and sharing. The owner also gets the
-extensions button when the session has extensions, directly left of Share: it opens the per-extension
-toggles, a new session starts with all available extensions on, and a subagent inherits its parent's set,
-only turning more off ([Extensions](extensions.md#extensions)). Administrators and share viewers never
-see it. The draft page shows the same button in the same top-right position, and its toggles stay local
-until the first message creates the session ([New session](#new-session)). A fork also shows "Forked
-from" and a link to its source's title; the line is absent when the server returns no origin (the source
-is gone or the caller may no longer see it). Below the header, at most one status line is shown, chosen by
+The header holds the title, the breadcrumb of a subagent, and sharing. A **Session tools** button opens
+the dock ([Session tools](#session-tools)); it sits left of the extensions button and only where the dock
+fits. The owner also gets the extensions button when the session has extensions, directly left of Share:
+it opens the per-extension toggles, a new session starts with all available extensions on, and a subagent
+inherits its parent's set, only turning more off ([Extensions](extensions.md#extensions)). Administrators
+and share viewers never see it. The draft page shows the same button in the same top-right position, and
+its toggles stay local until the first message creates the session ([New session](#new-session)). A fork
+also shows "Forked from" and a link to its source's title; the line is absent when the server returns no
+origin (the source is gone or the caller may no longer see it). Below the header, at most one status line is shown, chosen by
 priority: connection problems, failure, retry, the reason the session is waiting, queued messages.
 Nothing is shown while a run is merely active.
 
 The root session page shows the approvals, signatures and quota waits of the whole session tree in a
 decision panel docked where the composer sits, so a user can answer them without opening each subagent.
+
 The panel is not collapsible: it shows the first pending decision only (quota, then rule approvals —
 tasks, external calls, task groups, terminals — then signature waits for tasks, task groups and
 agent-created privileged terminals, oldest first), its own scroll and at most half of the session
@@ -734,6 +741,55 @@ the same shared panel and the terminal's own routes (`POST /api/ptys/:id/approva
 approval, `POST /api/ptys/:id/authorization/reject` and the shared signature submission for a
 signature wait). The composer returns as soon as nothing waits for this viewer; a session that waits
 only for someone else keeps the normal composer and the waiting reason.
+
+### Session tools
+
+On wide screens a column of tools can sit on the right of the session. Its button in the session header
+(and on the draft page) opens it, and opening folds the system navigation to its icon rail for the room;
+collapsing restores whatever the user had chosen, so the fold is never written to the stored
+preference. The dock is one instance for the whole sessions area: its tabs survive a switch between
+sessions, and everything about it lives in this browser tab's memory — no storage, no URL, no cache — so a
+reload starts over.
+
+Its tabs are views rather than pages: one node's files, which is the same browser as the node page's Files
+tab, and one terminal, which is the same viewer as `/terminals/:id` ([Terminals](pty.md#webui)). The strip
+carries one tab per view and a button that shows the launcher page. The launcher is a view of the column,
+not a tab, so the strip never carries a tab that is not a view: opening the same node or terminal again
+jumps to the tab already there — the strip scrolls it into view — and closing the last tab returns to the
+launcher. New terminal and Open terminal share the terminal's icon, since they are the same view opened
+two ways. Collapsing the column is
+the session header's button, so the strip has no close control of its own. The launcher page is a few
+borderless, icon-led buttons in the middle of the column: node files, a new terminal, and one already
+running.
+
+Only the active tab is mounted. Switching away from a terminal detaches that viewer — the terminal keeps
+running on its node — and switching back attaches it again. A terminal tab's top line names its node and
+grid (`web-1 · 67 × 41`), not the program's title, which the tab already carries; beside it sit the state,
+**Fit to the panel** and a link to its page, which keeps the approvals, signatures and viewer details out of
+the column. The viewer in the column is the **panel** sizing: the screen takes the height the column gives
+it, the extra-keys bar and its hint keep their own, and the text never grows past the default size, so a
+fit changes the grid instead of the box and cannot cover the bar or oscillate.
+The fit is an explicit resize every viewer adopts, and its grid comes from the column's own area — its
+shape, not the 80:24 one the page-wide viewer keeps — so a narrow column holds readable text instead of an
+80-column grid shrunk to fit. A terminal this column creates is fitted once by itself, on its first running
+frame: nobody has chosen its size yet, so it opens as the grid the column holds rather than as an 80-column
+one shrunk to fit. A terminal that somebody else already sized — one opened from the picker — keeps that
+size, and a size the new-terminal form asked for explicitly wins over the automatic fit. A terminal opened or created from this dock is associated with the current
+session, so its agent can use it; that happens only when the session is the signed-in user's own, is
+recorded in the audit log like any other association, and is never done on the draft.
+
+The dock's left edge is a splitter against the session — one vertical line, not a line plus a border —
+and that line is the boundary and the handle at once: it darkens on hover, on focus and while dragging. The
+divider follows the pointer, so dragging it left gives the column more room and right gives the session
+more. The arrow keys change the width by
+16 px (64 with Shift), Home and End go to the extremes and a double click returns to the default width.
+The dock keeps between 320 px and 720 px and the session at least 420 px; when the three columns no longer
+fit, the session list steps out for as long as the dock is open. Widths are measured on the row itself,
+not on the window ([Session interface](#session-interface)).
+
+Collapsing hides the column instead of unmounting it, so a terminal keeps its attachment and its output
+while the dock is out of the way; leaving the sessions area unmounts the dock, which detaches the viewers
+and leaves the terminals running on their nodes.
 
 ### Composer
 
@@ -1031,6 +1087,12 @@ selected earlier. Results include only what the caller may see. The node list al
 accepts `ids` for the same label resolution, always within its scope: the terminal page passes the
 terminal user's `ownerId`, and an administrator passes the admin `all` scope, so a session picker can
 never reach a session the caller could not already list.
+
+Terminals are the one kind the picker filters itself: `GET /api/ptys` already returns exactly the
+caller's reachable set and is short, so the terminal picker downloads it once and matches the term
+against the heading and the node, the way the SSH and signing credential pickers do. It lists the
+terminals a session is associated with first, marked "This session", so the terminal a session's dock
+opens is the one it already works in.
 
 ### Links
 

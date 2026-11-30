@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ErrorText } from "@/components/error-state";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { SessionToolsButton } from "@/features/session-tools/button";
 import { useModels, useSessionModelPreset } from "@/features/settings/api";
 import { useSaveUserSettings, useUserSettings } from "@/hooks/use-user-settings";
 import { errorMessage } from "@/lib/api/client";
@@ -196,17 +197,18 @@ export function NewSessionPage() {
 				>
 					<ChevronLeftIcon />
 				</Button>
-				{/* The draft's extensions button sits where the session header shows its own, clear of the back button. */}
-				{extensions.length > 0 && (
-					<div className="absolute top-2 right-3">
+				{/* The draft's buttons sit where the session header shows its own, clear of the back button. */}
+				<div className="absolute top-2 right-3 flex items-center gap-1">
+					{extensions.length > 0 && (
 						<ExtensionsButton
 							enabled={extensionsOn}
 							total={extensions.length}
 							testId="new-session-extensions"
 							onClick={() => setExtensionsOpen(true)}
 						/>
-					</div>
-				)}
+					)}
+					<SessionToolsButton />
+				</div>
 				<div className="flex h-full items-center justify-center px-6">
 					<h1 className="text-center text-2xl font-medium text-foreground" data-testid="new-session-prompt">
 						<Trans>What's on your plan today?</Trans>

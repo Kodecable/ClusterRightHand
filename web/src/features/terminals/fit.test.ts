@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
 	BASE_FONT_SIZE,
 	clampFontSize,
+	fillGrid,
 	fitCellFont,
 	fitGrid,
 	fittedFontSize,
@@ -156,6 +157,38 @@ describe("fitCellFont", () => {
 		};
 		expect(fitCellFont(800, 480, 80, 24, BASE_FONT_SIZE, probe)).toBeUndefined();
 	});
+});
+
+describe("fillGrid", () => {
+	test("takes the grid's shape from the area, not from 80:24", () => {
+		const cell = { width: 8, height: 16 };
+		// A tall, narrow column (the session tools dock): 39 columns and 45 rows, not an 80:24 grid.
+		expect(fillGrid({ width: 312, height: 720 }, cell)).toEqual({ rows: 45, cols: 39 });
+		// The same text at the default font fills the width it has, whatever its ratio.
+		expect(fillGrid({ width: 800, height: 260 }, cell)).toEqual({ rows: 16, cols: 100 });
+	});
+
+	test("clamps both dimensions inside 1..1000", () => {
+		// 10000 × 5000 cells: both scale by the same factor, so the area's 2:1 shape survives the clamp.
+		expect(fillGrid({ width: 10_000, height: 5_000 }, { width: 1, height: 1 })).toEqual({
+			rows: 500,
+			cols: 1000,
+		});
+		expect(fillGrid({ width: 1, height: 1 }, { width: 100, height: 100 })).toEqual({ rows: 1, cols: 1 });
+	});
+
+	test("has no answer without a usable measurement", () => {
+		expect(fillGrid({ width: 0, height: 100 }, { width: 8, height: 16 })).toBeUndefined();
+		expect(fillGrid({ width: 100, height: 100 }, { width: 0, height: 16 })).toBeUndefined();
+	});
+});
+
+test("caps the font at a maximum when the area has room to grow", () => {
+	// A big area would grow the text past the default; a panel viewer keeps it at that size.
+	const area = { width: 2000, height: 2000 };
+	const cell = { width: 7.8, height: 15.6 };
+	expect(fittedFontSize(area, cell, BASE_FONT_SIZE, 80, 24, BASE_FONT_SIZE)).toBe(BASE_FONT_SIZE);
+	expect(fittedFontSize(area, cell, BASE_FONT_SIZE, 80, 24)).toBeGreaterThan(BASE_FONT_SIZE);
 });
 
 describe("fitGrid", () => {

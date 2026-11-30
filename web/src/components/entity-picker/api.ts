@@ -3,6 +3,8 @@ import type {
 	LibraryListResponse,
 	NodeGroupListResponse,
 	NodeListResponse,
+	PtyListResponse,
+	PtyView,
 	SessionListItem,
 	SigningCredentialView,
 	SshCredential,
@@ -17,6 +19,7 @@ import { nodeStatusLabel } from "@/components/status-badge";
 import { http, queryString } from "@/lib/api/client";
 import { displaySessionTitle } from "@/lib/session-title";
 import { signingCredentialKeyId } from "@/lib/signing-credential-key";
+import { terminalHeading, terminalStateLabel } from "@/lib/terminal-format";
 
 /**
  * The data half of EntityPicker: one search hook per entity kind (doc/design/webui.md "Entity search").
@@ -37,7 +40,8 @@ export type EntityKind =
 	| "library"
 	| "sshCredential"
 	| "signingCredential"
-	| "session";
+	| "session"
+	| "terminal";
 
 /** The concrete kind of one option; `directory` combines users and user groups. */
 export type EntityOptionKind =
@@ -47,7 +51,8 @@ export type EntityOptionKind =
 	| "nodeGroup"
 	| "sshCredential"
 	| "signingCredential"
-	| "session";
+	| "session"
+	| "terminal";
 
 export interface EntityOption {
 	id: string;
@@ -94,6 +99,8 @@ const ROOTS: Record<EntityKind, readonly string[]> = {
 	sshCredential: ["ssh-credentials", "picker"],
 	// The signing credentials page invalidates `["signing-credentials"]` on create, delete and registration.
 	signingCredential: ["signing-credentials", "picker"],
+	// Creating, resizing or ending a terminal invalidates `["terminals"]`, which refreshes this list.
+	terminal: ["terminals", "picker"],
 };
 
 export const entityPickerKeys = {
@@ -106,10 +113,12 @@ export const entityPickerKeys = {
 export interface EntitySessionScope {
 	ownerId?: string;
 	scope?: "mine" | "all";
+	/** The terminal kind's scope: a terminal associated with this session is listed first and marked. */
+	sessionId?: string;
 }
 
 function sessionScopeKey(options: EntitySessionScope): string {
-	return `${options.ownerId ?? ""}:${options.scope ?? "mine"}`;
+	return `${options.ownerId ?? ""}:${options.scope ?? "mine"}:${options.sessionId ?? ""}`;
 }
 
 function sessionSearchParams(
@@ -238,6 +247,25 @@ function sessionOption(
 		kind: "session",
 		primary: displaySessionTitle(session.title, i18n),
 		...(showOwner && session.ownerName !== "" ? { secondary: session.ownerName } : {}),
+	};
+}
+
+/** A terminal candidate: what the program calls itself over the node and the lifecycle state. */
+function terminalOption(
+	terminal: PtyView,
+	i18n: ReturnType<typeof useLingui>["i18n"],
+	sessionId: string | undefined,
+): EntityOption {
+	const parts = [terminal.nodeName ?? terminal.nodeId, terminalStateLabel(i18n, terminal.state)];
+	if (sessionId !== undefined && terminal.sessionIds.includes(sessionId)) {
+		parts.push(i18n._(msg`This session`));
+	}
+	return {
+		id: terminal.id,
+		kind: "terminal",
+		primary: terminalHeading(terminal.title, terminal.argv, i18n._(msg`Terminal`)),
+		secondary: parts.join(" · "),
+		disabled: terminal.state === "exited",
 	};
 }
 
@@ -409,6 +437,31 @@ async function fetchSearch(
 				more: body.nextCursor !== null,
 			};
 		}
+		case "terminal": {
+			// A person's reachable terminals are a short list (the API caps them), so it is fetched whole and
+			// filtered here; the session's own come first because that is what a session-side picker is for.
+			const body = await http.get<PtyListResponse>("/ptys", { signal });
+			const needle = q.toLowerCase();
+			const options = body.terminals
+				.map((terminal) => terminalOption(terminal, i18n, session.sessionId))
+				.filter(
+					(option) =>
+						needle === "" ||
+						option.primary.toLowerCase().includes(needle) ||
+						(option.secondary ?? "").toLowerCase().includes(needle),
+				);
+			const own = session.sessionId;
+			return {
+				options:
+					own === undefined
+						? options
+						: [
+								...options.filter((option) => option.secondary?.includes(i18n._(msg`This session`)) === true),
+								...options.filter((option) => option.secondary?.includes(i18n._(msg`This session`)) !== true),
+							],
+				more: false,
+			};
+		}
 	}
 }
 
@@ -530,6 +583,13 @@ async function fetchLabelsChunk(
 				{ signal },
 			);
 			return body.items.map((item) => sessionOption(item, i18n, session.ownerId !== undefined));
+		}
+		case "terminal": {
+			const body = await http.get<PtyListResponse>("/ptys", { signal });
+			const wanted = new Set(ids);
+			return body.terminals
+				.filter((terminal) => wanted.has(terminal.id))
+				.map((terminal) => terminalOption(terminal, i18n, session.sessionId));
 		}
 	}
 }

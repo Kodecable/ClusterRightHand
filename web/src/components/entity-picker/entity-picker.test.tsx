@@ -100,6 +100,35 @@ const NODE_B = {
 	connected: true,
 };
 
+/** The fields the picker reads from `GET /api/ptys`, over the ones a caller overrides. */
+function TERMINAL(id: string, title: string, sessionIds: string[]) {
+	return {
+		id,
+		nodeId: "n1",
+		nodeName: "worker-01",
+		userId: "u1",
+		username: "ops",
+		privileged: false,
+		argv: [],
+		size: { rows: 24, cols: 80 },
+		title,
+		state: "running",
+		exitCode: null,
+		creatingSessionId: null,
+		sessionIds,
+		idleTimeoutMs: null,
+		openedAt: "2026-01-01T00:00:00.000Z",
+		endedAt: null,
+		lastActivityAt: "2026-01-01T00:00:00.000Z",
+		viewers: [],
+		authorization: null,
+		authorizationPhase: null,
+		rejection: null,
+		approval: null,
+		approvalRequest: null,
+	};
+}
+
 const NODE_GROUP = {
 	id: "ng1",
 	name: "Ops fleet",
@@ -146,6 +175,15 @@ function mockFetch(): { calls: Call[] } {
 				// The endpoint returns the whole list; the picker filters by name or fingerprint.
 				return json({ credentials: [CREDENTIAL, UNNAMED_CREDENTIAL] });
 			}
+			if (url.pathname === "/api/ptys") {
+				return json({
+					enabled: true,
+					terminals: [
+						{ ...TERMINAL("pty-1", "build log", []), argv: [], nodeName: "worker-01" },
+						{ ...TERMINAL("pty-2", "shell", ["s1"]), argv: [], nodeName: "worker-02" },
+					],
+				});
+			}
 			if (url.pathname === "/api/me/signing-credentials") {
 				return json({ signingCredentials: SIGNING_CREDENTIALS });
 			}
@@ -190,6 +228,22 @@ function SingleHarness({
 			label="User"
 			value={value}
 			exclude={exclude}
+			onChange={(id) => {
+				setValue(id);
+				onPick?.(id);
+			}}
+		/>
+	);
+}
+
+function TerminalHarness({ sessionId, onPick }: { sessionId?: string; onPick?: (id: string | null) => void }) {
+	const [value, setValue] = useState<string | null>(null);
+	return (
+		<EntityPicker
+			kind="terminal"
+			label="Terminal"
+			value={value}
+			sessionId={sessionId}
 			onChange={(id) => {
 				setValue(id);
 				onPick?.(id);
@@ -369,6 +423,24 @@ describe("EntityPicker", () => {
 		renderWithI18n(<SingleHarness initial="u3" />);
 		await waitFor(() => expect(screen.getByRole("combobox", { name: "User" })).toHaveTextContent("Outside User"));
 		expect(calls.some((call) => call.ids === "u3")).toBe(true);
+	});
+
+	test("searches terminals and lists the session's own first, marked", async () => {
+		mockFetch();
+		const onPick = vi.fn();
+		renderWithI18n(<TerminalHarness sessionId="s1" onPick={onPick} />);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("combobox", { name: "Terminal" }));
+		await screen.findByPlaceholderText("Search terminals…");
+		const options = await screen.findAllByRole("option");
+		// `pty-2` is associated with the session, so it comes before `pty-1` despite the server's order.
+		expect(options.map((option) => option.textContent)).toEqual([
+			expect.stringContaining("shell"),
+			expect.stringContaining("build log"),
+		]);
+		expect(options[0]).toHaveTextContent("This session");
+		await user.click(options[1] as HTMLElement);
+		await waitFor(() => expect(onPick).toHaveBeenCalledWith("pty-1"));
 	});
 
 	test("excludes ids from the results", async () => {
