@@ -93,8 +93,8 @@ type Migration = { readonly version: number; readonly statements: readonly strin
 
 /**
  * Ordered schema history. Version 1 is the SQLite schema at pi-durable 1.4.0 (SQLite version 2) in PostgreSQL,
- * including the generated `search_text` column (and the function that computes it) for session search.
- * Future changes append version 2, 3, …
+ * including the generated `search_text` column (and the function that computes it) for session search. Later
+ * changes append a version, and a released version is only appended to (doc/design/compatibility.md "Database").
  */
 export function createMigrations(schema: PgSchema): readonly Migration[] {
 	const { tables, indexes, functions } = schema;
@@ -261,23 +261,33 @@ export function createMigrations(schema: PgSchema): readonly Migration[] {
 			GENERATED ALWAYS AS (${functions.entrySearchText}(record)) STORED`,
 	];
 	/**
-	 * Version 2 changes one thing: a NUL byte in the record no longer fails the commit. PostgreSQL text cannot
-	 * hold U+0000, and the function decodes a message's JSON string back to text for the search column, so a
-	 * `\u0000` in a user message, in an assistant text block or in what a tool reported made every insert of
-	 * that entry fail; a failed commit fails the durable Session, and the whole agent runtime goes down with it
-	 * until the entry is no longer written. The escape is replaced in the record's text before it is parsed, so
-	 * the searchable text holds U+FFFD where the NUL was. The record itself is unchanged: JSON escapes the NUL,
-	 * and only the generated column decodes it.
+	 * Version 2 replaces the search function. PostgreSQL text cannot hold U+0000 and jsonb rejects an unpaired
+	 * surrogate, and the function decodes a message's JSON string back to text for the search column, so a
+	 * `\u0000` or a lone surrogate in a user message, in an assistant text block or in what a tool reported made
+	 * every insert of that entry fail; a failed commit fails the durable Session, and the whole agent runtime
+	 * goes down with it until the entry is no longer written.
+	 *
+	 * The record's serialized escapes are tokenized rather than replaced as a fixed string: an escape is
+	 * consumed together with the backslash that starts it, a valid surrogate pair wins over a single escape, and
+	 * only a real NUL or an unpaired surrogate becomes U+FFFD. An escaped backslash stays as it is, so text that
+	 * mentions `\u0000` literally keeps its backslash and stays searchable. The record itself is unchanged: JSON
+	 * escapes the byte, and only the generated column decodes it.
+	 *
+	 * No row needs recomputing: version 1 refused the entries this function reads differently and computed every
+	 * other text the same way, so its search column already holds these values.
 	 */
-	const entrySearchTextWithoutNul: readonly string[] = [
-		searchTextFunction(
-			"CREATE OR REPLACE FUNCTION",
-			"SELECT replace(entry_record, '\\u0000', '\\ufffd')::jsonb AS document",
-		),
-	];
+	const escapedDocument = String.raw`SELECT (
+		CASE WHEN strpos(entry_record, chr(92) || 'u') = 0 THEN entry_record
+		ELSE (
+			SELECT string_agg(CASE WHEN token[2] IS NULL THEN token[1] ELSE chr(92) || 'ufffd' END, '' ORDER BY ord)
+			FROM regexp_matches(entry_record,
+				$token$([^\\]+|\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|(\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2}))|\\.)$token$,
+				'g') WITH ORDINALITY AS parts(token, ord)
+		) END
+	)::jsonb AS document`;
 	return [
 		{ version: 1, statements: [...initialSchema, ...entrySearchText] },
-		{ version: 2, statements: entrySearchTextWithoutNul },
+		{ version: 2, statements: [searchTextFunction("CREATE OR REPLACE FUNCTION", escapedDocument)] },
 	];
 }
 

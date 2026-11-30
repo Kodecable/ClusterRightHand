@@ -30,7 +30,7 @@ import { shareSession } from "../src/sessions/sharing.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { PgStorage } from "../src/storage/pg-durable/index.ts";
-import { createMigrations, createSchema } from "../src/storage/pg-durable/schema.ts";
+import { advisoryKey, applyMigrations, createMigrations, createSchema } from "../src/storage/pg-durable/schema.ts";
 import { createUser } from "../src/users/service.ts";
 import { UserError } from "../src/util/errors.ts";
 import { newId } from "../src/util/id.ts";
@@ -692,18 +692,34 @@ describeBackends("session search", (backend) => {
 });
 
 describe.skipIf(!pgUrl)("pg-durable search schema", () => {
-	it("creates the search function and generated column and refuses a newer database", async () => {
+	it("upgrades a version-1 search column and refuses a newer database", async () => {
 		const schema = `t_${randomBytes(6).toString("hex")}`;
 		const admin = new pg.Pool({ connectionString: pgUrl });
 		const pool = new pg.Pool({ connectionString: pgUrl, options: `-c search_path=${schema}`, max: 2 });
 		try {
 			const layout = createSchema(schema, "pi_");
-			expect(createMigrations(layout)).toHaveLength(1);
+			const migrations = createMigrations(layout);
+			expect(migrations.map(({ version }) => version)).toEqual([1, 2]);
 			// Create the schema under the same DDL lock openTestDb uses, so no Kysely migrator in a
 			// parallel test file introspects the schema mid-creation.
 			await withDdlLock(async () => {
 				await admin.query(`create schema "${schema}"`);
 			});
+			// A version-1 database can already hold text that mentions an escape literally; the upgrade must
+			// leave it alone, since version 1 computed it the same way.
+			const original = String.raw`literal \u0000 and \ud800`;
+			const oldRecord = JSON.stringify({ kind: "pi.user", model: [{ role: "user", content: original }] });
+			await withDdlLock(() =>
+				applyMigrations(pool, layout, migrations.slice(0, 1), advisoryKey("migrate", schema, "pi_")),
+			);
+			await pool.query(
+				`insert into ${layout.tables.entries} (id, conversation_id, head, commit_seq, record) values (2, 1, null, 1, $1)`,
+				[oldRecord],
+			);
+			const before = await pool.query<{ search_text: string }>(
+				`select search_text from ${layout.tables.entries} where id = 2`,
+			);
+			expect(before.rows[0]?.search_text).toBe(original);
 			const storage = await withDdlLockOn("postgres", () => PgStorage.open(pool, { prefix: "pi_" }));
 			try {
 				const record = JSON.stringify({
@@ -723,7 +739,7 @@ describe.skipIf(!pgUrl)("pg-durable search schema", () => {
 				const version = await pool.query<{ version: number }>(
 					`select version from ${layout.tables.durableSchema} where singleton = 1`,
 				);
-				expect(version.rows[0]?.version).toBe(1);
+				expect(version.rows[0]?.version).toBe(2);
 				const fn = await pool.query<{ text: string | null }>(`select ${layout.functions.entrySearchText}($1) as text`, [
 					JSON.stringify({
 						kind: "pi.assistant",
@@ -731,19 +747,32 @@ describe.skipIf(!pgUrl)("pg-durable search schema", () => {
 					}),
 				]);
 				expect(fn.rows[0]?.text).toBe("function works");
+				const upgraded = await pool.query<{ record: string; search_text: string }>(
+					`select record, search_text from ${layout.tables.entries} where id = 2`,
+				);
+				expect(upgraded.rows[0]).toEqual({ record: oldRecord, search_text: original });
+				const text = `${original}\u0000\ud800😀\udfff`;
+				const encoded = JSON.stringify({
+					kind: "pi.assistant",
+					model: [{ role: "assistant", content: [{ type: "text", text }] }],
+				});
+				const escaped = await pool.query<{ text: string }>(`select ${layout.functions.entrySearchText}($1) as text`, [
+					encoded,
+				]);
+				expect(escaped.rows[0]?.text).toBe(`${original}��😀�`);
 			} finally {
 				await storage.close(BACKGROUND_CONTEXT);
 			}
 
 			// A database newer than this binary is refused instead of being opened.
-			await pool.query(`update ${layout.tables.durableSchema} set version = 2 where singleton = 1`);
+			await pool.query(`update ${layout.tables.durableSchema} set version = 3 where singleton = 1`);
 			await expect(withDdlLockOn("postgres", () => PgStorage.open(pool, { prefix: "pi_" }))).rejects.toThrow(
-				/newer than supported version 1/,
+				/newer than supported version 2/,
 			);
 		} finally {
 			await pool.end();
 			await withDdlLock(async () => {
-				await admin.query(`drop schema "${schema}" cascade`);
+				await admin.query(`drop schema if exists "${schema}" cascade`);
 			});
 			await admin.end();
 		}
