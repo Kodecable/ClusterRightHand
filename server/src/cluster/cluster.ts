@@ -425,10 +425,11 @@ export class Cluster {
 		return tasks.decide(this.#core, id, decision, expect);
 	}
 
-	/**
-	 * Ends the waiting tasks of a node that was just deleted (doc/design/execution.md "State machine"): they can
-	 * never dispatch, and nothing else would ever settle them. Returns how many tasks ended.
-	 */
+	endTasksWithoutNodeAccess(): Promise<void> {
+		return tasks.endTasksWithoutNodeAccess(this.#core);
+	}
+
+	/** Ends waiting tasks of a node that was deleted and notifies its terminals and metrics. */
 	endNodeTasks(nodeId: string): Promise<number> {
 		this.#core.terminals?.onNodeRemoved(nodeId);
 		this.#core.metrics?.onNodeRemoved(nodeId);

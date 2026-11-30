@@ -255,6 +255,7 @@ export interface UserRoutesOptions {
 	terminals?: TerminalService;
 	/** The terminal attachments: disable and a role change end the ones that lost access. */
 	terminalAttachments?: TerminalAttachments;
+	onNodeAccessChanged?: () => Promise<void>;
 }
 
 /** Expects requireUser to have run. */
@@ -363,8 +364,11 @@ export function userRoutes(db: Db, options: UserRoutesOptions = {}) {
 		// Administrator and member see different sessions; a reconnect refetches under the new role.
 		if (body.kind !== undefined) {
 			options.sessions?.endUserStreams(id);
-			await options.sessions?.publishVisibilityChanged();
-			await options.terminalAttachments?.revalidateVisibility(id);
+			await Promise.all([
+				options.sessions?.publishVisibilityChanged(),
+				options.terminalAttachments?.revalidateVisibility(id),
+				options.onNodeAccessChanged?.(),
+			]);
 		}
 		void c.get("audit").record({
 			actor: userActor(c.get("user")),
@@ -469,6 +473,7 @@ export function userRoutes(db: Db, options: UserRoutesOptions = {}) {
 			.where("grantee_id", "=", userGroupId)
 			.execute();
 		await deleteUserGroup(db, userGroupId, (trx) => deleteGrantsForUserGroup(trx, userGroupId));
+		await options.onNodeAccessChanged?.();
 		const audience = members.map((member) => member.user_id);
 		for (const sessionId of new Set(shares.map((share) => share.resource_id))) {
 			await options.sessions?.publishShareRemoved(sessionId, audience);
@@ -500,6 +505,7 @@ export function userRoutes(db: Db, options: UserRoutesOptions = {}) {
 	app.openapi(removeMemberRoute, async (c) => {
 		const { id, userId } = c.req.valid("param");
 		await removeUserGroupMember(db, id, userId);
+		await options.onNodeAccessChanged?.();
 		await options.sessions?.publishUserGroupMemberChanged(id, userId, false);
 		await options.sessions?.publishVisibilityChanged();
 		void c.get("audit").record({

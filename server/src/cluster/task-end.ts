@@ -11,6 +11,7 @@ import type { NodeConnection } from "./connection.ts";
 import { type ClusterCore, now, type ReadyNode } from "./core.ts";
 import { parseTransferRecord, settleTransferOnExit } from "./data-transfer.ts";
 import { dropLive, EMPTY_OUTPUT, keepUnknownOutput, newLive } from "./live-output.ts";
+import { checkUserNodeAccess, userCanAccessNode } from "./node-access.ts";
 import { insertTask, writeTask } from "./task-rows.ts";
 import { outputColumns } from "./task-view.ts";
 import { type Actor, GROUP_TERMINAL, recorded, TERMINAL } from "./types.ts";
@@ -275,6 +276,36 @@ export async function endNodeTasks(core: ClusterCore, nodeId: string): Promise<n
 		});
 	}
 	return ended;
+}
+
+/**
+ * Reconciles waiting work against current grants, including alternate group or direct grants.
+ *
+ * Only work that has not started is withdrawn. A `dispatched` or `running` task is left alone on purpose:
+ * crha may already have accepted it, and reversing it is a separate decision, not part of a grant change
+ * (doc/design/access-control.md "Ownership, access grants and sharing").
+ */
+export async function endTasksWithoutNodeAccess(core: ClusterCore): Promise<void> {
+	const waiting = ["awaiting_approval", "awaiting_authorization"] as const;
+	const rows = await core.db
+		.selectFrom("tasks")
+		.select(["id", "on_behalf_of_user_id as userId", "node_id as nodeId"])
+		.where("state", "in", waiting)
+		.execute();
+	const allowed = await checkUserNodeAccess(core.db, rows);
+	for (const { id, userId, nodeId } of rows) {
+		if (allowed(userId, nodeId)) continue;
+		await core.taskQueue.run(id, async () => {
+			const row = await core.row(id);
+			if (!row || (row.state !== "awaiting_approval" && row.state !== "awaiting_authorization")) return;
+			if (await userCanAccessNode(core.db, row.on_behalf_of_user_id, row.node_id)) return;
+			if (!(await core.db.selectFrom("nodes").select("id").where("id", "=", row.node_id).executeTakeFirst())) {
+				await failNodeDeleted(core, id, row);
+			} else {
+				await failNodeAccessRevoked(core, id, row, [row.state]);
+			}
+		});
+	}
 }
 
 // ---- the node's reports ----

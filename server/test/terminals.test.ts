@@ -23,6 +23,8 @@ import { WebSocket } from "ws";
 import { Audit } from "../src/audit/audit.ts";
 import { Cluster } from "../src/cluster/cluster.ts";
 import type { ServerIdentity } from "../src/cluster/identity.ts";
+import { createNodeAccessGrant } from "../src/cluster/node-access.ts";
+import { createNodeGroup, setNodeGroupMembers } from "../src/cluster/node-groups.ts";
 import type { NodeRow } from "../src/cluster/nodes.ts";
 import { bindMasterKey, MasterKey } from "../src/keys/master-key.ts";
 import { createRootRuleSet, setRulePreset } from "../src/policy/store.ts";
@@ -1166,6 +1168,62 @@ describe("terminals", () => {
 			expect(raced.status).toBe(404);
 		});
 
+		it.each(["grant", "node group"] as const)(
+			"closes an open terminal and its attachment when the last path through a %s is removed",
+			async (route) => {
+				const { node } = await connect();
+				const terminal = await openPerson(node);
+				const grant = await db
+					.selectFrom("node_access_grants")
+					.select("id")
+					.where("target_id", "=", node.id)
+					.executeTakeFirstOrThrow();
+				const orgId = await defaultOrgId(db);
+				const group = await createNodeGroup(db, orgId, "overlapping-access");
+				await setNodeGroupMembers(db, group.id, [node.id]);
+				const alternate = await createNodeAccessGrant(db, {
+					orgId,
+					granteeType: "user",
+					granteeId: owner.id,
+					targetType: "node_group",
+					targetId: group.id,
+					createdByUserId: admin.id,
+				});
+				const cookie = await login(app, "owner", "password-123");
+				const adminCookie = await login(app, "root", "root-password");
+				const ws = await attachWebSocket(terminal.id, cookie);
+				try {
+					await waitFor("viewer attached", () => terminal.viewers.size === 1);
+					const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
+					const removedDirect = await call(app, `/api/node-access-grants/${grant.id}`, {
+						cookie: adminCookie,
+						method: "DELETE",
+						body: {},
+					});
+					expect(removedDirect.status).toBe(200);
+					expect(terminals.get(terminal.id)).toBe(terminal);
+					const revoked =
+						route === "grant"
+							? await call(app, `/api/node-access-grants/${alternate.id}`, {
+									cookie: adminCookie,
+									method: "DELETE",
+									body: {},
+								})
+							: await call(app, `/api/node-groups/${group.id}/members`, {
+									cookie: adminCookie,
+									method: "PUT",
+									body: { nodeIds: [] },
+								});
+					expect(revoked.status).toBe(200);
+					expect(terminals.get(terminal.id)).toBeUndefined();
+					await closed;
+					expect((await call(app, `/api/ptys/${terminal.id}`, { cookie })).status).toBe(404);
+				} finally {
+					ws.terminate();
+				}
+			},
+		);
+
 		it("lists an agent's terminal approval with its terminal action and decides it through the shared route", async () => {
 			const { node, key } = await connect();
 			const session = await createSessionRow(db, owner.id, "pty-approval");
@@ -1449,9 +1507,10 @@ describe("terminals", () => {
 			await waitFor("viewer detached", async () => (await terminals.view(terminal)).viewers.length === 0);
 		});
 
-		it("closes an administrator's attachment when a role change removes its visibility", async () => {
+		it.each(["API", "polling"])("revokes terminal access after administrator demotion (%s)", async (via) => {
 			const { node } = await connect();
 			const terminal = await openPerson(node);
+			const adminTerminal = await terminals.openForPerson({ user: { ...userOf(admin), kind: "admin" }, node: node.id });
 			await createUser(db, {
 				username: "demoter",
 				kind: "admin",
@@ -1462,13 +1521,20 @@ describe("terminals", () => {
 			const ws = await attachWebSocket(terminal.id, adminCookie);
 			await waitFor("viewer attached", async () => (await terminals.view(terminal)).viewers.length === 1);
 
-			const out = await call(app, `/api/users/${admin.id}`, {
-				method: "PATCH",
-				cookie: demoterCookie,
-				body: { kind: "member" },
-			});
-			expect(out.status).toBe(200);
+			if (via === "API") {
+				const out = await call(app, `/api/users/${admin.id}`, {
+					method: "PATCH",
+					cookie: demoterCookie,
+					body: { kind: "member" },
+				});
+				expect(out.status).toBe(200);
+			} else {
+				await db.updateTable("users").set({ kind: "member" }).where("id", "=", admin.id).execute();
+			}
+
+			await waitFor("former administrator's terminal closed", () => terminals.get(adminTerminal.id) === undefined);
 			await waitFor("attachment closed", () => ws.readyState === WebSocket.CLOSED);
+			expect(terminals.get(terminal.id)).toBe(terminal);
 			await waitFor("viewer detached", async () => (await terminals.view(terminal)).viewers.length === 0);
 		});
 

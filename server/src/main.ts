@@ -330,7 +330,10 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 			);
 		});
 	});
-	// Signature waits that outlived their deadline while crhs was down end before requests are served.
+	// Reconcile node access and signature waits before requests are served.
+	await cluster
+		.endTasksWithoutNodeAccess()
+		.catch((err: unknown) => console.error("waiting task access sweep failed:", err));
 	await cluster.sweepAuthorizationWaits();
 	// A token that expired while crhs was down must not leave its waiting work behind either.
 	await cancelExpiredTokenWaits(db, cluster, taskGroups);
@@ -401,14 +404,15 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 	});
 	// The last sweeps are awaited at shutdown, so they cannot write after the database is destroyed.
 	let sweepRun: Promise<void> = Promise.resolve();
-	// Every five minutes: expired login sessions, signature waits past their deadline, and the waiting
-	// work of expired API tokens.
+	// Every five minutes: reconcile node grants, login sessions, signature waits and expired API tokens.
 	const sweep = setInterval(
 		() => {
 			sweepRun = Promise.all([
 				deleteExpiredWebSessions(db).catch((err: unknown) => console.error("session sweep failed:", err)),
 				cluster
-					.sweepAuthorizationWaits()
+					.endTasksWithoutNodeAccess()
+					.catch((err: unknown) => console.error("waiting task access sweep failed:", err))
+					.then(() => cluster.sweepAuthorizationWaits())
 					.catch((err: unknown) => console.error("authorization wait sweep failed:", err)),
 				cancelExpiredTokenWaits(db, cluster, taskGroups).catch((err: unknown) =>
 					console.error("API token expiry sweep failed:", err),

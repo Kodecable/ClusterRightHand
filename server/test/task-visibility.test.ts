@@ -1,14 +1,17 @@
 import type { TaskSpec } from "@crh/protocol";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApiToken } from "../src/auth/api-tokens.ts";
 import { Cluster, type TaskView } from "../src/cluster/cluster.ts";
+import { checkUserNodeAccess, createNodeAccessGrant } from "../src/cluster/node-access.ts";
+import { createNodeGroup, setNodeGroupMembers } from "../src/cluster/node-groups.ts";
 import { TaskGroups } from "../src/cluster/task-groups.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
+import { addUserGroupMember, createUserGroup } from "../src/users/user-groups.ts";
 import { newId } from "../src/util/id.ts";
 import { type App, call, login, makeApp } from "./helpers/api.ts";
-import { openTestDb } from "./helpers/db.ts";
+import { describeBackends, openTestDb } from "./helpers/db.ts";
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
@@ -17,7 +20,7 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
  * see all, the on_behalf_of user keeps seeing their task after losing node access, session-sharing viewers see
  * the session's tasks, and node access never reveals another user's task.
  */
-describe("task visibility (sqlite)", () => {
+describeBackends("task visibility", (backend) => {
 	let db: Db;
 	let app: App;
 	let cluster: Cluster;
@@ -27,6 +30,7 @@ describe("task visibility (sqlite)", () => {
 	let aliceCookie: string;
 	let bobCookie: string;
 	let rootCookie: string;
+	let rootId: string;
 	let nodeId: string;
 
 	const spec: TaskSpec = { kind: "exec", command: { argv: ["true"] }, env: {}, cwd: "", stdin: null };
@@ -93,13 +97,13 @@ describe("task visibility (sqlite)", () => {
 	};
 
 	beforeEach(async () => {
-		db = await openTestDb("sqlite");
+		db = await openTestDb(backend);
 		cluster = new Cluster(db, { nodeOfflineGraceMs: 10 });
 		groups = new TaskGroups(db, cluster, {});
 		app = makeApp(db, undefined, { cluster, taskGroups: groups });
 		const alice = await createUser(db, { username: "alice", kind: "member", password: "password-123" });
 		const bob = await createUser(db, { username: "bob", kind: "member", password: "password-123" });
-		await createUser(db, { username: "root", kind: "admin", password: "password-123" });
+		rootId = (await createUser(db, { username: "root", kind: "admin", password: "password-123" })).id;
 		aliceId = alice.id;
 		bobId = bob.id;
 		aliceCookie = await login(app, "alice", "password-123");
@@ -180,16 +184,21 @@ describe("task visibility (sqlite)", () => {
 		expect((await getTask(bobCookie, task.id)).status).toBe(404);
 	});
 
-	it("ends a task waiting for approval with node_access_revoked when the grant is removed", async () => {
-		const alice = { sessionId: "s", userId: aliceId, username: "alice", kind: "member" as const };
-		const { view: token } = await createApiToken(db, alice, { name: "t", rulePreset: "ask" });
+	const makeWaitingTask = async (userId: string, kind: "member" | "admin" = "member") => {
+		const user = { sessionId: "s", userId, username: userId, kind };
+		const { view: token } = await createApiToken(db, user, { name: "t", rulePreset: "ask" });
 		const task = await cluster.createTask({
 			nodeId,
 			spec,
 			chain: [{ type: "api_token", id: token.id }],
-			actor: { type: "api_token", id: token.id, onBehalfOfUserId: aliceId },
+			actor: { type: "api_token", id: token.id, onBehalfOfUserId: userId },
 		});
 		expect(task.state).toBe("awaiting_approval");
+		return task;
+	};
+
+	it("ends a task waiting for approval with node_access_revoked when the grant is removed", async () => {
+		const task = await makeWaitingTask(aliceId);
 		await db.deleteFrom("node_access_grants").where("grantee_id", "=", aliceId).execute();
 		await cluster.decide(task.id, {
 			decision: "approved",
@@ -200,5 +209,107 @@ describe("task visibility (sqlite)", () => {
 		expect(after.state).toBe("errored");
 		expect(after.errorCode).toBe("node_access_revoked");
 		expect(after.errorMessage).toMatch(/access to the node was revoked/);
+	});
+	it("ends a pending task when its last node grant is deleted through the API", async () => {
+		const task = await makeWaitingTask(aliceId);
+		const grant = await db
+			.selectFrom("node_access_grants")
+			.select("id")
+			.where("grantee_id", "=", aliceId)
+			.executeTakeFirstOrThrow();
+		const response = await call(app, `/api/node-access-grants/${grant.id}`, {
+			method: "DELETE",
+			body: {},
+			cookie: rootCookie,
+		});
+		expect(response.status).toBe(200);
+		expect(await cluster.getTask(task.id)).toMatchObject({ state: "errored", errorCode: "node_access_revoked" });
+	});
+	it.each(["remove membership", "delete group"] as const)(
+		"ends only work without another grant when administrators %s",
+		async (route) => {
+			const group = await createUserGroup(db, "operators");
+			await addUserGroupMember(db, group.id, aliceId);
+			await addUserGroupMember(db, group.id, bobId);
+			await createNodeAccessGrant(db, {
+				orgId: await defaultOrgId(db),
+				granteeType: "user_group",
+				granteeId: group.id,
+				targetType: "node",
+				targetId: nodeId,
+				createdByUserId: rootId,
+			});
+			await db.deleteFrom("node_access_grants").where("grantee_id", "=", aliceId).execute();
+			const groupOnly = await makeWaitingTask(aliceId);
+			const withDirectGrant = await makeWaitingTask(bobId);
+			const path = `/api/user-groups/${group.id}`;
+			const response = await call(app, route === "delete group" ? path : `${path}/members/${aliceId}`, {
+				method: "DELETE",
+				body: {},
+				cookie: rootCookie,
+			});
+			expect(response.status).toBe(200);
+			expect(await cluster.getTask(groupOnly.id)).toMatchObject({ state: "errored", errorCode: "node_access_revoked" });
+			expect(await cluster.getTask(withDirectGrant.id)).toMatchObject({ state: "awaiting_approval" });
+		},
+	);
+
+	it("ends an administrator's waiting work on an ungranted node when the administrator is demoted", async () => {
+		const user = await createUser(db, { username: "demoted", kind: "admin", password: "password-123" });
+		const task = await makeWaitingTask(user.id, "admin");
+		const response = await call(app, `/api/users/${user.id}`, {
+			method: "PATCH",
+			body: { kind: "member" },
+			cookie: rootCookie,
+		});
+		expect(response.status).toBe(200);
+		expect(await cluster.getTask(task.id)).toMatchObject({ state: "errored", errorCode: "node_access_revoked" });
+	});
+	it("keeps waiting work with a direct grant when a node is removed from a granted group", async () => {
+		const orgId = await defaultOrgId(db);
+		const group = await createNodeGroup(db, orgId, "operators");
+		await setNodeGroupMembers(db, group.id, [nodeId]);
+		const users = await createUserGroup(db, "node-group-users");
+		await addUserGroupMember(db, users.id, aliceId);
+		await addUserGroupMember(db, users.id, bobId);
+		await createNodeAccessGrant(db, {
+			orgId,
+			granteeType: "user_group",
+			granteeId: users.id,
+			targetType: "node_group",
+			targetId: group.id,
+			createdByUserId: rootId,
+		});
+		await db.deleteFrom("node_access_grants").where("grantee_id", "=", aliceId).execute();
+		const groupOnly = await makeWaitingTask(aliceId);
+		const withDirectGrant = await makeWaitingTask(bobId);
+		const response = await call(app, `/api/node-groups/${group.id}/members`, {
+			method: "PUT",
+			body: { nodeIds: [] },
+			cookie: rootCookie,
+		});
+		expect(response.status).toBe(200);
+		expect(await cluster.getTask(groupOnly.id)).toMatchObject({ state: "errored", errorCode: "node_access_revoked" });
+		expect(await cluster.getTask(withDirectGrant.id)).toMatchObject({ state: "awaiting_approval" });
+	});
+
+	it("checks repeated and unique access pairs in bounded batches", async () => {
+		let queries = 0;
+		const countedDb = db.withPlugin({
+			transformQuery({ node }) {
+				queries++;
+				return node;
+			},
+			async transformResult({ result }) {
+				return result;
+			},
+		});
+		const allowed = await checkUserNodeAccess(countedDb, [
+			...Array.from({ length: 1000 }, () => ({ userId: aliceId, nodeId })),
+			...Array.from({ length: 200 }, (_, index) => ({ userId: aliceId, nodeId: `missing-${index}` })),
+		]);
+		expect(queries).toBe(2);
+		expect(allowed(aliceId, nodeId)).toBe(true);
+		expect(allowed(aliceId, "missing-199")).toBe(false);
 	});
 });

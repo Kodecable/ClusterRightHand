@@ -194,13 +194,19 @@ export class TerminalAttachServer implements TerminalAttachments {
 	 * loses the terminals of other users; a disabled user loses every attachment they still hold.
 	 */
 	async revalidateVisibility(userId: string): Promise<void> {
+		const attachments = [...this.#attachments.values()].filter((attachment) => attachment.userId === userId);
+		await this.#revalidateUserAttachments(userId, attachments);
+	}
+
+	async #revalidateUserAttachments(userId: string, attachments: readonly Attachment[]): Promise<void> {
+		if (attachments.length === 0) return;
 		const row = await this.#db
 			.selectFrom("users")
 			.select(["username", "kind", "status"])
 			.where("id", "=", userId)
 			.executeTakeFirst();
-		for (const attachment of [...this.#attachments.values()]) {
-			if (attachment.userId !== userId || attachment.closed) continue;
+		for (const attachment of attachments) {
+			if (attachment.closed) continue;
 			const terminal = this.#terminals.get(attachment.ptyId);
 			if (row?.status !== "active" || !terminal) {
 				this.#closeAttachment(attachment, "access_revoked");
@@ -221,7 +227,11 @@ export class TerminalAttachServer implements TerminalAttachments {
 		if (!this.#accepting || this.#sweeping) return;
 		this.#sweeping = true;
 		try {
+			const revalidateNodes = this.#terminals.revalidateNodeAccess().catch((err: unknown) => {
+				console.error("revalidating terminal node access failed:", err);
+			});
 			const alive = new Map<string, boolean>();
+			const byUser = new Map<string, Attachment[]>();
 			for (const attachment of [...this.#attachments.values()]) {
 				if (attachment.closed) continue;
 				let current = alive.get(attachment.webSessionId);
@@ -229,8 +239,18 @@ export class TerminalAttachServer implements TerminalAttachments {
 					current = await webSessionAlive(this.#db, attachment.webSessionId);
 					alive.set(attachment.webSessionId, current);
 				}
-				if (!current) this.#closeAttachment(attachment, "signed_out");
+				if (!current) {
+					this.#closeAttachment(attachment, "signed_out");
+					continue;
+				}
+				const attachments = byUser.get(attachment.userId) ?? [];
+				if (attachments.length === 0) byUser.set(attachment.userId, attachments);
+				attachments.push(attachment);
 			}
+			await Promise.all([
+				revalidateNodes,
+				...Array.from(byUser, ([userId, attachments]) => this.#revalidateUserAttachments(userId, attachments)),
+			]);
 		} finally {
 			this.#sweeping = false;
 		}
@@ -317,7 +337,7 @@ export class TerminalAttachServer implements TerminalAttachments {
 			username: current.username,
 			kind: current.kind,
 		};
-		if (!this.#terminals.canSee(verified, terminal)) {
+		if (!this.#terminals.canSee(verified, terminal) || !(await this.#terminals.checkNodeAccess(terminal))) {
 			this.#rejectUnknownTerminal(live);
 			return;
 		}
@@ -343,7 +363,7 @@ export class TerminalAttachServer implements TerminalAttachments {
 		}
 
 		const onMessage = (data: RawData, isBinary: boolean) => {
-			if (live.closed || ws.readyState !== 1) return;
+			if (live.closed || terminal.closing || ws.readyState !== 1) return;
 			if (isBinary) {
 				void this.#terminals.write(terminal, toBytes(data)).catch((err: unknown) => {
 					ws.send(JSON.stringify({ type: "error", message: err instanceof Error ? err.message : String(err) }));

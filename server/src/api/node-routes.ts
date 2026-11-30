@@ -628,6 +628,7 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 			purpose: "browse",
 		});
 		const done = browsed(await waitForBrowse(c, task.id));
+		if (!(await access(c, nodeId))) throw new NotFoundError("no such node");
 		const result = done.result;
 		if (result?.kind !== "file.list") throw new UserError("the node reported no listing");
 		const entries = result.entries.map((entry) => ({
@@ -655,6 +656,7 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 			purpose: "browse",
 		});
 		const done = browsed(await waitForBrowse(c, task.id));
+		if (!(await access(c, nodeId))) throw new NotFoundError("no such node");
 		const result = done.result;
 		if (result?.kind !== "file.stat") throw new UserError("the node reported no file");
 		const file = {
@@ -716,6 +718,12 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 		if (result?.kind !== "file.pull") {
 			await discardLocation(options.cluster.transferContext(), location);
 			throw new UserError("the node reported no file");
+		}
+		try {
+			if (!(await access(c, nodeId))) throw new NotFoundError("no such node");
+		} catch (err) {
+			await discardLocation(options.cluster.transferContext(), location);
+			throw err;
 		}
 		const opened = openTransferLocation(options.cluster.transferContext(), location);
 		const name = path.slice(path.lastIndexOf("/") + 1);
@@ -1003,6 +1011,7 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 		const { nodeGroups } = c.req.valid("json");
 		const nodeGroupIds = await resolveNodeGroupIds(db, row.org_id, nodeGroups);
 		const current = await setNodeGroupsForNode(db, id, nodeGroupIds);
+		await options.onNodeAccessChanged?.();
 		void c.get("audit").record({
 			actor: userActor(c.get("user")),
 			action: "node.node_groups_changed",

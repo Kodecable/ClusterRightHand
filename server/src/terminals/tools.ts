@@ -118,7 +118,7 @@ export function keysToBytes(
 	return new TextEncoder().encode(text);
 }
 
-/** The terminal the session may use, or an error naming why not. */
+/** Like the WebUI, use the registry after grant-change cleanup to avoid a query per tool call. */
 function terminalFor(ctx: PtyToolContext, id: string): Terminal {
 	if (!ctx.terminals) throw new UserError("the terminal subsystem is not available", "pty_disabled");
 	const terminal = ctx.terminals.get(id);
@@ -349,6 +349,7 @@ export async function ptyWrite(
 		throw new UserError("give text, keys or both", "invalid_argument");
 	}
 	await requireIoDecision(ctx, terminal, args.text ?? "", args.keys ?? []);
+	if (terminal.closing) throw new UserError("the terminal is closed", "closed");
 	const chunks: Uint8Array[] = [];
 	if (args.text !== undefined && args.text !== "") chunks.push(new TextEncoder().encode(args.text));
 	if (args.keys !== undefined && args.keys.length > 0) {
@@ -375,6 +376,7 @@ export async function ptyResize(
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
 	await requireIoDecision(ctx, terminal, "", []);
+	if (terminal.closing) throw new UserError("the terminal is closed", "closed");
 	await service.resize(terminal, args.rows, args.cols);
 	return textResult([{ output: `Terminal ${terminal.id} is now ${args.rows}x${args.cols}.` }], {
 		details: { pty_id: terminal.id, rows: args.rows, cols: args.cols },

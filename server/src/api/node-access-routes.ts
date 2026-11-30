@@ -67,7 +67,7 @@ const deleteRoute = defineRoute({
  * access level. A duplicate grant is a 409, so a retry does not claim to have created another one.
  * Expects requireUser to have run.
  */
-export function nodeAccessRoutes(db: Db) {
+export function nodeAccessRoutes(db: Db, onNodeAccessChanged?: () => Promise<void>) {
 	const app = apiRouter();
 
 	app.openapi(listRoute, async (c) => {
@@ -120,6 +120,7 @@ export function nodeAccessRoutes(db: Db) {
 		const grant = await getNodeAccessGrant(db, id);
 		if (!grant) throw new NotFoundError("no such grant");
 		await deleteNodeAccessGrant(db, id);
+		await onNodeAccessChanged?.();
 		void c.get("audit").record({
 			actor: userActor(c.get("user")),
 			action: "node_access_grant.deleted",

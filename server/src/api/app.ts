@@ -167,6 +167,7 @@ export interface AppOptions extends AuthRoutesOptions {
 	terminals?: TerminalService;
 	/** The browser attachments of that subsystem; revocation and role changes end them too. */
 	terminalAttachments?: TerminalAttachments;
+	onNodeAccessChanged?: () => Promise<void>;
 	/** The host metrics store behind the node metrics API (doc/design/metrics.md). */
 	metricsStore?: MetricsStore;
 	/** Alias of `metricsStore` for callers that already name the store `metrics`, as `main.ts` does. */
@@ -221,8 +222,17 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 	 */
 	let revalidateStreams: ((userId: string) => Promise<void>) | undefined;
 	const onWebSessionsRevoked = async (userId: string): Promise<void> => {
-		await options.terminalAttachments?.revalidateWebSessions(userId);
-		await revalidateStreams?.(userId);
+		await Promise.all([options.terminalAttachments?.revalidateWebSessions(userId), revalidateStreams?.(userId)]);
+	};
+
+	const onNodeAccessChanged = async (): Promise<void> => {
+		const results = await Promise.allSettled([
+			options.terminals?.revalidateNodeAccess(),
+			cluster?.endTasksWithoutNodeAccess(),
+		]);
+		for (const result of results) {
+			if (result.status === "rejected") console.error("revalidating node access failed:", result.reason);
+		}
 	};
 
 	// One error handler for every route (see errors.ts), so each route group keeps only its own routes.
@@ -298,6 +308,7 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 			...(options.terminals ? { terminals: options.terminals } : {}),
 			...(options.terminalAttachments ? { terminalAttachments: options.terminalAttachments } : {}),
 			revalidateWebSessions: onWebSessionsRevoked,
+			onNodeAccessChanged,
 		}),
 	);
 	app.route("/api", userSettingsRoutes(db, options.agent ? { models: options.agent.models } : {}));
@@ -314,9 +325,12 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 		}),
 	);
 	app.route("/api", libraryRoutes(db, options.libraryBackend ? { backend: options.libraryBackend } : {}));
-	app.route("/api", nodeRoutes(db, { ...options, signingKeys, ...(taskGroups ? { taskGroups } : {}) }));
-	app.route("/api", nodeGroupRoutes(db));
-	app.route("/api", nodeAccessRoutes(db));
+	app.route(
+		"/api",
+		nodeRoutes(db, { ...options, onNodeAccessChanged, signingKeys, ...(taskGroups ? { taskGroups } : {}) }),
+	);
+	app.route("/api", nodeGroupRoutes(db, onNodeAccessChanged));
+	app.route("/api", nodeAccessRoutes(db, onNodeAccessChanged));
 	app.route("/api", privilegeRoutes({ db, ...(signingKeys ? { signingKeys } : {}) }));
 	app.route(
 		"/api",

@@ -165,7 +165,10 @@ function ptyError(c: Context<AppEnv>, err: unknown): never {
 		const status =
 			err.code === "not_found" || err.code === "node_not_found" || err.code === "session_not_found"
 				? 404
-				: err.code === "not_waiting" || err.code === "approval_pending" || err.code === "exited"
+				: err.code === "not_waiting" ||
+						err.code === "approval_pending" ||
+						err.code === "exited" ||
+						err.code === "node_access_revoked"
 					? 409
 					: 400;
 		throw new HTTPException(status, { res: c.json({ error: err.message, code: err.code }, status) });
@@ -210,7 +213,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 	app.openapi(getRoute, async (c) => {
 		const { id } = c.req.valid("param");
 		try {
-			const terminal = await terminals.requireTerminal(c.get("user"), id);
+			const terminal = terminals.requireTerminal(c.get("user"), id);
 			return c.json({ terminal: await view(terminals, terminal) }, 200);
 		} catch (err) {
 			return ptyError(c, err);
@@ -222,7 +225,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const body = c.req.valid("json");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -238,7 +241,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const { id, sessionId } = c.req.valid("param");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -254,7 +257,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const { id, sessionId } = c.req.valid("param");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -266,7 +269,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const { id } = c.req.valid("param");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -278,7 +281,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const { id } = c.req.valid("param");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -317,7 +320,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const body = c.req.valid("json");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -334,7 +337,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 		const body = c.req.valid("json");
 		let terminal: Terminal;
 		try {
-			terminal = await terminals.requireTerminal(c.get("user"), id);
+			terminal = terminals.requireTerminal(c.get("user"), id);
 		} catch (err) {
 			return ptyError(c, err);
 		}

@@ -25,6 +25,7 @@ export type TerminalCloseReason =
 	| "stream_lost"
 	| "disabled"
 	| "node_removed"
+	| "node_access_revoked"
 	| "user_removed"
 	| "helper_lost";
 

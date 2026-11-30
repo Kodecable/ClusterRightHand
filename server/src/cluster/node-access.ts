@@ -1,5 +1,5 @@
 import type { AccessTargetType, GranteeType, NodeAccess, NodeAccessGrant } from "@crh/api";
-import type { Selectable } from "kysely";
+import { type Selectable, sql } from "kysely";
 import { isAdmin, type SessionUser } from "../auth/sessions.ts";
 import type { Db } from "../storage/db.ts";
 import type { NodeAccessGrantsTable } from "../storage/schema.ts";
@@ -76,21 +76,48 @@ export async function nodeAccess(db: Db, user: SessionUser, nodeId: string): Pro
 	return member ? "granted" : undefined;
 }
 
-/**
- * Whether a user id may reach a node. Used where only the actor's stored id is available (the on_behalf_of
- * user of a task before it is dispatched); the user may have been deleted or disabled, in which case they
- * have no access.
- */
+interface NodeAccessPair {
+	userId: string;
+	nodeId: string;
+}
+
+/** Resolve only the requested pairs against current users, nodes and grants, in bounded SQL batches. */
+export async function checkUserNodeAccess(db: Db, candidates: readonly NodeAccessPair[]) {
+	const key = (userId: string, nodeId: string) => JSON.stringify([userId, nodeId]);
+	const pairs = [...new Map(candidates.map((pair) => [key(pair.userId, pair.nodeId), pair])).values()];
+	const allowed = new Set<string>();
+	// Keep the number of bound variables below SQLite's historical limit of 999.
+	const batchSize = 200;
+	for (let offset = 0; offset < pairs.length; offset += batchSize) {
+		const values = pairs.slice(offset, offset + batchSize).map(({ userId, nodeId }) => sql`(${userId}, ${nodeId})`);
+		const result = await sql<{ user_id: string; node_id: string }>`
+			with candidates(user_id, node_id) as (values ${sql.join(values)})
+			select candidates.user_id, candidates.node_id
+			from candidates
+			join users on users.id = candidates.user_id
+			join nodes on nodes.id = candidates.node_id
+			where users.status = 'active'
+				and (users.kind = 'admin' or exists (
+					select 1 from node_access_grants as grants
+					where ((grants.grantee_type = 'user' and grants.grantee_id = users.id)
+						or (grants.grantee_type = 'user_group' and grants.grantee_id in (
+							select user_group_id from user_group_members where user_id = users.id
+						)))
+						and ((grants.target_type = 'node' and grants.target_id = nodes.id)
+						or (grants.target_type = 'node_group' and grants.target_id in (
+							select node_group_id from node_group_members where node_id = nodes.id
+						)))
+				))
+		`.execute(db);
+		for (const row of result.rows) allowed.add(key(row.user_id, row.node_id));
+	}
+	return (userId: string, nodeId: string): boolean => allowed.has(key(userId, nodeId));
+}
+
+/** A disabled or missing user cannot access a node, even if a grant still exists. */
 export async function userCanAccessNode(db: Db, userId: string, nodeId: string): Promise<boolean> {
-	const user = await db
-		.selectFrom("users")
-		.select(["id", "kind", "status"])
-		.where("id", "=", userId)
-		.executeTakeFirst();
-	if (user?.status !== "active") return false;
-	return (
-		(await nodeAccess(db, { userId: user.id, username: "", kind: user.kind, sessionId: "" }, nodeId)) !== undefined
-	);
+	const allowed = await checkUserNodeAccess(db, [{ userId, nodeId }]);
+	return allowed(userId, nodeId);
 }
 
 function toGrant(row: Selectable<NodeAccessGrantsTable>, names: GrantNames): NodeAccessGrant {

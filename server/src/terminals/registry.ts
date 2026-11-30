@@ -18,7 +18,7 @@ import type { SessionUser } from "../auth/sessions.ts";
 import { isAdmin } from "../auth/sessions.ts";
 import type { TaskAuthorizationRecord } from "../cluster/authorization.ts";
 import { AUTHORIZATION_CODES, type Cluster } from "../cluster/cluster.ts";
-import { nodeAccess } from "../cluster/node-access.ts";
+import { checkUserNodeAccess, nodeAccess, userCanAccessNode } from "../cluster/node-access.ts";
 import { getNode, listNodesForUser, type NodeRow } from "../cluster/nodes.ts";
 import { pendingAuthorizationOptions } from "../cluster/pending.ts";
 import type { TerminalSink } from "../cluster/terminal-link.ts";
@@ -261,7 +261,7 @@ export class TerminalService implements TerminalSink {
 		if (!this.enabled) this.closeAll("disabled");
 	}
 
-	/** Every terminal a user may see: their own, or all for an administrator. */
+	/** Every registered terminal the user may see, using the same access rules as requireTerminal. */
 	async list(user: SessionUser): Promise<PtyListResponse> {
 		const visible = [...this.#terminals.values()].filter((terminal) => this.canSee(user, terminal));
 		visible.sort((a, b) => a.openedAt - b.openedAt || (a.id < b.id ? -1 : 1));
@@ -367,11 +367,39 @@ export class TerminalService implements TerminalSink {
 		return isAdmin(user) || terminal.userId === user.userId;
 	}
 
-	/** The terminal, when the caller may see it; a 404-like error otherwise. */
-	async requireTerminal(user: SessionUser, id: string): Promise<Terminal> {
+	/**
+	 * Existing-terminal requests use the in-memory registry to avoid a node-grant query per request.
+	 * Grant changes remove revoked terminals from the registry, with periodic revalidation as a fallback.
+	 */
+	requireTerminal(user: SessionUser, id: string): Terminal {
 		const terminal = this.#terminals.get(id);
-		if (!terminal || !this.canSee(user, terminal)) throw new TerminalError("not_found", "no such terminal");
+		if (!terminal || !this.canSee(user, terminal)) {
+			throw new TerminalError("not_found", "no such terminal");
+		}
 		return terminal;
+	}
+
+	/** A terminal can run only while its owner can reach the node. */
+	async checkNodeAccess(terminal: Terminal): Promise<boolean> {
+		if (terminal.closing) return false;
+		const allowed = await userCanAccessNode(this.#db, terminal.userId, terminal.nodeId);
+		return this.#applyNodeAccess(terminal, allowed);
+	}
+
+	#applyNodeAccess(terminal: Terminal, allowed: boolean): boolean {
+		if (terminal.closing) return false;
+		if (allowed) return true;
+		terminal.openError = new TerminalError("node_access_revoked", "access to the node was revoked");
+		this.#closeTerminal(terminal, "node_access_revoked", { send: true, audit: true });
+		return false;
+	}
+
+	async revalidateNodeAccess(): Promise<void> {
+		const live = [...this.#terminals.values()].filter((terminal) => !terminal.closing);
+		const allowed = await checkUserNodeAccess(this.#db, live);
+		for (const terminal of live) {
+			this.#applyNodeAccess(terminal, allowed(terminal.userId, terminal.nodeId));
+		}
 	}
 
 	/** Whether a session created or is associated with the terminal. */
@@ -473,7 +501,7 @@ export class TerminalService implements TerminalSink {
 				};
 				const outcome = await this.#ruleOutcome(terminal, request, input.review, input.signal);
 				if (outcome !== "approve") {
-					throw new TerminalError("approval_rejected", "the user rejected opening the terminal");
+					throw terminal.openError ?? new TerminalError("approval_rejected", "the user rejected opening the terminal");
 				}
 			}
 			if (terminal.authorization !== null) {
@@ -687,6 +715,8 @@ export class TerminalService implements TerminalSink {
 			return;
 		}
 		if (plan.kind === "options") {
+			// The send path checks separately, just before dispatch. This branch only publishes a wait.
+			if (!(await this.checkNodeAccess(terminal)) || terminal.state !== "opening") return;
 			auth.options = plan.options;
 			auth.updatedAt = new Date().toISOString();
 			this.#notifyAuthorization(terminal);
@@ -703,6 +733,9 @@ export class TerminalService implements TerminalSink {
 
 	/** Sends `pty.open`; a failure removes the opening terminal and throws. */
 	async #sendOpenOrFail(terminal: Terminal, plan: ApprovedOpen | null): Promise<void> {
+		if (!(await this.checkNodeAccess(terminal))) {
+			throw terminal.openError ?? new TerminalError("closed", "the terminal was closed");
+		}
 		const link = this.#cluster.terminalNodeLink(terminal.nodeId);
 		if (!link) {
 			const error = new TerminalError("node_offline", "the node is offline");
@@ -739,7 +772,15 @@ export class TerminalService implements TerminalSink {
 			this.#failOpen(terminal, error);
 			throw error;
 		}
-		if (terminal.closing || this.#terminals.get(terminal.id) !== terminal) return;
+		if (terminal.closing || this.#terminals.get(terminal.id) !== terminal) {
+			// Close promptly on revocation, then close again if the in-flight open succeeds: the first
+			// request can reach the node before it creates the PTY and succeed without closing anything.
+			await linkRequest(this.#cluster, terminal.nodeId, "pty.close", {
+				ptyId: terminal.id,
+				reason: terminal.openError instanceof TerminalError ? terminal.openError.code : "manual",
+			});
+			throw terminal.openError ?? new TerminalError("closed", "the terminal was closed");
+		}
 		terminal.state = "running";
 		terminal.lastActivityAt = Date.now();
 		this.#auditOpen(terminal, plan);
@@ -842,6 +883,7 @@ export class TerminalService implements TerminalSink {
 
 	/** Changes the terminal's one size; attaching never resizes it (doc/design/pty.md "Size"). */
 	async resize(terminal: Terminal, rows: number, cols: number): Promise<void> {
+		if (terminal.closing) throw new TerminalError("closed", "the terminal was closed");
 		if (rows < 1 || cols < 1 || rows > 1000 || cols > 1000) {
 			throw new TerminalError("invalid_size", "rows and cols must be between 1 and 1000");
 		}
@@ -1213,7 +1255,7 @@ export class TerminalService implements TerminalSink {
 		for (const cancel of terminal.watches.values()) cancel();
 		terminal.watches.clear();
 		if (terminal.openWaiter !== null) {
-			const error = new TerminalError("closed", `the terminal was closed (${reason})`);
+			const error = terminal.openError ?? new TerminalError("closed", `the terminal was closed (${reason})`);
 			terminal.openError = error;
 			terminal.openWaiter.reject(error);
 			terminal.openWaiter = null;

@@ -105,7 +105,7 @@ const membersRoute = defineRoute({
  * Node groups: administrators manage them, every signed-in user may list them (doc/design/access-control.md "User types").
  * A non-admin's list only shows the member nodes they can see. Expects requireUser to have run.
  */
-export function nodeGroupRoutes(db: Db) {
+export function nodeGroupRoutes(db: Db, onNodeAccessChanged?: () => Promise<void>) {
 	const app = apiRouter();
 
 	app.openapi(listRoute, async (c) => {
@@ -162,6 +162,7 @@ export function nodeGroupRoutes(db: Db) {
 		const before = await getNodeGroup(db, id);
 		if (!before) throw new NotFoundError("no such node group");
 		await deleteNodeGroup(db, id);
+		await onNodeAccessChanged?.();
 		void c.get("audit").record({
 			actor: userActor(user),
 			action: "node_group.deleted",
@@ -194,6 +195,7 @@ export function nodeGroupRoutes(db: Db) {
 		if (!before) throw new NotFoundError("no such node group");
 		const { nodeIds } = c.req.valid("json");
 		const group = await setNodeGroupMembers(db, id, nodeIds);
+		await onNodeAccessChanged?.();
 		void c.get("audit").record({
 			actor: userActor(user),
 			action: "node_group.members_changed",

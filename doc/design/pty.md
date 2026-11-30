@@ -118,6 +118,7 @@ terminal follows the same shell and environment rule.
 | `crhs_restarted` | crha listed it after a crhs restart; crhs no longer knows it ([Reconnect](#reconnect)) |
 | `stream_lost` | A byte stream could not be continued without a gap: crha's ring buffer or crhs's input buffer no longer held the bytes the other side was missing ([Reconnect](#reconnect)) |
 | `disabled` | An administrator turned the subsystem off |
+| `node_access_revoked` | The terminal owner lost every grant to its node |
 | `node_removed` | The node was removed or revoked (re-enrollment revokes its old key) |
 | `user_removed` | The terminal's user was deleted or disabled |
 | `helper_lost` | A privileged terminal lost its privileged mode: the `forward` connection broke, or the `native` helper exited before its `pty.exited` |
@@ -285,6 +286,11 @@ its node; a dropped connection between two running processes loses nothing.
 
 ## Access
 
+- The owner must retain node access while a terminal is opening or running. Losing the last grant also
+  closes existing terminals and their viewers. The server checks access again before sending an approved
+  or signed open and when a viewer attaches. Requests for existing terminals use the in-memory registry
+  to avoid a node-grant query on every request. Permission changes remove revoked terminals promptly,
+  and periodic revalidation handles missed updates.
 - A person opens a terminal on a node they have node access to; only node access is checked, as for a
   task run from the WebUI ([Access control](access-control.md)). Rules apply to agents, not to people.
 - A terminal's user sees it, attaches to it, resizes, associates and closes it.

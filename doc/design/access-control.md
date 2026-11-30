@@ -139,6 +139,11 @@ protecting anything. A grant on a node group follows the group's current members
   another user's tasks.
 - Access is checked when a task is created and again before dispatch, after any approval or signature
   wait. A waiting task whose user lost access, or whose node was deleted, ends without running.
+- Losing access also withdraws what has not started: a deleted grant, a changed node group or role ends
+  the waiting work it no longer allows, and the sweep catches changes made outside those routes. An open
+  [terminal](pty.md) closes with its viewers. A task that was already dispatched or is running keeps
+  going: crha may have accepted it, and reversing that is a separate decision. The asymmetry with
+  terminals is deliberate.
 - A node access grant only decides whether crhs lets a task start. A `forward` node still applies its
   own trust configuration to privileged tasks.
 
