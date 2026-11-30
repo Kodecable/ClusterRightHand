@@ -7059,9 +7059,10 @@ msgid "Waiting for the owner's authorization."
 msgstr "Waiting for the owner's authorization."
 
 #: src/features/session-tools/terminal-tab.tsx
-msgid "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
-msgstr "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
+#~ msgid "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
+#~ msgstr "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
 
+#: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
 msgid "Waiting for the terminal to open…"
 msgstr "Waiting for the terminal to open…"

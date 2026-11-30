@@ -155,6 +155,34 @@ test("opening a terminal that already has a tab jumps to that tab", async ({ pag
 	await expect.poll(() => links.length).toBeGreaterThan(0);
 });
 
+test("a terminal's signature wait is decided inside the column", async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openSessionPage(page, {
+		ptys: [
+			ptyView({
+				id: "pty-1",
+				privileged: true,
+				state: "opening",
+				authorizationPhase: "preparing",
+				authorization: { options: [], lastRejection: null },
+			}),
+		],
+	});
+	await openTools(page);
+
+	await page.getByTestId("session-tools-launcher-open-terminal").click();
+	const dialog = page.getByTestId("open-terminal-dialog");
+	await dialog.getByRole("combobox", { name: "Terminal" }).click();
+	await page.getByRole("option").first().click();
+	await dialog.getByRole("button", { name: "Open" }).click();
+
+	// The shared signature panel renders in the tab: no trip to the terminal's page to unblock it.
+	const dock = page.getByTestId("session-tools-dock");
+	await expect(dock.getByTestId("session-tools-terminal-signature")).toBeVisible();
+	await expect(dock.getByText("Your signature is needed")).toBeVisible();
+	await expect(dock.getByTestId("terminal-screen")).toHaveCount(0);
+});
+
 test("a new terminal from the dock opens in a tab", async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	const api = await openSessionPage(page);

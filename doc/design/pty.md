@@ -386,8 +386,9 @@ terminal-only notice:
   chat card renders it.
 - The approvals API lists it (with the other waiting requests and its `rootSessionId`), the WebUI's
   Approvals page and pending badge count it, and the chat channels send the same approval card. The
-  terminal page shows the same request inline through the shared approval panel; the terminal view
-  carries it as `approvalRequest`. The session page's decision dock shows it like a task's approval,
+  terminal page shows the same request inline through the shared approval panel, and so does the session
+  tools dock's terminal tab; the terminal view carries it as `approvalRequest`. The session page's
+  decision dock shows it like a task's approval,
   and decides it through the terminal route.
 - An agent-created privileged terminal that waits for its owner's signature is listed the same way:
   the same `PtyApprovalItem` with a request whose phase is `awaiting_signature` and a `pty.create`

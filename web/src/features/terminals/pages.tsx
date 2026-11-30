@@ -1,4 +1,4 @@
-import type { ApprovalBody, ApprovalRequest, PtySize, PtyState, PtyView, PtyViewer } from "@crh/api";
+import type { ApprovalBody, PtySize, PtyState, PtyView, PtyViewer } from "@crh/api";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
@@ -28,7 +28,7 @@ import { useSubmitAuthorization } from "@/features/authorizations/api";
 import { errorMessage, isNotFound } from "@/lib/api/client";
 import { usePageTitle } from "@/lib/page-title";
 import { useAuth } from "@/lib/session";
-import { terminalCommand, terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
+import { terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
 import { linkClass } from "@/lib/utils";
 import {
 	terminalKeys,
@@ -44,6 +44,7 @@ import {
 } from "./api";
 import { MAX_DIMENSION, type TerminalDimensions } from "./fit";
 import { NewTerminalDialog } from "./new-terminal-dialog";
+import { terminalSignatureRequest } from "./signature";
 import { type TerminalLiveState, TerminalView, type TerminalViewHandle } from "./terminal-view";
 
 /** One terminal list row: node, program title (with the privileged mark), user, state, creating session, associations, age. */
@@ -405,19 +406,8 @@ export function TerminalPage() {
 		resize.mutate({ id: view.id, size: dimensions }, { onSuccess: applyResized });
 	};
 
-	const signatureRequest: ApprovalRequest | undefined =
-		view !== undefined && signing
-			? {
-					kind: "task",
-					id: view.id,
-					phase: "awaiting_signature",
-					source: { type: "user", userId: view.userId, username: view.username ?? "" },
-					action: { type: "exec", command: terminalCommand(view.argv, loginShell) },
-					...(view.nodeName === null ? {} : { nodes: [view.nodeName] }),
-					privileged: view.privileged,
-					alwaysAllow: [],
-				}
-			: undefined;
+	// The same request the session tools dock builds, so a wait reads the same on both surfaces.
+	const signatureRequest = view === undefined ? undefined : terminalSignatureRequest(view, loginShell);
 	// The server builds the same compact request every approval surface renders (doc/design/access-control.md "Approvals").
 	const approvalRequest = view?.approvalRequest ?? undefined;
 

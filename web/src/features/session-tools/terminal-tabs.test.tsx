@@ -45,6 +45,7 @@ const fixture = vi.hoisted(() => ({
 	associate: vi.fn(),
 	create: vi.fn(),
 	resize: vi.fn(),
+	decide: vi.fn(),
 	pickTerminal: "pty-1" as string | undefined,
 }));
 
@@ -63,6 +64,7 @@ vi.mock("@/features/terminals/api", () => ({
 	}),
 	useResizeTerminal: () => ({ mutate: fixture.resize, isPending: false, error: null }),
 	useAssociateSession: () => ({ mutate: fixture.associate }),
+	useDecideTerminalApproval: () => ({ mutate: fixture.decide, isPending: false, error: null }),
 	useCreateTerminal: () => ({ mutateAsync: fixture.create, isPending: false }),
 }));
 // The emulator needs a canvas; the tab's own behaviour is what this test covers. The stand-in reports one
@@ -96,6 +98,16 @@ vi.mock("@/components/entity-picker", () => ({
 		</button>
 	),
 }));
+vi.mock("@/components/decision/approval-panel", () => ({
+	ApprovalPanel: ({ request, onDecide }: { request: { id: string }; onDecide: (body: unknown) => void }) => (
+		<button type="button" data-testid="approval-panel" onClick={() => onDecide({ decision: "approve" })}>
+			approve {request.id}
+		</button>
+	),
+}));
+vi.mock("@/features/authorizations/signature-wait", () => ({
+	PtySignatureWait: ({ terminalId }: { terminalId: string }) => <div data-testid="signature-wait">{terminalId}</div>,
+}));
 vi.mock("@/features/sessions/api", () => ({
 	useSession: () => ({ data: { ownerUserId: fixture.ownerUserId } }),
 }));
@@ -127,12 +139,33 @@ async function openDock() {
 }
 
 beforeEach(() => {
-	fixture.terminals = [terminal({ id: "pty-1" }), terminal({ id: "pty-2", title: "deploy", userId: "user-2" })];
+	fixture.terminals = [
+		terminal({ id: "pty-1" }),
+		terminal({ id: "pty-2", title: "deploy", userId: "user-2" }),
+		// A privileged terminal waiting for its signature.
+		terminal({ id: "pty-3", state: "opening", authorizationPhase: "waiting" }),
+		// A terminal whose rule approval is waiting.
+		terminal({
+			id: "pty-4",
+			state: "opening",
+			approvalRequest: {
+				kind: "pty",
+				id: "pty-4",
+				phase: "awaiting_user",
+				source: { type: "user", userId: "user-1", username: "ops" },
+				action: { type: "exec", command: "sh" },
+				privileged: true,
+				alwaysAllow: [],
+			},
+		}),
+	];
 	fixture.ptyEnabled = true;
 	fixture.ownerUserId = "user-1";
 	fixture.userId = "user-1";
 	fixture.associate.mockReset();
 	fixture.create.mockReset();
+	fixture.decide.mockReset();
+	fixture.pickTerminal = "pty-1";
 });
 
 describe("terminals in the session tools dock", () => {
@@ -201,6 +234,32 @@ describe("terminals in the session tools dock", () => {
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 		await screen.findByTestId("session-tools-terminal");
 		expect(fixture.associate).not.toHaveBeenCalled();
+	});
+
+	test("a privileged terminal's signature wait is signed in the column", async () => {
+		fixture.pickTerminal = "pty-3";
+		await openDock();
+		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+		const dialog = await screen.findByTestId("open-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+
+		// The tab shows the shared signature panel instead of sending the person to the terminal's page.
+		expect(await screen.findByTestId("session-tools-terminal-signature")).toHaveTextContent("pty-3");
+		// The screen stays unmounted until the terminal opens; the panel is the whole column for now.
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
+	});
+
+	test("an agent's rule approval is decided in the column", async () => {
+		fixture.pickTerminal = "pty-4";
+		await openDock();
+		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
+		const dialog = await screen.findByTestId("open-terminal-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+
+		await userEvent.click(await screen.findByTestId("approval-panel"));
+		expect(fixture.decide).toHaveBeenCalledWith({ id: "pty-4", body: { decision: "approve" } }, expect.anything());
 	});
 
 	test("the arrow keys move between the strip's tabs", async () => {

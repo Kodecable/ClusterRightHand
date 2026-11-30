@@ -765,10 +765,13 @@ running.
 Only the active tab is mounted. Switching away from a terminal detaches that viewer — the terminal keeps
 running on its node — and switching back attaches it again. A terminal tab's top line names its node and
 grid (`web-1 · 67 × 41`), not the program's title, which the tab already carries; beside it sit the state,
-**Fit to the panel** and a link to its page, which keeps the approvals, signatures and viewer details out of
-the column. The viewer in the column is the **panel** sizing: the screen takes the height the column gives
-it, the extra-keys bar and its hint keep their own, and the text never grows past the default size, so a
-fit changes the grid instead of the box and cannot cover the bar or oscillate.
+**Fit to the panel** and a link to its page, which keeps the viewer list and the associations out of the
+column. A wait is decided in the tab itself: a privileged terminal's signature wait and an agent's rule
+approval render the same shared panels the terminal's page uses, above the screen, and the screen stays
+unmounted until the wait ends — a column never sends a person to another page to unblock a terminal. The
+viewer in the column is the **panel** sizing: the screen takes the height the column gives it, the
+extra-keys bar and its hint keep their own, and the text never grows past the default size, so a fit
+changes the grid instead of the box and cannot cover the bar or oscillate.
 The fit is an explicit resize every viewer adopts, and its grid comes from the column's own area — its
 shape, not the 80:24 one the page-wide viewer keeps — so a narrow column holds readable text instead of an
 80-column grid shrunk to fit. A terminal this column creates is fitted once by itself, on its first running
