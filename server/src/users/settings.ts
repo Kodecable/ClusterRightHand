@@ -47,12 +47,15 @@ function toUserSettings(row: SettingsRow): UserSettings {
 	};
 }
 
-export async function getUserSettings(db: Db, userId: string): Promise<UserSettings> {
-	const row = await db
+function selectUserSettings(db: Db, userId: string) {
+	return db
 		.selectFrom("user_settings")
 		.select(["locale", "default_model", "default_rule_preset", "show_progress", "default_channel_account_id"])
-		.where("user_id", "=", userId)
-		.executeTakeFirst();
+		.where("user_id", "=", userId);
+}
+
+export async function getUserSettings(db: Db, userId: string): Promise<UserSettings> {
+	const row = await selectUserSettings(db, userId).executeTakeFirst();
 	return row ? toUserSettings(row) : { ...DEFAULT_USER_SETTINGS };
 }
 
@@ -63,6 +66,19 @@ export const CHANNEL_ACCOUNT_NOT_LINKED = "channel_account_not_linked";
 export interface UserSettingsPatch {
 	before: UserSettings;
 	after: UserSettings;
+}
+
+/** The values for one settings audit event. */
+export function userSettingsAuditChange({ before, after }: UserSettingsPatch, change: UserSettingsUpdate) {
+	const changed = (Object.keys(change) as (keyof UserSettings)[]).filter(
+		(key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+	);
+	if (changed.length === 0) return undefined;
+	return {
+		changed,
+		old: Object.fromEntries(changed.map((key) => [key, before[key]])),
+		new: Object.fromEntries(changed.map((key) => [key, after[key]])),
+	};
 }
 
 /**
@@ -81,14 +97,12 @@ export async function patchUserSettingsWithBefore(
 	change: UserSettingsUpdate,
 ): Promise<UserSettingsPatch> {
 	return withTransaction(db, async (trx) => {
-		if (isPostgres(trx)) {
-			await sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`.execute(trx);
-			// The advisory lock serializes PATCHes. Lock the row itself too: an account unlink or channel
-			// deletion clears the default through ON DELETE SET NULL, and that foreign-key update must
-			// wait here or it can change the row between `before` and the write below.
-			await trx.selectFrom("user_settings").select("user_id").where("user_id", "=", userId).forUpdate().execute();
-		}
-		const before = await getUserSettings(trx, userId);
+		const postgres = isPostgres(trx);
+		if (postgres) await sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`.execute(trx);
+		// Lock the row while reading it so an account unlink cannot clear the default before the write.
+		const select = selectUserSettings(trx, userId);
+		const row = await (postgres ? select.forUpdate() : select).executeTakeFirst();
+		const before = row ? toUserSettings(row) : { ...DEFAULT_USER_SETTINGS };
 		if (change.defaultChannelAccountId !== undefined && change.defaultChannelAccountId !== null) {
 			const account = await trx
 				.selectFrom("channel_accounts")

@@ -78,26 +78,11 @@ export async function createWebSessionIfCredentialCurrent(
 	meta: { ip?: string | null; userAgent?: string | null } = {},
 	now = new Date(),
 ): Promise<{ token: string; expiresAt: Date } | undefined> {
-	const token = randomBytes(32).toString("base64url");
-	const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 	return withTransaction(db, async (trx) => {
 		const select = trx.selectFrom("users").select(["password_hash", "status"]).where("id", "=", userId);
 		const current = isPostgres(trx) ? await select.forShare().executeTakeFirst() : await select.executeTakeFirst();
 		if (current?.password_hash !== credentialHash || current.status !== "active") return undefined;
-		await trx
-			.insertInto("web_sessions")
-			.values({
-				id: newId(),
-				token_hash: hashToken(token),
-				user_id: userId,
-				created_at: now.toISOString(),
-				expires_at: expiresAt.toISOString(),
-				last_seen_at: now.toISOString(),
-				ip: meta.ip ?? null,
-				user_agent: meta.userAgent?.slice(0, 512) ?? null,
-			})
-			.execute();
-		return { token, expiresAt };
+		return createWebSession(trx, userId, meta, now);
 	});
 }
 

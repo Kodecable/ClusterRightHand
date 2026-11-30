@@ -130,13 +130,7 @@ export async function rehashPasswordIfCurrent(
 	password: string,
 ): Promise<string | undefined> {
 	const newHash = await hashPassword(password);
-	const written = await db
-		.updateTable("users")
-		.set({ password_hash: newHash })
-		.where("id", "=", userId)
-		.where("password_hash", "=", oldHash)
-		.executeTakeFirst();
-	return written.numUpdatedRows > 0n ? newHash : undefined;
+	return (await replacePasswordHash(db, userId, newHash, oldHash)) ? newHash : undefined;
 }
 
 export async function findUserByUsername(db: Db, username: string) {

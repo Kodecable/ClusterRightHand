@@ -9,7 +9,6 @@ import type {
 	ResolvedNewSessionDefaults,
 	RulePreset,
 	ThinkingLevel,
-	UserSettings,
 	UserSettingsLocale,
 	UserSettingsUpdate,
 } from "@crh/api";
@@ -55,7 +54,7 @@ import type { SettingsStore } from "../settings/settings.ts";
 import { DEFAULT_ATTACHMENT_INLINE_TEXT_BYTES, DEFAULT_ATTACHMENT_INLINE_TOTAL_BYTES } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import type { TerminalService } from "../terminals/registry.ts";
-import { getUserSettings, patchUserSettingsWithBefore } from "../users/settings.ts";
+import { getUserSettings, patchUserSettingsWithBefore, userSettingsAuditChange } from "../users/settings.ts";
 import { errorText, NotFoundError, UserError } from "../util/errors.ts";
 import { newId } from "../util/id.ts";
 import { KeyedQueue } from "../util/keyed-queue.ts";
@@ -2116,24 +2115,15 @@ export class ChannelManager {
 		adapter: ChannelAdapter,
 		thread: ChannelThreadRow,
 	): Promise<void> {
-		const { before, after } = await patchUserSettingsWithBefore(this.#options.db, user.userId, change);
-		const keys = Object.keys(change) as (keyof UserSettings)[];
-		const changed = keys.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
-		if (changed.length === 0) return;
-		const oldValues: Record<string, unknown> = {};
-		const newValues: Record<string, unknown> = {};
-		for (const key of changed) {
-			oldValues[key] = before[key];
-			newValues[key] = after[key];
-		}
+		const patch = await patchUserSettingsWithBefore(this.#options.db, user.userId, change);
+		const detail = userSettingsAuditChange(patch, change);
+		if (!detail) return;
 		void this.#options.audit.record({
 			actor: userActor(user),
 			action: "user_settings.changed",
 			target: { type: "user", id: user.userId },
 			detail: {
-				changed,
-				old: oldValues,
-				new: newValues,
+				...detail,
 				channel: row.name,
 				via: adapter.platform,
 				thread_id: thread.id,

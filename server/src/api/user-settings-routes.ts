@@ -1,10 +1,16 @@
-import type { UserSettings, UserSettingsUpdate } from "@crh/api";
+import type { UserSettingsUpdate } from "@crh/api";
 import { UserSettingsResponseSchema, UserSettingsUpdateSchema } from "@crh/api/schemas";
 import { type ModelConfig, parseModelRef } from "../agent/models.ts";
 import { userActor } from "../audit/audit.ts";
 import { parseRulePreset } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
-import { CHANNEL_ACCOUNT_NOT_LINKED, getUserSettings, patchUserSettingsWithBefore } from "../users/settings.ts";
+import {
+	CHANNEL_ACCOUNT_NOT_LINKED,
+	getUserSettings,
+	patchUserSettingsWithBefore,
+	type UserSettingsPatch,
+	userSettingsAuditChange,
+} from "../users/settings.ts";
 import { errorText, isForeignKeyViolation, UserError } from "../util/errors.ts";
 import { apiRouter, defineRoute, json } from "./openapi.ts";
 
@@ -83,7 +89,7 @@ export function userSettingsRoutes(db: Db, options: UserSettingsRoutesOptions = 
 			change.defaultChannelAccountId = body.defaultChannelAccountId;
 		}
 
-		let patch: { before: UserSettings; after: UserSettings };
+		let patch: UserSettingsPatch;
 		try {
 			patch = await patchUserSettingsWithBefore(db, user.userId, change);
 		} catch (err) {
@@ -97,24 +103,16 @@ export function userSettingsRoutes(db: Db, options: UserSettingsRoutesOptions = 
 			}
 			throw err;
 		}
-		const { before, after } = patch;
-		const keys = Object.keys(change) as (keyof UserSettings)[];
-		const changed = keys.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
-		if (changed.length > 0) {
-			const oldValues: Record<string, unknown> = {};
-			const newValues: Record<string, unknown> = {};
-			for (const key of changed) {
-				oldValues[key] = before[key];
-				newValues[key] = after[key];
-			}
+		const detail = userSettingsAuditChange(patch, change);
+		if (detail) {
 			void c.get("audit").record({
 				actor: userActor(user),
 				action: "user_settings.changed",
 				target: { type: "user", id: user.userId },
-				detail: { changed, old: oldValues, new: newValues },
+				detail,
 			});
 		}
-		return c.json({ settings: after }, 200);
+		return c.json({ settings: patch.after }, 200);
 	});
 
 	return app;
