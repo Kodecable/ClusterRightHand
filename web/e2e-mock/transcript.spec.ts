@@ -231,6 +231,87 @@ test("4. scrolling up freezes the view and jump-to-latest resumes following", as
 	expect(await distance(page)).toBeLessThanOrEqual(2);
 });
 
+test.describe("a narrow touch layout", () => {
+	test.use({ viewport: { width: 390, height: 700 }, hasTouch: true });
+
+	test("4a. a finger drag stops the follow-to-end while the answer streams", async ({ page }) => {
+		const fixture = sessionState();
+		const api = await mockApi(page, { state: fixture });
+		await login(page);
+		await openChat(page, api);
+
+		await api.emit("/api/sessions/s1/events", "events", [
+			{ type: "message_start", message: { role: "assistant", content: [] } },
+			{
+				type: "message_update",
+				changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }],
+			},
+		]);
+		// A delta right before the gesture keeps our own pin recent: the old time-based guard ignored the
+		// reader's scroll for 150 ms after every pin, which under a stream is every frame.
+		await emitDelta(api, "s1", "A paragraph while the reader is at the bottom.\n\n");
+
+		// The finger drags down the screen, so the content scrolls up: on a phone this is the wheel-up,
+		// and there is no wheel event to cancel the follow-to-end with.
+		await page.locator(SCROLLER).evaluate((element) => {
+			const touch = (y: number) => new Touch({ identifier: 1, target: element, clientX: 20, clientY: y });
+			element.dispatchEvent(
+				new TouchEvent("touchstart", { bubbles: true, touches: [touch(100)], changedTouches: [touch(100)] }),
+			);
+			element.dispatchEvent(
+				new TouchEvent("touchmove", { bubbles: true, touches: [touch(240)], changedTouches: [touch(240)] }),
+			);
+			element.dispatchEvent(new TouchEvent("touchend", { bubbles: true, touches: [], changedTouches: [touch(240)] }));
+			// What the browser's own touch scrolling would do to the view.
+			element.scrollTop = Math.max(0, element.scrollTop - 400);
+		});
+		await expect(page.locator(SCROLLER)).toHaveAttribute("data-at-bottom", "false");
+		await expect(page.getByTestId("jump-to-latest")).toBeVisible();
+
+		// The stream keeps growing after the gesture, and the view must stay where the reader left it.
+		for (let index = 0; index < 4; index++) {
+			await emitDelta(api, "s1", `More streamed text ${index}.\n\n`);
+			await page.waitForTimeout(120);
+		}
+		expect(await distance(page)).toBeGreaterThan(80);
+		await expect(page.getByTestId("jump-to-latest")).toBeVisible();
+	});
+});
+
+test("4b. dragging the scrollbar stops following while a turn streams", async ({ page }) => {
+	const fixture = sessionState();
+	const api = await mockApi(page, { state: fixture });
+	await login(page);
+	await openChat(page, api);
+
+	// A stream pins the view to the end on every frame while the reader is at the bottom.
+	await api.emit("/api/sessions/s1/events", "events", [
+		{ type: "message_start", message: { role: "assistant", content: [] } },
+		{ type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } }] },
+	]);
+	await emitDelta(api, "s1", "Pinning while the turn streams.\n\n");
+
+	// The reader presses the scroller's own scrollbar and drags it: no wheel, key or touch event reports it.
+	await page.locator(SCROLLER).evaluate((element) => {
+		const rect = element.getBoundingClientRect();
+		element.dispatchEvent(
+			new PointerEvent("pointerdown", {
+				bubbles: true,
+				clientX: rect.left + element.clientWidth + 6,
+				clientY: rect.top + 60,
+			}),
+		);
+		element.scrollTop = Math.max(0, element.scrollTop - 400);
+	});
+	await expect(page.locator(SCROLLER)).toHaveAttribute("data-at-bottom", "false");
+
+	for (let index = 0; index < 4; index++) {
+		await emitDelta(api, "s1", `Still streaming ${index}.\n\n`);
+		await page.waitForTimeout(120);
+	}
+	expect(await distance(page)).toBeGreaterThan(80);
+});
+
 test("5. opening a tool dialog does not move the content above it", async ({ page }) => {
 	const fixture = sessionState();
 	const api = await mockApi(page, { state: fixture });

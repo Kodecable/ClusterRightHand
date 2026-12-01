@@ -665,7 +665,12 @@ content on the same column but keep their borders and backgrounds full-bleed. Th
 uses the same column for its composer. A narrow screen simply never reaches the cap.
 
 While the reader is at the bottom, new content keeps the view pinned. Any upward scroll stops following
-immediately and shows a **Jump to latest** button.
+immediately and shows a **Jump to latest** button. The component decides by gesture — a wheel, a finger
+drag, a key or the scroller's own scrollbar — never by the scroll position alone: its own pins and the
+virtual list's re-measurements move the view too, and while a turn streams a pin lands every frame, so a
+position cannot tell the reader's scroll apart from the follow itself. A touch drag that moves the finger
+down the screen scrolls the content up and is the phone's only such gesture; without it a reader on a
+narrow screen could not leave the follow-to-end while a turn ran.
 
 While this session's own turn runs — not its tree and not its background jobs — a left-aligned
 **Running…** line with a small spinner follows the last transcript row inside the scroller. It reuses the

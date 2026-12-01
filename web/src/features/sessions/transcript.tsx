@@ -142,7 +142,8 @@ export function Transcript({
 	/** The previous running flag, so the running line's appearance and removal re-pin the end, not every render. */
 	const prevRunning = useRef(running);
 	const settleToken = useRef(0);
-	const programmaticAt = useRef(0);
+	/** The finger's last Y while a touch drags the transcript. */
+	const touchY = useRef<number | null>(null);
 	const prependAnchor = useRef<PrependAnchor | null>(null);
 	const realignToken = useRef(0);
 	const loadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -161,10 +162,11 @@ export function Transcript({
 	}, [publishAtBottom]);
 
 	const pinToEnd = useCallback(() => {
+		// A frame scheduled before the reader scrolled must not yank the view back after it.
+		if (!followingRef.current) return;
 		const element = scrollRef.current;
 		if (!element) return;
 		if (element.scrollHeight - element.scrollTop - element.clientHeight > 1) {
-			programmaticAt.current = performance.now();
 			element.scrollTop = element.scrollHeight;
 		}
 	}, []);
@@ -182,10 +184,12 @@ export function Transcript({
 		let lastHeight = -1;
 		let stableFrames = 0;
 		const run = () => {
+			// The loop ends when the reader takes over (a gesture), never because the view moved: the
+			// virtualizer's re-measurements move it too, and fighting that would leave the view short.
 			if (settleToken.current !== token || userGestureRef.current) return;
-			pinToEnd();
 			const element = scrollRef.current;
 			if (element === null) return;
+			pinToEnd();
 			const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
 			// The virtualizer keeps replacing estimated row heights with measured
 			// ones for a while; only stop after the content stopped moving while at
@@ -339,11 +343,42 @@ export function Transcript({
 				publishAtBottom(false);
 			}
 		};
+		// A finger moving down the screen scrolls the content up: the touch screen's wheel-up, and the only
+		// gesture a narrow (touch) layout offers. Without it the follow-to-end can outrun every scroll event
+		// while a turn streams (doc/design/webui.md "Message view").
+		const onTouchStart = (event: TouchEvent) => {
+			touchY.current = event.touches[0]?.clientY ?? null;
+		};
+		const onTouchMove = (event: TouchEvent) => {
+			const y = event.touches[0]?.clientY ?? null;
+			const previous = touchY.current;
+			touchY.current = y;
+			if (y === null || previous === null) return;
+			userGestureRef.current = true;
+			// A finger moving down the screen scrolls the content up: stop following at once, before the
+			// scroll event arrives.
+			if (y > previous + 2) followingRef.current = false;
+		};
+		// Pressing the element's own scrollbar (the strip past its client box) is the reader taking over,
+		// not our pin: no wheel, key or touch event reports that drag.
+		const onPointerDown = (event: PointerEvent) => {
+			const rect = element.getBoundingClientRect();
+			if (event.clientX - rect.left < element.clientWidth) return;
+			userGestureRef.current = true;
+			followingRef.current = false;
+			publishAtBottom(false);
+		};
 		element.addEventListener("wheel", onWheel, { passive: true });
 		element.addEventListener("keydown", onKeyDown);
+		element.addEventListener("touchstart", onTouchStart, { passive: true });
+		element.addEventListener("touchmove", onTouchMove, { passive: true });
+		element.addEventListener("pointerdown", onPointerDown);
 		return () => {
 			element.removeEventListener("wheel", onWheel);
 			element.removeEventListener("keydown", onKeyDown);
+			element.removeEventListener("touchstart", onTouchStart);
+			element.removeEventListener("touchmove", onTouchMove);
+			element.removeEventListener("pointerdown", onPointerDown);
 		};
 	}, [publishAtBottom]);
 
@@ -596,8 +631,10 @@ export function Transcript({
 		const element = event.currentTarget;
 		if (element.scrollTop < 360) requestOlder();
 		const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= END_THRESHOLD;
-		const recentProgrammatic = performance.now() - programmaticAt.current < 150;
-		if (!recentProgrammatic) followingRef.current = atEnd;
+		// Only a gesture of the reader's decides whether to follow: our own pins and the virtualizer's
+		// re-measurements move the view too, and while a turn streams that happens every frame, so a
+		// position alone cannot tell the two apart (doc/design/webui.md "Message view").
+		if (userGestureRef.current) followingRef.current = atEnd;
 		publishAtBottom(atEnd);
 		scheduleActive();
 	};
