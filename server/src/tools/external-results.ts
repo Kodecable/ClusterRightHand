@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { ImageCache } from "../library/image-cache.ts";
 import { readImageHeader } from "../library/image-header.ts";
-import { MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES } from "../util/output-limits.ts";
+import { OUTPUT_PAGE_BYTES, OUTPUT_PAGE_LINES } from "../util/output-limits.ts";
 import { type TextBlock, type ToolResult, textResult } from "./render.ts";
 
 /**
@@ -31,13 +31,13 @@ export interface ExternalResultOptions {
 function truncate(text: string): { text: string; truncated: boolean; totalLines: number } {
 	const lines = text.split("\n");
 	const totalLines = lines.length;
-	let kept = lines.slice(0, MAX_OUTPUT_LINES).join("\n");
-	let truncated = lines.length > MAX_OUTPUT_LINES;
+	let kept = lines.slice(0, OUTPUT_PAGE_LINES).join("\n");
+	let truncated = lines.length > OUTPUT_PAGE_LINES;
 	const bytes = Buffer.byteLength(kept, "utf8");
-	if (bytes > MAX_OUTPUT_BYTES) {
+	if (bytes > OUTPUT_PAGE_BYTES) {
 		// Cut on a UTF-8 boundary: decode what fits, never half a character.
 		kept = Buffer.from(kept, "utf8")
-			.subarray(0, MAX_OUTPUT_BYTES)
+			.subarray(0, OUTPUT_PAGE_BYTES)
 			.toString("utf8")
 			.replace(/\uFFFD$/, "");
 		truncated = true;
@@ -131,7 +131,7 @@ export async function convertExternalResult(
 		blocks.push({ output: cut.text });
 		if (cut.truncated) {
 			noteParts.push(
-				`truncated to the first ${MAX_OUTPUT_LINES} lines or ${MAX_OUTPUT_BYTES} bytes of ${cut.totalLines} lines`,
+				`truncated to the first ${OUTPUT_PAGE_LINES} lines or ${OUTPUT_PAGE_BYTES} bytes of ${cut.totalLines} lines`,
 			);
 		}
 	}

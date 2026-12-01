@@ -19,7 +19,7 @@ import { UserError } from "../util/errors.ts";
 import { jsonResult, type ToolResult, textResult } from "../util/tool-result.ts";
 import type { RuleApprovalRequest } from "./approval.ts";
 import type { TerminalService } from "./registry.ts";
-import { type Terminal, TerminalError } from "./types.ts";
+import { type Terminal, TerminalError, type TerminalRead } from "./types.ts";
 
 /** What the pty tools need from the tool context; the catalog's ToolContext satisfies it. */
 export interface PtyToolContext {
@@ -224,66 +224,22 @@ function titleParts(terminal: Terminal): { details: Record<string, unknown>; not
 	};
 }
 
-/** `pty_read`: the screen (default) or the output since this session's last read. */
-export async function ptyRead(
-	ctx: PtyToolContext,
-	args: { id: string; mode?: "screen" | "output" },
-): Promise<ToolResult> {
+/** `pty_read`: the newest output since this session's last reading, then the screen. */
+export async function ptyRead(ctx: PtyToolContext, args: { id: string }): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
 	const title = titleParts(terminal);
-	if ((args.mode ?? "screen") === "output") {
-		const output = await service.readOutput(terminal, ctx.actor.id);
-		if (output.screen) {
-			// A full-screen program is painting the alternate screen; its output is not a log to
-			// read, so output mode returns the screen in the screen shape and says why.
-			return textResult(
-				[
-					{
-						output: `${screenText(output.screen)}\n[output mode is unavailable: a full-screen program is running on the alternate screen; this is its current screen]`,
-					},
-					...(title.note === undefined ? [] : [{ note: title.note }]),
-				],
-				{
-					details: {
-						pty_id: terminal.id,
-						mode: "screen",
-						rows: output.screen.rows,
-						cols: output.screen.cols,
-						state: terminal.state,
-						output_unavailable: true,
-						...title.details,
-					},
-				},
-			);
-		}
-		return textResult(
-			[
-				{
-					output: output.text === "" ? "(no new output)" : output.text,
-				},
-				...(title.note === undefined ? [] : [{ note: title.note }]),
-			],
-			{
-				details: {
-					pty_id: terminal.id,
-					mode: "output",
-					truncated: output.truncated,
-					lost: output.lost,
-					state: terminal.state,
-					...title.details,
-				},
-			},
-		);
-	}
-	const screen = await service.screen(terminal);
-	return textResult([{ output: screenText(screen) }, ...(title.note === undefined ? [] : [{ note: title.note }])], {
+	const read = await service.read(terminal, ctx.actor.id);
+	return textResult([{ output: readingText(read) }, ...readingNotes(read), ...titleNote(title)], {
 		details: {
 			pty_id: terminal.id,
-			mode: "screen",
-			rows: screen.rows,
-			cols: screen.cols,
+			rows: read.screen.rows,
+			cols: read.screen.cols,
 			state: terminal.state,
+			truncated: read.truncated,
+			dropped_bytes: read.droppedBytes,
+			lost: read.lost,
+			alternate: read.alternate,
 			...title.details,
 		},
 	});
@@ -297,6 +253,38 @@ function screenText(screen: {
 	cols: number;
 }): string {
 	return `${screen.text}\n[cursor row ${screen.cursor.row + 1}, column ${screen.cursor.col + 1}; ${screen.rows}x${screen.cols}]`;
+}
+
+/**
+ * The one payload a read and a watch share (doc/design/pty.md "Agent tools"): the newest output, then the screen.
+ * A full-screen program has no output to read back, so its reading is the screen alone.
+ */
+function readingText(read: TerminalRead): string {
+	const parts: string[] = [];
+	if (!read.alternate) parts.push(read.output === "" ? "(no new output)" : read.output);
+	parts.push("[screen]", screenText(read.screen));
+	return parts.join("\n");
+}
+
+/** The note blocks that explain a reading: a dropped tail, lost output, a full-screen program. */
+function readingNotes(read: TerminalRead): { note: string }[] {
+	const notes: { note: string }[] = [];
+	if (read.alternate) {
+		notes.push({
+			note: "[no output is readable while a full-screen program runs on the alternate screen; this is its current screen]",
+		});
+	}
+	if (read.truncated) {
+		const dropped = Math.max(1, Math.ceil(read.droppedBytes / 1024));
+		notes.push({ note: `[older output was dropped (${dropped} KiB): this is the newest output]` });
+	}
+	if (read.lost) notes.push({ note: "[output written before this reading was lost from the terminal's log]" });
+	return notes;
+}
+
+/** The title note as its own block, when the program set one. */
+function titleNote(title: { note?: string }): { note: string }[] {
+	return title.note === undefined ? [] : [{ note: title.note }];
 }
 
 /** `pty_watch`: blocks until a keyword, a bell, the timeout, the exit or the session's stop. */
@@ -328,14 +316,34 @@ export async function ptyWatch(
 						: result.reason === "closed"
 							? "the terminal closed"
 							: "the session stopped";
-	return textResult([{ output: `${reason}.\n${result.screen}` }], {
-		details: {
-			pty_id: terminal.id,
-			reason: result.reason,
-			...(result.keyword === undefined ? {} : { keyword: result.keyword }),
-			exit_code: terminal.exitCode,
+	const title = titleParts(terminal);
+	const read = result.read;
+	return textResult(
+		[
+			{ output: read === undefined ? `${reason}.` : `${reason}.\n${readingText(read)}` },
+			...(read === undefined ? [{ note: "[the terminal is gone; there is no screen to return]" }] : readingNotes(read)),
+			...titleNote(title),
+		],
+		{
+			details: {
+				pty_id: terminal.id,
+				reason: result.reason,
+				...(result.keyword === undefined ? {} : { keyword: result.keyword }),
+				exit_code: terminal.exitCode,
+				...(read === undefined
+					? {}
+					: {
+							rows: read.screen.rows,
+							cols: read.screen.cols,
+							truncated: read.truncated,
+							dropped_bytes: read.droppedBytes,
+							lost: read.lost,
+							alternate: read.alternate,
+						}),
+				...title.details,
+			},
 		},
-	});
+	);
 }
 
 /** `pty_write`: text and named keys, under the `pty.io` rule. */

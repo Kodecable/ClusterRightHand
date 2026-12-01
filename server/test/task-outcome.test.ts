@@ -356,7 +356,8 @@ describe("late results on unknown tasks", () => {
 		const value = JSON.parse(status.content[0]?.text ?? "") as Record<string, unknown>;
 		expect(value.late_result).toBe("the node later reported exit 0");
 		expect(value.state).toBe("unknown");
-		expect(value.exit_code).toBe(0);
+		// The late exit code is in the sentence; the compact status carries no separate copy of it.
+		expect(value).not.toHaveProperty("exit_code");
 		expect(value).not.toHaveProperty("note");
 
 		// The "SSH nodes keep no output" note is for a task that really finished, not for an unknown one.

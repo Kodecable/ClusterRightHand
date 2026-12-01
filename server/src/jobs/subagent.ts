@@ -6,9 +6,13 @@
  */
 import type { TaskOutcome } from "@crh/api";
 import type { Db } from "../storage/db.ts";
+import { cutUtf8 } from "../util/text.ts";
 import { errorResult, type ToolResult, textResult } from "../util/tool-result.ts";
 import { actionText } from "./action.ts";
 import type { JobProjection, JobRow, JobSource, SubagentJobRuntime } from "./types.ts";
+
+/** The most of a subagent's answer one result carries; the full answer stays in the child's session. */
+const ANSWER_BYTES = 64 * 1024;
 
 export function subagentJobSource(db: Db, runtime: () => SubagentJobRuntime | undefined): JobSource {
 	return {
@@ -84,7 +88,18 @@ export function subagentJobSource(db: Db, runtime: () => SubagentJobRuntime | un
 			if (job.state === "settled") {
 				if (outcome?.kind === "succeeded") {
 					const answer = await source.answer(job.resource_id);
-					return textResult([{ output: answer === undefined || answer === "" ? "(no answer)" : answer }]);
+					if (answer === undefined || answer === "") return textResult([{ output: "(no answer)" }]);
+					// The answer is the child's own text and can be long: this tool keeps its own page, and says
+					// where the rest is (the child's session), rather than letting the result bound cut it silently.
+					const kept = cutUtf8(answer, ANSWER_BYTES);
+					return textResult([
+						{
+							output: kept,
+							...(kept.length === answer.length
+								? {}
+								: { note: `[the answer was cut at ${ANSWER_BYTES / 1024} KiB; the subagent's session has the rest]` }),
+						},
+					]);
 				}
 				if (outcome?.kind === "cancelled") {
 					return errorResult("text", "cancelled", `the subagent ${label} was stopped`, { job_id: job.id });

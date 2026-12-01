@@ -23,7 +23,10 @@ import type { ToolResult } from "./render.ts";
 const HOUR = 3_600_000;
 
 /** Output budgets are the single-task total as well; no tool may ask for more. */
-export { MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES } from "../util/output-limits.ts";
+export {
+	BATCH_GROUP_BYTES as MAX_OUTPUT_BYTES,
+	BATCH_GROUP_LINES as MAX_OUTPUT_LINES,
+} from "../cluster/batch-output.ts";
 /** `read_file` reads this many lines per page unless `limit` says otherwise. */
 export const READ_PAGE_LINES = 2_000;
 /** A batch read keeps this many lines per node unless `limit` says otherwise. */

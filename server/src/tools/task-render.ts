@@ -282,7 +282,10 @@ export function execTaskResult(
 	const details = taskDetails(task, nodeName, jobId);
 	// with_output: false keeps only the status; the model gets JSON, like a status batch.
 	if (task.outputMode === "status") {
-		return jsonResult(statusNode(ctx, task, nodeName, jobId), { isError: taskFailed(task), details });
+		const value = statusNode(task, nodeName);
+		const note = statusNote([task], false);
+		if (note !== undefined) value.note = note;
+		return jsonResult(value, { isError: taskFailed(task), details });
 	}
 	const waiting = waitingLine(task, nodeName, ctx, jobId);
 	if (waiting !== undefined) {
@@ -375,24 +378,49 @@ function groupTextResult(
 
 // ---- exec status (JSON) ----
 
-/** One node of an exec status group: status, exit and the full output file. */
-function statusNode(ctx: ToolContext, task: TaskView, nodeName: string, jobId?: string): Record<string, unknown> {
-	const out = taskDetails(task, nodeName, jobId);
-	// The status is model-facing: the job id names the handle, the task id stays in details for the WebUI.
-	delete out.task_id;
+/**
+ * The compact status of one node (doc/design/agent-runtime.md "Batch execution"): the classified outcome and where
+ * the full output is. The job id, the task id and the raw flags it repeats stay out of the model's text; the note
+ * that explains the output is written once for the whole result, not once per node.
+ */
+function statusNode(task: TaskView, nodeName: string): Record<string, unknown> {
+	const out: Record<string, unknown> = { node: nodeName, state: task.state };
+	if (task.outcome !== null) out.outcome = task.outcome;
+	if (task.privileged) out.privileged = true;
+	if (task.outputLost) out.output_lost = true;
+	if (task.outputFile) out.output_file = task.outputFile;
 	if (task.notice !== null) out.notice = task.notice;
 	const late = lateResultText(task);
 	if (late !== undefined) out.late_result = late;
-	if (task.outputFile) {
-		out.output_file = task.outputFile;
-		out.note = "full output is on the node; read it with read_file";
-	} else if (isRunning(task)) {
-		out.next = "still running: call job_wait with this job_id";
-	} else if (task.state !== "unknown" && (task.exitCode !== null || task.signal !== null)) {
-		out.note = "no output file was reported; SSH nodes keep no output";
-	}
-	void ctx;
 	return out;
+}
+
+/**
+ * A JSON result whose `nodes` array puts one node per line (doc/design/agent-runtime.md "Batch execution"): a
+ * batch of hundreds of nodes stays readable, and a hard cut at the result bound lands between nodes.
+ */
+function perNodeJsonResult(
+	fields: Record<string, unknown>,
+	nodes: readonly Record<string, unknown>[],
+	options: { isError?: boolean; details?: Record<string, unknown> },
+): ToolResult {
+	const head = JSON.stringify(fields);
+	const text = `${head.slice(0, -1)}${head === "{" ? "" : ","}"nodes":[\n${nodes.map((node) => JSON.stringify(node)).join(",\n")}\n]}`;
+	return textResult([{ output: text }], options);
+}
+
+/** The one note a status result carries about its output, or undefined when it has none. */
+function statusNote(tasks: readonly TaskView[], batch: boolean): string | undefined {
+	if (tasks.some((task) => task.outputFile !== null)) {
+		return batch
+			? "full output is on each node; read it with read_file"
+			: "full output is on the node; read it with read_file";
+	}
+	if (tasks.some((task) => isRunning(task))) return "still running: call job_wait with this job_id";
+	if (tasks.some((task) => task.state !== "unknown" && (task.exitCode !== null || task.signal !== null))) {
+		return "no output file was reported; SSH nodes keep no output";
+	}
+	return undefined;
 }
 
 function execGroupStatusResult(
@@ -427,10 +455,12 @@ function execGroupStatusResult(
 			next: "the owner signs once for the whole group in the WebUI; call job_wait with this job_id to keep waiting",
 		};
 	}
-	value.nodes = group.tasks.map((task) => statusNode(ctx, task, names.get(task.nodeId) ?? task.nodeId, jobId));
+	const nodes = group.tasks.map((task) => statusNode(task, names.get(task.nodeId) ?? task.nodeId));
 	if (group.skipped.length > 0) value.skipped = group.skipped.map((id) => names.get(id) ?? id);
 	if (group.state === "running") value.next = "still running: call job_wait with this job_id";
-	return jsonResult(value, { isError: groupFailed(group), details: groupDetails(group, names, jobId) });
+	const note = statusNote(group.tasks, true);
+	if (note !== undefined) value.note = note;
+	return perNodeJsonResult(value, nodes, { isError: groupFailed(group), details: groupDetails(group, names, jobId) });
 }
 
 /**
@@ -511,13 +541,11 @@ export function fileJsonResult(ctx: ToolContext, task: TaskView, nodeName: strin
 
 /** A blocking file task group as JSON: one object per node, `isError` if any failed. */
 export function fileJsonGroupResult(ctx: ToolContext, group: TaskGroupView, names: Map<string, string>): ToolResult {
-	const value: Record<string, unknown> = {
-		state: group.state,
-		nodes: group.tasks.map((task) => fileNode(task, names.get(task.nodeId) ?? task.nodeId)),
-	};
+	const value: Record<string, unknown> = { state: group.state };
+	const nodes = group.tasks.map((task) => fileNode(task, names.get(task.nodeId) ?? task.nodeId));
 	if (group.skipped.length > 0) value.skipped = group.skipped.map((id) => names.get(id) ?? id);
 	void ctx;
-	return jsonResult(value, { isError: groupFailed(group), details: groupDetails(group, names) });
+	return perNodeJsonResult(value, nodes, { isError: groupFailed(group), details: groupDetails(group, names) });
 }
 
 // ---- read_file ----

@@ -4,7 +4,7 @@
  * named keys whose bytes depend on the terminal's application-cursor-keys mode.
  */
 import { describe, expect, it } from "vitest";
-import { sanitizeTerminalTitle, TerminalScreen } from "../src/terminals/emulator.ts";
+import { SCREEN_TEXT_BYTES, sanitizeTerminalTitle, TerminalScreen } from "../src/terminals/emulator.ts";
 import { keysToBytes } from "../src/terminals/tools.ts";
 
 const encoder = new TextEncoder();
@@ -31,6 +31,18 @@ describe("TerminalScreen", () => {
 		await write(screen, `\u001b]2;${"x".repeat(300)}\u0007`);
 		expect(screen.title).toHaveLength(256);
 		expect(screen.title).toBe("x".repeat(256));
+		screen.dispose();
+	});
+
+	it("keeps the bottom of a tall screen, cut to 8 KiB", async () => {
+		// A terminal 1000 columns wide and 40 rows holds far more than 8 KiB; the prompt is at the bottom.
+		const screen = new TerminalScreen(40, 1000);
+		for (let row = 1; row <= 30; row++) await write(screen, `ROW-${row}-${"x".repeat(900)}\r\n`);
+		await write(screen, "FINAL-PROMPT$ ");
+		const snapshot = await screen.screen();
+		expect(Buffer.byteLength(snapshot.text, "utf8")).toBeLessThanOrEqual(SCREEN_TEXT_BYTES);
+		expect(snapshot.text).toContain("FINAL-PROMPT$");
+		expect(snapshot.text).not.toContain("ROW-1-");
 		screen.dispose();
 	});
 

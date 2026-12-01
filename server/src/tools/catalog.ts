@@ -2042,13 +2042,12 @@ const ptyListTool = define({
 const ptyReadTool = define({
 	name: "pty_read",
 	description:
-		"Read a terminal without blocking. mode `screen` (default) returns the current screen and the cursor " +
-		"position; mode `output` returns what was written since this session's last read, with escape sequences " +
-		"stripped and capped. While a full-screen program holds the alternate screen, output mode is unavailable " +
-		"and returns the current screen instead.",
+		"Read a terminal without blocking: the newest output written since this session's last read, escape " +
+		"sequences stripped, then the current screen with the cursor position. A reading keeps the newest 40 KiB " +
+		"and drops the oldest; while a full-screen program holds the alternate screen there is no output to read, " +
+		"so the screen is the whole answer.",
 	input: z.object({
 		id: z.string().describe("The terminal id pty_open returned"),
-		mode: z.enum(["screen", "output"]).optional(),
 	}),
 	readOnly: true,
 	agentOnly: true,
@@ -2062,7 +2061,8 @@ const ptyWatchTool = define({
 		"Block until a terminal's output matches a keyword (plain text, escape sequences stripped; while a " +
 		"full-screen program holds the alternate screen, the keyword is matched against that screen), rings its " +
 		"bell (when bell is true), the timeout passes, the process exits, the terminal closes or the session " +
-		"stops. Returns the reason, the matched keyword and the screen.",
+		"stops. Matching covers the output written since the last watch, including the part a read would drop. " +
+		"Returns the reason, the matched keyword, the newest output and the screen, like pty_read.",
 	input: z.object({
 		id: z.string().describe("The terminal id pty_open returned"),
 		timeout: z.number().int().min(1).describe("Seconds to wait at most"),

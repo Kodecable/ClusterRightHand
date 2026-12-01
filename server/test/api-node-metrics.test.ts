@@ -11,7 +11,7 @@ import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
-import { MAX_OUTPUT_BYTES } from "../src/util/output-limits.ts";
+import { OUTPUT_PAGE_BYTES } from "../src/util/output-limits.ts";
 import { call, login } from "./helpers/api.ts";
 import { describeBackends, openTestDb } from "./helpers/db.ts";
 
@@ -795,7 +795,7 @@ describeBackends("node metrics API", (backend) => {
 		const text = result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
 		expect(text).toContain("HTTP 200");
 		expect(text).not.toContain("[response truncated");
-		expect(Buffer.byteLength(text, "utf8")).toBeLessThan(MAX_OUTPUT_BYTES);
+		expect(Buffer.byteLength(text, "utf8")).toBeLessThan(OUTPUT_PAGE_BYTES);
 		const body = JSON.parse(text.slice(text.indexOf("\n") + 1)) as { series: { buckets: unknown[] }[] };
 		// The default overview on a node with a filesystem: ten series, each merged to 24 buckets.
 		expect(body.series).toHaveLength(10);

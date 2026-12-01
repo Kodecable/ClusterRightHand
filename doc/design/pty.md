@@ -307,8 +307,8 @@ do not get them: an MCP client has a terminal of its own.
 |---|---|
 | `pty_open(node, argv?, privileged?, size?, idle_timeout)` | Opens a terminal created by this session; `idle_timeout` is required |
 | `pty_list()` | The terminals this session created or is associated with; each carries `title` (untrusted program text) |
-| `pty_read(id, mode?)` | Non-blocking. `screen` (default): the current screen as text with the cursor position. `output`: what was written since this session's last read, escape sequences stripped, capped. Both carry the program's sanitized `title`, marked `title_untrusted`. While a full-screen program holds the alternate screen, `output` is unavailable and the current screen is returned in the `screen` shape with a note |
-| `pty_watch(id, timeout, keywords?, bell?)` | Blocks until one of the conditions, then returns the reason and the screen |
+| `pty_read(id)` | Non-blocking: the newest output written since this session's last reading (escape sequences stripped, at most 40 KiB, the oldest dropped) and then the current screen as text with the cursor position (at most 8 KiB). Both carry the program's sanitized `title`, marked `title_untrusted`. While a full-screen program holds the alternate screen there is no output to read: the screen is the whole reading |
+| `pty_watch(id, timeout, keywords?, bell?)` | Blocks until one of the conditions, then returns the reason, the matched keyword and the same reading `pty_read` returns |
 | `pty_write(id, text?, keys?)` | Writes text and named keys (`Enter`, `Tab`, `Escape`, `Up`, `Ctrl-C`, …) |
 | `pty_resize(id, rows, cols)` | Resizes it |
 | `pty_close(id)` | Closes a terminal this session created |
@@ -322,30 +322,32 @@ do not get them: an MCP client has a terminal of its own.
   node and the command.
 - **Full-screen programs.** While the headless buffer is the alternate screen
   (`terminal.buffer.active.type === "alternate"`), the program is drawing a picture, not writing a
-  log: that output is not appended to the escape-stripped log, so `pty_read output` and the log
-  matching of `pty_watch` never see it. `pty_read` with mode `output` returns the current screen
-  instead, in the same shape as mode `screen` (text, cursor, size) with a short note that a
-  full-screen program is running and output mode is unavailable. `pty_watch` matches a keyword on
-  the alternate screen when it is on the screen now and was not on the screen when the watch started,
-  or when the alternate screen began during the watch. After the program leaves the alternate
-  screen, `pty_read output` and `pty_watch` resume on the normal screen with only the text written
-  after leaving.
+  log: that output is not appended to the escape-stripped log, so a reading and the log matching of
+  `pty_watch` never see it. A reading is then the current screen alone, in the screen shape (text,
+  cursor, size) with a short note that a full-screen program is running. `pty_watch` matches a keyword
+  on the alternate screen when it is on the screen now and was not on the screen when the watch
+  started, or when the alternate screen began during the watch. After the program leaves the alternate
+  screen, both resume on the normal screen with only the text written after leaving.
 - **Rules.** `pty_open` is decided under `pty.create`, `pty_write` and `pty_resize` under `pty.io`
   ([Rules](#rules)). `pty_read`, `pty_watch` and `pty_list` need no decision.
 - **`pty_watch`** is a blocking call, not a job. It ends at the first of:
   - `timeout`, required, at most the configured maximum;
-  - a keyword appearing in the output written since the watch started, matched as plain text after
-    escape sequences are stripped, with a tail kept across chunks so a keyword split between two reads
-    still matches — or, while the alternate screen is active, a keyword new to that screen (see
-    **Full-screen programs** above);
+  - a keyword appearing in the output written since the last watch, matched as plain text after escape
+    sequences are stripped, with a tail kept across chunks so a keyword split between two reads still
+    matches. The window includes output a reading dropped: a reading keeps the newest 40 KiB and drops
+    the oldest, and a keyword that appeared in the dropped part still matches — or, while the alternate
+    screen is active, a keyword new to that screen (see **Full-screen programs** above);
   - a bell, when `bell` is set: a BEL the terminal parser sees on its own, not the BEL that ends an OSC
     sequence such as a window title;
   - the process exiting or the terminal closing;
   - the session being stopped.
 
-  It returns the reason, the matched keyword if any, and the screen. A data connection that drops and
-  reconnects continues the stream, so a watch spans it unchanged. After a crhs restart every terminal is
-  closed, so a replayed watch, read or write reports that the terminal is gone.
+  It returns the reason, the matched keyword if any, and the same reading `pty_read` returns: the newest
+  output since this session's last reading, then the screen. The watch consumes what it matched, so the
+  next watch starts after it; a plain read does not consume the dropped part, which is why it can still
+  be matched. A data connection that drops and reconnects continues the stream, so a watch spans it
+  unchanged. After a crhs restart every terminal is closed, so a replayed watch, read or write reports
+  that the terminal is gone.
 - A tool call on a terminal the session may not use, or one that no longer exists, returns an error
   result naming why.
 
@@ -543,13 +545,18 @@ part of the contract for the WebUI and the API.
   `authorization_declined`, and the node's own `busy`, `invalid_spec`, `privileged_unsupported` and
   `privileged_unavailable`.
 - **Output reads and watches.** crhs keeps a bounded (256 KiB) escape-stripped text log beside the
-  emulator. `pty_read output` reads from the session's cursor in it, at most 64 KiB per call; `pty_watch`
-  matches plain text against it, keeping a keyword-length tail across chunks. Output written while the
-  parser is on the alternate screen is not appended to that log, so each session's cursor skips it;
-  `pty_read output` returns the screen with a note instead (and moves that session's cursor to the end
-  of the log), and `pty_watch` matches the alternate screen against the screen it started with. The
-  switch is taken from the headless buffer's `onBufferChange` event, never by parsing escape sequences.
-  A dropped data connection continues both streams, so the log and every watch continue too.
+  emulator. Each session has two marks in it: `read`, where its next reading starts, and `scan`, where
+  its next keyword match starts. A reading is the newest 40 KiB of the output since `read` (the oldest
+  is dropped and the note says so), then the screen, cut to 8 KiB from the bottom so the prompt and the
+  newest lines survive. It moves `read` back to the screen's start: the lines still on screen can still
+  change, so they come back as text once they scroll away. `pty_watch` matches plain text from `scan`,
+  keeping a keyword-length tail across chunks, and ends by consuming the log: `scan` moves to its end.
+  A read does not move `scan`, so when it dropped the oldest output to keep the newest, the dropped part
+  stays matchable. Output written while the parser is on the alternate screen is not appended to that
+  log: a reading then returns the screen alone and both marks move to the log's end, and `pty_watch`
+  matches the alternate screen against the screen it started with. The switch is taken from the headless
+  buffer's `onBufferChange` event, never by parsing escape sequences. A dropped data connection continues
+  both streams, so the log and every watch continue too.
 - **User input in the browser.** The headless emulator answers terminal queries, and a browser must not
   add its own answer. In @xterm/xterm 6.0.0, `CoreService.triggerDataEvent(data, wasUserInput)` fires
   `coreService.onUserInput` synchronously immediately before `onData` when — and only when — the data is

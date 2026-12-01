@@ -9,7 +9,7 @@
 import type { AuthorizationOption, PtyApproval, PtyViewer } from "@crh/api";
 import type { DataFrame } from "@crh/protocol";
 import type { WebSocket } from "ws";
-import type { TerminalScreen } from "./emulator.ts";
+import type { ScreenSnapshot, TerminalScreen } from "./emulator.ts";
 
 /** The terminal's state: `opening` while its approval or authorization is pending. */
 export type TerminalState = "opening" | "running" | "exited";
@@ -74,6 +74,37 @@ export interface TerminalApprovalDecision {
 	at: string;
 }
 
+/**
+ * Where one session stands on a terminal's output (doc/design/pty.md "Agent tools"). `read` is where the next
+ * reading starts; `scan` is where the next keyword match starts. They differ because a reading keeps the newest
+ * output and drops the oldest, while a keyword in the dropped part must still match: a read that dropped output
+ * leaves `scan` behind.
+ */
+export interface TerminalMarks {
+	read: number;
+	scan: number;
+}
+
+/**
+ * What one `pty_read` or `pty_watch` returns (doc/design/pty.md "Agent tools"): the newest output written since
+ * this session's last reading, then the screen. Both tools return it, so a keyword a watch ends on is in the text
+ * the next read would have returned, and neither can hide output from the other.
+ */
+export interface TerminalRead {
+	/** The newest output since this session's last reading, capped; empty on the alternate screen. */
+	output: string;
+	/** The screen as it is now, always returned: the program's picture is not in the output log. */
+	screen: ScreenSnapshot;
+	/** The oldest output was dropped to fit: this reading carries only the newest part. */
+	truncated: boolean;
+	/** How many bytes of the oldest output this reading dropped. */
+	droppedBytes: number;
+	/** Output was lost from the log before this session's reading started. */
+	lost: boolean;
+	/** A full-screen program holds the alternate screen, so its drawing is the screen and not readable output. */
+	alternate: boolean;
+}
+
 /** One accepted terminal data connection. */
 export interface TerminalDataConnection {
 	nodeId: string;
@@ -134,8 +165,8 @@ export interface Terminal {
 	approvalDecision: TerminalApprovalDecision | null;
 	/** The running `pty_watch` calls, by tool call key; each callback re-checks its conditions. */
 	watches: Map<string, () => void>;
-	/** `pty_read output` cursors, per session: the absolute offset of the stripped log it read to. */
-	cursors: Map<string, number>;
+	/** Where each session stands on the stripped log: see {@link TerminalMarks}. */
+	cursors: Map<string, TerminalMarks>;
 	/** A tool call waiting for the open to finish; settled when the terminal runs or fails. */
 	openWaiter: { resolve: () => void; reject: (err: Error) => void } | null;
 	/** The tool call key that opened it, when an agent did; a replayed call finds it again. */

@@ -51,6 +51,7 @@ import {
 	type ToolContext,
 } from "../tools/catalog.ts";
 import { UserError } from "../util/errors.ts";
+import { MAX_RESULT_BYTES, MAX_RESULT_LINES } from "../util/output-limits.ts";
 import { imageDetails, rejectedImageSha256s } from "./image-rejection.ts";
 import { stepTiming } from "./latency.ts";
 import type { ModelPresets } from "./model-presets.ts";
@@ -384,7 +385,7 @@ export function directToolsExtension(
 				parameters: Type.Unsafe<Record<string, unknown>>(withWaitParameter(tool.inputSchema)),
 				// A replayed durable call finds its external_calls row and returns that outcome instead of calling again.
 				replay: "safe",
-				outputLimits: { maxBytes: 256 * 1024, maxLines: 10_000 },
+				outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
 				execute: async (args, api, context) => {
 					const ctx = await toolContextFor(options, api, context, runtimeRef);
 					const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
@@ -916,9 +917,9 @@ export function clusterExtension(
 			// Every call is idempotent: tasks get ids derived from the durable task id, so a rerun after a restart
 			// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "exec tool semantics").
 			replay: "safe",
-			// The cluster layers already bound the output itself. The harness bound is only a safety net
-			// and must not cut a note block — or a 512-node status group, whose per-node status is not budgeted.
-			outputLimits: { maxBytes: 256 * 1024, maxLines: 10_000 },
+			// The one hard bound on a result (util/output-limits.ts): every tool is cut here, whatever it builds.
+			// A tool that pages its own output keeps a smaller page, and pty output has its own byte caps.
+			outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
 			execute: async (args, api, context) => {
 				const conversationId = String(api.conversationId);
 				const ctx = await toolContextFor(options, api, context, runtimeRef, {

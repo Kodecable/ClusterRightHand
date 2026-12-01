@@ -30,6 +30,7 @@ import type { SettingsStore } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import { defaultOrgId } from "../storage/org.ts";
 import { newId } from "../util/id.ts";
+import { tailUtf8 } from "../util/text.ts";
 import {
 	alwaysAllowCandidates,
 	approvalOperation,
@@ -46,6 +47,8 @@ import {
 	type TerminalCloseReason,
 	type TerminalDataConnection,
 	TerminalError,
+	type TerminalMarks,
+	type TerminalRead,
 	type Viewer,
 } from "./types.ts";
 
@@ -54,8 +57,11 @@ export const EXITED_RETENTION_MS = 5 * 60 * 1000;
 /** The default size of a terminal nobody sized explicitly. */
 export const DEFAULT_ROWS = 24;
 export const DEFAULT_COLS = 80;
-/** How much output one `pty_read output` returns before the next read continues. */
-export const OUTPUT_READ_CHARS = 64 * 1024;
+/**
+ * The most output one reading carries, in UTF-8 bytes. pty's own page, chosen for a terminal: the newest output
+ * is what matters, so a reading keeps this much from the end and drops the oldest.
+ */
+export const OUTPUT_READ_BYTES = 40 * 1024;
 /** A viewer whose socket has this many bytes queued is disconnected; it may attach again. */
 export const VIEWER_BUFFER_BYTES = 4 * 1024 * 1024;
 /**
@@ -130,13 +136,12 @@ export interface AgentOpenInput {
 	review?: (request: RuleApprovalRequest, screen: string) => Promise<"approve" | "reject" | "escalate">;
 }
 
-/** What one `pty_watch` reports. */
+/** What one `pty_watch` reports: why it ended, and the reading a `pty_read` would have returned. */
 export interface WatchResult {
 	reason: "timeout" | "keyword" | "bell" | "exited" | "closed" | "session_stopped";
 	keyword?: string;
-	screen: string;
-	rows: number;
-	cols: number;
+	/** Absent when the terminal is gone by the time the watch ends: there is nothing left to read. */
+	read?: TerminalRead;
 }
 
 /** The pieces of a validated open, before the record exists. */
@@ -625,7 +630,10 @@ export class TerminalService implements TerminalSink {
 			openError: null,
 			closing: false,
 		};
-		if (prepared.creatingSessionId !== null) terminal.cursors.set(prepared.creatingSessionId, 0);
+		// The creating session reads the terminal from its first byte: everything the open printed is its output.
+		if (prepared.creatingSessionId !== null) {
+			terminal.cursors.set(prepared.creatingSessionId, { read: 0, scan: 0 });
+		}
 		this.#terminals.set(terminal.id, terminal);
 		this.#wireEmulatorAnswers(terminal);
 		this.#nodeNames.set(prepared.node.id, prepared.node.name);
@@ -932,45 +940,42 @@ export class TerminalService implements TerminalSink {
 	}
 
 	/**
-	 * `pty_read output`: the escape-stripped output since a session's last read, capped. While a
-	 * full-screen program holds the alternate screen there is no output to read back: the current
-	 * screen is returned in the screen shape instead (doc/design/pty.md "Agent tools").
+	 * `pty_read` and `pty_watch`: the newest output since this session's marks, then the screen
+	 * (doc/design/pty.md "Agent tools"). A reading keeps the newest {@link OUTPUT_READ_BYTES} and drops the
+	 * oldest; while a full-screen program holds the alternate screen there is no output to read, so the screen
+	 * is the whole answer. `matched` says a watch consumed the log to its end; a plain read leaves the match
+	 * mark behind when it dropped output, so the dropped part can still be matched.
 	 */
-	async readOutput(
-		terminal: Terminal,
-		sessionId: string,
-	): Promise<{
-		text: string;
-		truncated: boolean;
-		lost: boolean;
-		screen?: { text: string; cursor: { row: number; col: number }; rows: number; cols: number };
-	}> {
+	async read(terminal: Terminal, sessionId: string, options: { matched?: boolean } = {}): Promise<TerminalRead> {
 		if (!terminal.screen) throw new TerminalError("not_running", "the terminal has no screen yet");
 		const screen = terminal.screen;
 		await screen.whenIdle();
 		if (terminal.screen !== screen) throw new TerminalError("not_running", "the terminal closed");
+		const snapshot = await screen.screen();
+		if (terminal.screen !== screen) throw new TerminalError("not_running", "the terminal closed");
 		if (screen.alternate) {
-			// The screen replaces the output for this read; moving the cursor to the end of the log as
-			// it was on the alternate screen makes the next read after the program leaves continue
-			// from there, not replay what the caller already saw (doc/design/pty.md "Agent tools").
-			const logEnd = screen.logEnd;
-			const snapshot = await screen.screen();
-			if (terminal.screen !== screen) throw new TerminalError("not_running", "the terminal closed");
-			terminal.cursors.set(sessionId, logEnd);
-			return { text: snapshot.text, truncated: false, lost: false, screen: snapshot };
+			// The picture replaces the output; both marks move past the log as it stands, so the next reading
+			// after the program leaves starts there instead of replaying what was already delivered.
+			const end = screen.logEnd;
+			terminal.cursors.set(sessionId, { read: end, scan: end });
+			return { output: "", screen: snapshot, truncated: false, droppedBytes: 0, lost: false, alternate: true };
 		}
-		const cursor = terminal.cursors.get(sessionId) ?? screen.logEnd;
-		const lost = cursor < screen.logStart;
-		const from = Math.max(cursor, screen.logStart);
-		const text = screen.textSince(from).text;
-		const piece = text.slice(0, OUTPUT_READ_CHARS);
-		terminal.cursors.set(sessionId, from + piece.length);
-		return { text: piece, truncated: piece.length < text.length, lost };
-	}
-
-	/** Remembers a session's output cursor when it is associated or first reads. */
-	initCursor(terminal: Terminal, sessionId: string): void {
-		terminal.cursors.set(sessionId, terminal.screen?.logEnd ?? 0);
+		const marks = terminal.cursors.get(sessionId) ?? { read: screen.logEnd, scan: screen.logEnd };
+		const lost = marks.read < screen.logStart;
+		const from = Math.max(marks.read, screen.logStart);
+		const pending = screen.textSince(from).text;
+		// The newest output is the interesting one: a terminal that floods keeps answering with what is
+		// happening now, and the oldest part is dropped (doc/design/pty.md "Agent tools").
+		const output = tailUtf8(pending, OUTPUT_READ_BYTES);
+		const droppedBytes = Buffer.byteLength(pending, "utf8") - Buffer.byteLength(output, "utf8");
+		// The next reading starts before the screen: those lines can still change, so they come back as text
+		// once they scroll away. It never moves back past this reading's own start.
+		const read = Math.min(Math.max(from, screen.logEnd - snapshot.text.length), screen.logEnd);
+		// A watch consumed the output up to the log end (it matched it); a plain read did not. When a read
+		// dropped output, the match mark stays behind so a keyword in the dropped part can still match.
+		const scan = options.matched === true || droppedBytes === 0 ? screen.logEnd : marks.scan;
+		terminal.cursors.set(sessionId, { read, scan });
+		return { output, screen: snapshot, truncated: droppedBytes > 0, droppedBytes, lost, alternate: false };
 	}
 
 	/**
@@ -983,7 +988,7 @@ export class TerminalService implements TerminalSink {
 	 */
 	async watch(
 		terminal: Terminal,
-		_sessionId: string,
+		sessionId: string,
 		options: { timeoutMs: number; keywords: readonly string[]; bell: boolean; signal?: AbortSignal },
 	): Promise<WatchResult> {
 		const initial = terminal.screen;
@@ -994,9 +999,10 @@ export class TerminalService implements TerminalSink {
 		if (terminal.screen !== initial) throw new TerminalError("not_running", "the terminal closed");
 		const keywords = options.keywords.filter((keyword) => keyword !== "");
 		const longest = keywords.length === 0 ? 0 : Math.max(...keywords.map((keyword) => keyword.length));
-		// Only output written from now on counts: a keyword that appeared before the watch started
-		// is not a match, and a continuing stream never rewrites what it already delivered.
-		let cursor = initial.logEnd;
+		// Matching starts where the last watch stopped, not where the last read did: a reading drops the
+		// oldest output, and a keyword in that dropped part must still match (doc/design/pty.md "Agent tools").
+		const marks = terminal.cursors.get(sessionId) ?? { read: initial.logEnd, scan: initial.logEnd };
+		let cursor = Math.max(marks.scan, initial.logStart);
 		let tail = "";
 		let bells = initial.bellCount;
 		// The alternate screen's baseline: what was already on it when the watch started, or the
@@ -1011,25 +1017,11 @@ export class TerminalService implements TerminalSink {
 				if (done) return;
 				done = true;
 				cleanup();
-				const current = terminal.screen;
-				if (!current) {
-					resolve({
-						reason,
-						...(keyword === undefined ? {} : { keyword }),
-						screen: "",
-						rows: terminal.rows,
-						cols: terminal.cols,
-					});
-					return;
-				}
-				void current.screen().then((snapshot) =>
-					resolve({
-						reason,
-						...(keyword === undefined ? {} : { keyword }),
-						screen: snapshot.text,
-						rows: snapshot.rows,
-						cols: snapshot.cols,
-					}),
+				// The payload is one reading, and the watch consumed the log to its end: a keyword cannot
+				// match the same output twice (doc/design/pty.md "Agent tools").
+				void this.read(terminal, sessionId, { matched: true }).then(
+					(read) => resolve({ reason, ...(keyword === undefined ? {} : { keyword }), read }),
+					() => resolve({ reason, ...(keyword === undefined ? {} : { keyword }) }),
 				);
 			};
 			const onAbort = () => finish("session_stopped");
@@ -1209,7 +1201,10 @@ export class TerminalService implements TerminalSink {
 			throw new TerminalError("limit_session", `a session may be associated with at most ${max} terminals`);
 		}
 		terminal.sessionIds.push(sessionId);
-		terminal.cursors.set(sessionId, terminal.screen?.logEnd ?? 0);
+		terminal.cursors.set(sessionId, {
+			read: terminal.screen?.logEnd ?? 0,
+			scan: terminal.screen?.logEnd ?? 0,
+		});
 		this.#audit?.record({
 			actor: { type: "user", id: actor.userId, onBehalfOfUserId: actor.userId },
 			action: "pty.associated",

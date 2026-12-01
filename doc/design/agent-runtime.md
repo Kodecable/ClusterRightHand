@@ -263,6 +263,13 @@ are replaced with U+FFFD where a text result is built, before the result reaches
 (util/text.ts). Neither can be stored by PostgreSQL, and one of them in a message fails the durable commit
 ([Data model](data-model.md#conversation-content-search)).
 
+One hard bound applies to every result on both surfaces: 128 KiB or 2560 lines, whichever comes first
+(`util/output-limits.ts`). The shared tool adapter cuts a result at that bound and adds a marker block, so
+the model knows text was dropped, and the harness enforces the same numbers as its own registration bound.
+A tool that pages its own output keeps a smaller page of its own — `exec` and `read_file` keep 2000 lines
+or 50 KiB per node and per group, extension results and API responses page at the same limits, and a pty
+reading carries 40 KiB of output plus an 8 KiB screen — so the bound is a backstop, not the usual cut.
+
 Lists and facts are returned as compact JSON.
 
 When output is truncated, the note gives the line range kept, the total, and the path of the complete

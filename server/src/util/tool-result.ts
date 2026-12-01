@@ -4,7 +4,8 @@
  * (doc/design/agent-runtime.md "Tool output"). Kept outside server/src/tools so the job layer and the tools can
  * both build one without a module cycle.
  */
-import { replaceInvalidText } from "./text.ts";
+import { MAX_RESULT_BYTES, MAX_RESULT_LINES } from "./output-limits.ts";
+import { cutUtf8, replaceInvalidText } from "./text.ts";
 
 /** One text content block as the agent and MCP surfaces carry it. */
 export interface ToolTextContent {
@@ -77,4 +78,61 @@ export function errorResult(
 ): ToolResult {
 	if (output === "text") return textResult([{ note: `[error ${code}: ${message}]` }], { isError: true, details });
 	return jsonResult({ error: { code, message } }, { isError: true, details });
+}
+
+/**
+ * The hard bound on one result (util/output-limits.ts, doc/design/agent-runtime.md "Tool output"): text blocks are
+ * kept in order until the bound, the block that crosses it is cut, and one marker block says so. `details` are not
+ * model-facing and stay whole. Both surfaces run this, so no tool can return more than the bound.
+ */
+export function boundContent(
+	content: readonly ToolTextContent[],
+	limits: { maxBytes: number; maxLines: number } = { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
+): ToolTextContent[] {
+	const kept: ToolTextContent[] = [];
+	let bytes = 0;
+	let lines = 0;
+	for (const block of content) {
+		const blockBytes = Buffer.byteLength(block.text, "utf8");
+		const blockLines = countLines(block.text);
+		if (bytes + blockBytes <= limits.maxBytes && lines + blockLines <= limits.maxLines) {
+			kept.push(block);
+			bytes += blockBytes;
+			lines += blockLines;
+			continue;
+		}
+		const roomBytes = Math.max(0, limits.maxBytes - bytes);
+		const roomLines = Math.max(0, limits.maxLines - lines);
+		const cut = cutText(block.text, roomBytes, roomLines);
+		if (cut !== "") kept.push({ type: "text", text: cut });
+		kept.push({
+			type: "text",
+			text: `[output truncated at ${Math.floor(limits.maxBytes / 1024)} KiB or ${limits.maxLines} lines]`,
+		});
+		return kept;
+	}
+	return kept;
+}
+
+/** The number of lines a text occupies, counting a trailing newline as ending the last line. */
+function countLines(text: string): number {
+	if (text === "") return 0;
+	let count = 1;
+	for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", at + 1)) count++;
+	return count;
+}
+
+/** The longest prefix of `text` that fits the room, cut at a line and a UTF-8 character boundary. */
+function cutText(text: string, roomBytes: number, roomLines: number): string {
+	if (roomBytes <= 0 || roomLines <= 0) return "";
+	let end = 0;
+	let lines = 1;
+	while (end < text.length && lines <= roomLines) {
+		if (text[end] === "\n") {
+			if (lines === roomLines) break;
+			lines++;
+		}
+		end++;
+	}
+	return cutUtf8(text.slice(0, end), roomBytes);
 }

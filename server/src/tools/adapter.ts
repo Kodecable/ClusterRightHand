@@ -1,5 +1,6 @@
 import type { Audit } from "../audit/audit.ts";
 import { NotFoundError, UserError } from "../util/errors.ts";
+import { boundContent } from "../util/tool-result.ts";
 import type { ClusterTool, ToolContext } from "./catalog.ts";
 import { errorResult, type ToolResult } from "./render.ts";
 
@@ -22,7 +23,9 @@ export async function callTool(
 		detail: { via: options.via },
 	});
 	try {
-		return await tool.handler(args as never, ctx);
+		const result = await tool.handler(args as never, ctx);
+		// The one hard bound on a result, on both surfaces (doc/design/agent-runtime.md "Tool output").
+		return { ...result, content: boundContent(result.content) };
 	} catch (err) {
 		// Expected failures are error results the model can act on; anything else is a server bug.
 		if (!(err instanceof UserError)) throw err;

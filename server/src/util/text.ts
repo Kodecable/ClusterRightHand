@@ -16,3 +16,21 @@ export function replaceInvalidText(text: string): string {
 		.replaceAll(String.fromCharCode(0), "\uFFFD")
 		.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
 }
+
+/** The longest prefix of `text` that fits `maxBytes` UTF-8 bytes, cut at a character boundary. */
+export function cutUtf8(text: string, maxBytes: number): string {
+	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+	return Buffer.from(text, "utf8")
+		.subarray(0, maxBytes)
+		.toString("utf8")
+		.replace(/\uFFFD$/, "");
+}
+
+/** The longest suffix of `text` that fits `maxBytes` UTF-8 bytes, cut at a character boundary. */
+export function tailUtf8(text: string, maxBytes: number): string {
+	if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+	return Buffer.from(text, "utf8")
+		.subarray(-maxBytes)
+		.toString("utf8")
+		.replace(/^\uFFFD/, "");
+}

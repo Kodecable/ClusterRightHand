@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/client";
 import * as z from "zod/v4";
 import type { InternalRequestIdentity } from "../api/context.ts";
 import { UserError } from "../util/errors.ts";
-import { MAX_OUTPUT_BYTES, MAX_OUTPUT_LINES } from "../util/output-limits.ts";
+import { OUTPUT_PAGE_BYTES, OUTPUT_PAGE_LINES } from "../util/output-limits.ts";
 import { type ApiRoute, matchApiRoute } from "./api-reference.ts";
 
 /**
@@ -143,11 +143,11 @@ export function apiRequestOperation(routes: readonly ApiRoute[], raw: unknown): 
 function truncate(text: string): { text: string; truncated: boolean; totalLines: number } {
 	const lines = text.split("\n");
 	const totalLines = lines.length;
-	let kept = lines.slice(0, MAX_OUTPUT_LINES).join("\n");
-	let truncated = lines.length > MAX_OUTPUT_LINES;
-	if (Buffer.byteLength(kept, "utf8") > MAX_OUTPUT_BYTES) {
+	let kept = lines.slice(0, OUTPUT_PAGE_LINES).join("\n");
+	let truncated = lines.length > OUTPUT_PAGE_LINES;
+	if (Buffer.byteLength(kept, "utf8") > OUTPUT_PAGE_BYTES) {
 		kept = Buffer.from(kept, "utf8")
-			.subarray(0, MAX_OUTPUT_BYTES)
+			.subarray(0, OUTPUT_PAGE_BYTES)
 			.toString("utf8")
 			.replace(/\uFFFD$/, "");
 		truncated = true;
@@ -178,7 +178,7 @@ async function renderResponse(response: Response): Promise<{ text: string; isErr
 	const cut = truncate(text);
 	return {
 		text: cut.truncated
-			? `${cut.text}\n\n[response truncated to ${MAX_OUTPUT_LINES} lines or ${MAX_OUTPUT_BYTES} bytes of ${cut.totalLines} lines; narrow the request]`
+			? `${cut.text}\n\n[response truncated to ${OUTPUT_PAGE_LINES} lines or ${OUTPUT_PAGE_BYTES} bytes of ${cut.totalLines} lines; narrow the request]`
 			: cut.text,
 		isError: !response.ok,
 	};

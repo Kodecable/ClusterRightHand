@@ -14,6 +14,7 @@ import type { SerializeAddon as SerializeAddonType } from "@xterm/addon-serializ
 import serializeAddon from "@xterm/addon-serialize";
 import type { Terminal as TerminalType } from "@xterm/headless";
 import headless from "@xterm/headless";
+import { tailUtf8 } from "../util/text.ts";
 
 // Both packages are CommonJS without an exports map: Node's ESM loader cannot see their named
 // exports, so they are default-imported (module.exports). A plain import also lets the crhs bundle
@@ -23,8 +24,11 @@ const { Terminal } = headless;
 
 /** The escape-stripped text kept for reads and watches, in characters. */
 export const TEXT_LOG_CHARS = 256 * 1024;
-/** The most screen text one read returns. */
-export const SCREEN_TEXT_CHARS = 20_000;
+/**
+ * The most screen text one read returns, in UTF-8 bytes. The bottom of the screen is what matters — the prompt,
+ * the newest output — so the text is cut there, never from the bottom (doc/design/pty.md "Agent tools").
+ */
+export const SCREEN_TEXT_BYTES = 8 * 1024;
 /** The most characters of a program-set title kept (doc/design/pty.md "The terminal object"). */
 export const TITLE_MAX_CHARS = 256;
 
@@ -268,7 +272,7 @@ export class TerminalScreen {
 		return this.#logStart + this.#log.length;
 	}
 
-	/** The visible screen as text, trailing blank lines removed, with the cursor in it. */
+	/** The visible screen as text, trailing blank lines removed, cut to {@link SCREEN_TEXT_BYTES} from the bottom. */
 	async screen(): Promise<ScreenSnapshot> {
 		await this.whenIdle();
 		const buffer = this.#terminal.buffer.active;
@@ -316,9 +320,21 @@ export class TerminalScreen {
 			lines.push((line?.translateToString(true) ?? "").replace(/\s+$/, ""));
 		}
 		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-		let text = lines.join("\n");
-		if (text.length > SCREEN_TEXT_CHARS) text = text.slice(0, SCREEN_TEXT_CHARS);
-		return text;
+		// The newest rows are the ones worth keeping, so the cut keeps the bottom: the prompt and what just
+		// scrolled into view, not the top of a screen nobody reads.
+		const kept: string[] = [];
+		let bytes = 0;
+		for (let index = lines.length - 1; index >= 0; index--) {
+			const line = lines[index] as string;
+			const lineBytes = Buffer.byteLength(line, "utf8") + (kept.length === 0 ? 0 : 1);
+			if (bytes + lineBytes > SCREEN_TEXT_BYTES) {
+				if (kept.length === 0) kept.push(tailUtf8(line, SCREEN_TEXT_BYTES));
+				break;
+			}
+			kept.unshift(line);
+			bytes += lineBytes;
+		}
+		return kept.join("\n");
 	}
 
 	#append(text: string): void {

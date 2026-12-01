@@ -28,7 +28,14 @@ import {
 } from "../src/terminals/tools.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
-import { type FakeCrha, handshakeInit, PTY_REQUIRED_NAMES, TestAgentServer, waitFor } from "./helpers/agent.ts";
+import {
+	type FakeCrha,
+	type FakePtyConnection,
+	handshakeInit,
+	PTY_REQUIRED_NAMES,
+	TestAgentServer,
+	waitFor,
+} from "./helpers/agent.ts";
 import { openTestDb, revokeNodeGrantAfterList } from "./helpers/db.ts";
 
 describe("terminal tools", () => {
@@ -177,21 +184,72 @@ describe("terminal tools", () => {
 		expect(terminals.get(terminal.id)).toBeUndefined();
 	});
 
-	it("reads the screen and advances the output cursor", async () => {
+	it("reads the newest output and the screen", async () => {
 		const terminal = await openFromTool(ctx, node);
 		const connection = await connectData(terminal.id);
 		connection.send({ kind: "data", bytes: new TextEncoder().encode("one\r\ntwo\r\n") });
 		await waitFor("output", async () => (await terminals.screen(terminal)).text.includes("two"));
-		const screen = await ptyRead(ctx, { id: terminal.id });
-		expect(screen.content[0]?.text).toContain("two");
-		const first = await ptyRead(ctx, { id: terminal.id, mode: "output" });
-		// The first read returns what was written since the terminal opened.
+		const first = await ptyRead(ctx, { id: terminal.id });
+		// The first read returns what was written since the terminal opened, then the screen.
 		expect(first.content[0]?.text).toContain("one");
+		expect(first.content[0]?.text).toContain("[screen]");
+		expect(first.content[0]?.text).toMatch(/\[cursor row \d+, column \d+;/);
+		expect(first.details).toMatchObject({ truncated: false, lost: false, alternate: false });
+
 		connection.send({ kind: "data", bytes: new TextEncoder().encode("three\r\n") });
 		await waitFor("more output", async () => (await terminals.screen(terminal)).text.includes("three"));
-		const second = await ptyRead(ctx, { id: terminal.id, mode: "output" });
+		const second = await ptyRead(ctx, { id: terminal.id });
 		expect(second.content[0]?.text).toContain("three");
-		expect(second.content[0]?.text).not.toContain("one");
+	});
+
+	it("keeps the newest output and drops the oldest", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		// 1200 lines of 100 bytes: more than the 40 KiB one reading keeps.
+		const lines = Array.from(
+			{ length: 1200 },
+			(_, index) => `line-${String(index).padStart(4, "0")} ${"x".repeat(88)}\r\n`,
+		);
+		sendText(connection, `OLDEST-MARKER\r\n${lines.join("")}NEWEST-MARKER\r\n`);
+		await waitFor("flood", async () => (await terminals.screen(terminal)).text.includes("NEWEST-MARKER"));
+		const read = await ptyRead(ctx, { id: terminal.id });
+		expect(read.details?.truncated).toBe(true);
+		expect(read.details?.dropped_bytes).toBeGreaterThan(0);
+		const text = read.content[0]?.text ?? "";
+		expect(text).toContain("NEWEST-MARKER");
+		expect(text).not.toContain("OLDEST-MARKER");
+		expect(Buffer.byteLength(text, "utf8")).toBeLessThan(48 * 1024);
+		expect(read.content.some((block) => block.text.includes("older output was dropped"))).toBe(true);
+	});
+
+	it("matches output written before the watch started, and consumes it", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		connection.send({ kind: "data", bytes: new TextEncoder().encode("the prompt ready>\r\n") });
+		await waitFor("output", async () => (await terminals.screen(terminal)).text.includes("ready>"));
+		// The keyword was written before the watch began: it is still output this session never matched.
+		const first = await ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["ready>"] });
+		expect(first.details?.reason).toBe("keyword");
+		expect(first.details?.keyword).toBe("ready>");
+		expect(first.content[0]?.text).toContain("[screen]");
+		// The watch consumed the log: a second watch for the same text times out.
+		const second = await ptyWatch(ctx, { id: terminal.id, timeout: 0.3, keywords: ["ready>"] });
+		expect(second.details?.reason).toBe("timeout");
+	});
+
+	it("still matches a keyword in output a read dropped", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		const filler = Array.from({ length: 1200 }, (_, index) => `line-${index} ${"y".repeat(88)}\r\n`).join("");
+		sendText(connection, `NEEDLE-IN-DROPPED\r\n${filler}`);
+		await waitFor("flood", async () => (await terminals.screen(terminal)).text.includes("line-1199"));
+		const read = await ptyRead(ctx, { id: terminal.id });
+		expect(read.details?.truncated).toBe(true);
+		expect(read.content[0]?.text).not.toContain("NEEDLE-IN-DROPPED");
+		// The reading dropped it, but matching covers the dropped part too.
+		const watch = await ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["NEEDLE-IN-DROPPED"] });
+		expect(watch.details?.reason).toBe("keyword");
+		expect(watch.details?.keyword).toBe("NEEDLE-IN-DROPPED");
 	});
 
 	it("returns the screen, not the log, while a full-screen program holds the alternate screen", async () => {
@@ -208,13 +266,12 @@ describe("terminal tools", () => {
 			const screen = terminal.screen;
 			return screen?.terminal.buffer.active.type === "alternate" && (await screen.screen()).text.includes("ALT-DRAWN");
 		});
-		const inside = await ptyRead(ctx, { id: terminal.id, mode: "output" });
-		// Output mode has nothing to return, so it returns the current screen in the screen shape,
-		// with a note that a full-screen program is running.
+		const inside = await ptyRead(ctx, { id: terminal.id });
+		// There is no output to return, so the reading is the current screen, with a note saying why.
 		expect(inside.content[0]?.text).toContain("ALT-DRAWN");
 		expect(inside.content[0]?.text).toMatch(/\[cursor row \d+, column \d+;/);
-		expect(inside.content[0]?.text).toContain("full-screen");
-		expect(inside.content[0]?.text).toContain("output mode is unavailable");
+		expect(inside.details?.alternate).toBe(true);
+		expect(inside.content.some((block) => block.text.includes("full-screen program"))).toBe(true);
 
 		// Leaving resumes the normal screen; the log has only what was written after leaving, and
 		// what was already before the full-screen program was covered by the screen read.
@@ -224,10 +281,12 @@ describe("terminal tools", () => {
 			const screen = terminal.screen;
 			return screen?.terminal.buffer.active.type === "normal" && (await screen.screen()).text.includes("after");
 		});
-		const resumed = await ptyRead(ctx, { id: terminal.id, mode: "output" });
-		expect(resumed.content[0]?.text).toContain("after");
-		expect(resumed.content[0]?.text).not.toContain("ALT-DRAWN");
-		expect(resumed.content[0]?.text).not.toContain("before");
+		const resumed = await ptyRead(ctx, { id: terminal.id });
+		const [output] = (resumed.content[0]?.text ?? "").split("\n[screen]\n");
+		// The reading resumes after the program left; the screen still shows what was there before.
+		expect(output).toContain("after");
+		expect(output).not.toContain("ALT-DRAWN");
+		expect(output).not.toContain("before");
 	});
 
 	it("keeps alternate-screen output out of an output read that did not happen inside it", async () => {
@@ -239,7 +298,7 @@ describe("terminal tools", () => {
 		// The session reads once before the program starts, putting its cursor at the log end. It
 		// does not read again while the alternate screen is active: unlike a read inside the screen,
 		// that must still not make the program's drawing visible in the next output read.
-		const before = await ptyRead(ctx, { id: terminal.id, mode: "output" });
+		const before = await ptyRead(ctx, { id: terminal.id });
 		expect(before.content[0]?.text).toContain("before");
 
 		connection.send({ kind: "data", bytes: encoder.encode("\u001b[?1049h") });
@@ -251,9 +310,10 @@ describe("terminal tools", () => {
 		connection.send({ kind: "data", bytes: encoder.encode("after\r\n") });
 		await waitFor("normal output resumed", async () => (await terminals.screen(terminal)).text.includes("after"));
 
-		const next = await ptyRead(ctx, { id: terminal.id, mode: "output" });
-		expect(next.content[0]?.text).toContain("after");
-		expect(next.content[0]?.text).not.toContain("ALT-SECRET");
+		const next = await ptyRead(ctx, { id: terminal.id });
+		const [output] = (next.content[0]?.text ?? "").split("\n[screen]\n");
+		expect(output).toContain("after");
+		expect(output).not.toContain("ALT-SECRET");
 	});
 
 	it("matches a pty_watch keyword drawn on the alternate screen, not one already there", async () => {
@@ -360,6 +420,14 @@ describe("terminal tools", () => {
 		expect(new TextDecoder().decode(keysToBytes(["Up", "Home", "End"], true))).toBe("\u001bOA\u001bOH\u001bOF");
 		expect(() => keysToBytes(["nope"])).toThrowError(/unknown key/);
 	});
+
+	/** Sends text in data frames the noise cipher accepts (one message is at most 64 KiB). */
+	function sendText(connection: FakePtyConnection, text: string): void {
+		const bytes = new TextEncoder().encode(text);
+		for (let at = 0; at < bytes.length; at += 16 * 1024) {
+			connection.send({ kind: "data", bytes: bytes.subarray(at, at + 16 * 1024) });
+		}
+	}
 
 	async function openFromTool(context: PtyToolContext, target: NodeRow) {
 		await ptyOpen(context, { node: target.id, argv: ["/bin/sh"], idle_timeout: 60 });

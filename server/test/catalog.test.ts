@@ -982,11 +982,15 @@ describe("exec task groups", () => {
 		expect(result.isError).toBe(true);
 		expect(jsonOf(result)).toMatchObject({
 			state: "finished",
+			note: "full output is on each node; read it with read_file",
 			nodes: [
-				{ node: "web-1", state: "exited", exit_code: 0, output_file: "/out/1" },
-				{ node: "db-1", state: "errored", exit_code: 1 },
+				{ node: "web-1", state: "exited", outcome: { kind: "succeeded", failed: false }, output_file: "/out/1" },
+				{ node: "db-1", state: "errored", outcome: { kind: "exit", failed: true } },
 			],
 		});
+		// One node per line: a batch stays readable, and a hard cut lands between nodes.
+		expect(texts(result)[0]).toContain('\n{"node":"web-1"');
+		expect(texts(result)[0]).not.toContain('job_id":"');
 		expect(jsonOf(result)).not.toHaveProperty("task_group_id");
 		expect(result.details).toMatchObject({ task_group_id: "g1", nodes: expect.any(Array) });
 	});
@@ -1123,7 +1127,7 @@ describe("exec budgets", () => {
 			expect(jsonOf(result)).toMatchObject({
 				node: "web-1",
 				state: "exited",
-				exit_code: 0,
+				outcome: { kind: "succeeded", failed: false },
 				output_file: "/var/lib/crha/output/t1.log",
 			});
 			expect(jsonOf(result)).not.toHaveProperty("task_id");
