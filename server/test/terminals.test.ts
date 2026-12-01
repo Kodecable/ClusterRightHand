@@ -624,6 +624,68 @@ describe("terminals", () => {
 		expect(terminals.get(otherTerminal.id)).toBeDefined();
 	});
 
+	it("audits Auto Review's verdict and its decision on a terminal approval", async () => {
+		const { node } = await connect();
+		const terminal = await openPerson(node);
+		const wait = await terminals.beginRuleApproval(
+			terminal,
+			{
+				method: "pty.io",
+				privileged: false,
+				nodeId: node.id,
+				sessionId: "reviewed-session",
+				argv: [],
+				input: "rm -rf /",
+				keys: ["Enter"],
+				screen: "",
+				chain: [],
+			},
+			"reviewing",
+		);
+		// Reviewing: no user wait, and no decision is accepted.
+		await expect(
+			terminals.decideApproval(terminal, userOf(owner) as never, { decision: "approve" }),
+		).rejects.toMatchObject({
+			code: "not_waiting",
+		});
+		terminals.recordReview(terminal, wait, {
+			decision: "escalate",
+			risk: "high",
+			reason: "it deletes everything",
+			model: "test-model",
+		});
+		expect(terminals.pendingApprovals()).toHaveLength(1);
+		// The verdict is kept on the wait, which is what every surface renders (the reviewer's audit entry is
+		// written by the one review driver, tests/review-*).
+		expect(terminal.approval?.review).toMatchObject({
+			decision: "escalate",
+			risk: "high",
+			reason: "it deletes everything",
+			model: "test-model",
+		});
+
+		// Auto Review approves the same wait: the decision and its audit are the shared ones.
+		terminals.approveReviewed(terminal, wait, {
+			decision: "approve",
+			risk: "low",
+			reason: "it only lists a directory",
+			model: "test-model",
+		});
+		expect(terminal.approval).toBeNull();
+		await audit.flush();
+		const decided = await db
+			.selectFrom("audit_events")
+			.select("detail")
+			.where("action", "=", "pty.approval")
+			.where("target_id", "=", terminal.id)
+			.execute();
+		expect(decided).toHaveLength(1);
+		expect(JSON.parse(decided[0]?.detail ?? "{}")).toMatchObject({
+			decision: "approved",
+			reason: "auto review (test-model): it only lists a directory",
+		});
+	});
+
 	it("associates sessions and unassociates them", async () => {
 		const { node } = await connect();
 		const terminal = await openPerson(node);

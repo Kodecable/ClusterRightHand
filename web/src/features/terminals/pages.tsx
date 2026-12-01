@@ -6,6 +6,7 @@ import { ArrowLeftIcon, MaximizeIcon, PlusIcon, TerminalIcon } from "lucide-reac
 import { useCallback, useMemo, useRef, useState } from "react";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { ApprovalPanel } from "@/components/decision/approval-panel";
+import { ReviewView } from "@/components/decision/evaluation";
 import { SignaturePanel, type SubmitSignature } from "@/components/decision/signature-panel";
 import { ConfirmDialog, FormDialog } from "@/components/dialogs";
 import { EmptyHint, EmptyState } from "@/components/empty-state";
@@ -584,14 +585,22 @@ export function TerminalPage() {
 				/>
 			)}
 			{approvalRequest !== undefined && (currentUser === null || currentUser.id === view.userId) && (
-				<ApprovalPanel
-					request={approvalRequest}
-					busy={decide.isPending}
-					error={decide.error}
-					onDecide={(body: ApprovalBody) => {
-						decide.mutate({ id: view.id, body }, { onSuccess: () => refresh() });
-					}}
-				/>
+				<>
+					<ApprovalPanel
+						request={approvalRequest}
+						busy={decide.isPending}
+						error={decide.error}
+						onDecide={(body: ApprovalBody) => {
+							decide.mutate({ id: view.id, body }, { onSuccess: () => refresh() });
+						}}
+					/>
+					{/* The verdict a task page shows in its request details: who judged, the risk and why. */}
+					{view.approval?.review !== undefined && (
+						<div data-testid="terminal-review">
+							<ReviewView review={view.approval.review} />
+						</div>
+					)}
+				</>
 			)}
 			{view.state !== "opening" && (
 				<TerminalView

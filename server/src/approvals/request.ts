@@ -199,10 +199,12 @@ export async function approvalRequestForPty(
 	const names = await nodeNames(db, [terminal.nodeId]);
 	const nodeList = cappedNodes(names);
 	const source = await requestSourceFor(db, "session", approval.sessionId, terminal.userId);
+	const review = reviewSummary(approval);
 	return {
 		kind: "pty",
 		id: terminal.id,
-		phase: "awaiting_user",
+		// A request Auto Review still judges is the reviewer's, not the user's (doc/design/pty.md "Rules").
+		phase: approval.phase === "reviewing" ? "reviewing" : "awaiting_user",
 		source,
 		action:
 			approval.method === "pty.create"
@@ -214,6 +216,7 @@ export async function approvalRequestForPty(
 					},
 		...nodeList,
 		privileged: approval.privileged,
+		...(review ? { review } : {}),
 		alwaysAllow: approval.alwaysAllow.map((candidate) => ({
 			option: candidate.option,
 			rule: { ...candidate.rule, ...(candidate.rule.nodes ? { nodes: [...candidate.rule.nodes] } : {}) },

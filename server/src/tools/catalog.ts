@@ -47,6 +47,7 @@ import { defaultOrgId } from "../storage/org.ts";
 import type { RuleApprovalRequest } from "../terminals/approval.ts";
 import type { TerminalService } from "../terminals/registry.ts";
 import { ptyClose, ptyList, ptyOpen, ptyRead, ptyResize, ptyWatch, ptyWrite } from "../terminals/tools.ts";
+import type { Terminal } from "../terminals/types.ts";
 import type { TodoLists } from "../todos/todos.ts";
 import { TODO_TOOLS } from "../todos/tools.ts";
 import { UserError } from "../util/errors.ts";
@@ -149,12 +150,8 @@ export interface ToolContext {
 	directoryCopyLimits?: { files: number; bytes: number };
 	/** The terminal subsystem behind the pty tools (doc/design/pty.md); absent when it is off. */
 	terminals?: TerminalService;
-	/** Auto Review for a terminal request; the reviewer sees the screen. */
-	reviewPty?: (
-		actor: Actor,
-		request: RuleApprovalRequest,
-		screen: string,
-	) => Promise<"approve" | "reject" | "escalate">;
+	/** Auto Review for a terminal wait: the reviewer settles it, or hands it to the user (doc/design/pty.md "Rules"). */
+	reviewPty?: (request: RuleApprovalRequest, terminal: Terminal) => Promise<void>;
 }
 
 /** How large an image `view_image` accepts. */

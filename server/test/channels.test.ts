@@ -315,17 +315,22 @@ describe("channels", () => {
 			node: nodeId,
 			argv: ["/bin/sh"],
 		});
-		const deciding = terminals.awaitRuleApproval(terminal, {
-			method: "pty.io",
-			privileged: false,
-			nodeId,
-			sessionId: thread.sessionId,
-			argv: [],
-			input: "rm -rf /",
-			keys: ["Enter"],
-			screen: "$ rm -rf /",
-			chain: [],
-		});
+		const wait = await terminals.beginRuleApproval(
+			terminal,
+			{
+				method: "pty.io",
+				privileged: false,
+				nodeId,
+				sessionId: thread.sessionId,
+				argv: [],
+				input: "rm -rf /",
+				keys: ["Enter"],
+				screen: "$ rm -rf /",
+				chain: [],
+			},
+			"awaiting_user",
+		);
+		const deciding = terminals.waitForDecision(terminal, wait);
 		try {
 			await wakeWait(thread.sessionId);
 			const card = await fake.waitForSent(

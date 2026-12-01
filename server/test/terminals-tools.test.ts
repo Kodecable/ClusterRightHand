@@ -14,6 +14,7 @@ import { createRootRuleSet, setRulePreset, setRules } from "../src/policy/store.
 import { DEFAULT_SYSTEM_SETTINGS, SettingsStore } from "../src/settings/settings.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
+import type { PendingApproval } from "../src/terminals/approval.ts";
 import { TerminalService } from "../src/terminals/registry.ts";
 import type { PtyToolContext } from "../src/terminals/tools.ts";
 import {
@@ -171,6 +172,81 @@ describe("terminal tools", () => {
 		const frame = await connectionOf(terminal.id).next();
 		expect(frame.kind).toBe("data");
 		expect(frame.kind === "data" ? new TextDecoder().decode(frame.bytes) : "").toBe("rm -rf /\r");
+	});
+
+	it("keeps a terminal approval hidden while Auto Review judges it, then hands it to the user", async () => {
+		const terminal = await openFromTool(ctx, node);
+		await connectData(terminal.id);
+		await setRulePreset(db, { type: "user", id: owner.id }, "ask");
+		await setRules(db, { type: "user", id: owner.id }, [{ action: "allow", method: "pty.create" }]);
+		const statuses: Record<string, unknown>[] = [];
+		let visibleWhileReviewing = false;
+		const reviewed: PtyToolContext = {
+			...ctx,
+			willReview: async () => true,
+			onStatus: async (status) => {
+				statuses.push(status);
+				// The request is the reviewer's, not the user's: it is listed and shown nowhere.
+				visibleWhileReviewing =
+					terminals.pendingApprovals().length > 0 || (await terminals.view(terminal)).approval !== null;
+			},
+			reviewPty: async (_request, target) => {
+				const wait = target.approval as PendingApproval | null;
+				if (!wait) throw new Error("no wait to review");
+				terminals.recordReview(target, wait, {
+					decision: "escalate",
+					risk: "high",
+					reason: "it writes to a root shell",
+					model: "test-model",
+				});
+			},
+		};
+		const pending = ptyWrite(reviewed, { id: terminal.id, text: "rm -rf /", keys: ["Enter"] });
+		const approval = await waitFor("io approval", async () => (await terminals.view(terminal)).approval ?? undefined);
+		expect(visibleWhileReviewing).toBe(false);
+		expect(statuses).toEqual([{ pty_id: terminal.id, state: "awaiting_approval", phase: "reviewing" }]);
+		expect(approval.review).toMatchObject({
+			decision: "escalate",
+			risk: "high",
+			reason: "it writes to a root shell",
+			model: "test-model",
+		});
+		// The compact request every panel renders carries the verdict as the risk and reason line.
+		const view = await terminals.view(terminal);
+		expect(view.approvalRequest?.review).toEqual({ risk: "high", reason: "it writes to a root shell" });
+		await terminals.decideApproval(terminal, user, { decision: "approve" });
+		await expect(pending).resolves.toBeDefined();
+	});
+
+	it("lets Auto Review approve a terminal write without a wait", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		await setRulePreset(db, { type: "user", id: owner.id }, "ask");
+		await setRules(db, { type: "user", id: owner.id }, [{ action: "allow", method: "pty.create" }]);
+		const reviewed: PtyToolContext = {
+			...ctx,
+			willReview: async () => true,
+			reviewPty: async (_request, target) => {
+				const wait = target.approval as PendingApproval | null;
+				if (!wait) throw new Error("no wait to review");
+				terminals.approveReviewed(target, wait, {
+					decision: "approve",
+					risk: "low",
+					reason: "it only lists a directory",
+					model: "test-model",
+				});
+			},
+		};
+		await ptyWrite(reviewed, { id: terminal.id, text: "ls" });
+		expect(terminals.pendingApprovals()).toHaveLength(0);
+		expect(terminal.approval).toBeNull();
+		expect(terminal.approvalDecision).toMatchObject({
+			decision: "approved",
+			by: { type: "system", id: "auto-review" },
+			reason: "auto review (test-model): it only lists a directory",
+		});
+		const frame = await connection.next();
+		expect(frame.kind === "data" ? new TextDecoder().decode(frame.bytes) : "").toBe("ls");
 	});
 
 	it("resizes under pty.io and pty_close only closes the creator's terminal", async () => {

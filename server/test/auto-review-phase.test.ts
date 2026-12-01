@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { DEFAULT_LLM_TIMEOUTS } from "../src/agent/llm-timeout.ts";
 import { ModelPresets } from "../src/agent/model-presets.ts";
 import { ModelConfig } from "../src/agent/models.ts";
-import { Reviewer } from "../src/agent/review.ts";
+import { Reviewer, taskReviewJob } from "../src/agent/review.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
 import { sessionStateOf } from "../src/agent/session-state.ts";
 import { Audit } from "../src/audit/audit.ts";
@@ -236,20 +236,21 @@ it("escalates a request whose review fails outside the model call, instead of le
 	});
 	const presets = new ModelPresets(db);
 	await presets.load();
-	const reviewer = new Reviewer(db, models, cluster, groups, presets, {
-		history: async () => {
-			throw new Error("history unavailable");
+	// A read that fails while the job prepares its operation must escalate, not leave the row reviewing.
+	const reviewer = new Reviewer(db, models, presets, {
+		history: async () => [],
+		toolCall: async () => {
+			throw new Error("the tool call store is unavailable");
 		},
-		toolCall: async () => null,
 		builtinToolDescription: async () => null,
 		toolDescription: async () => null,
 	});
-	await reviewer.reviewTask(await taskView(taskId));
+	await reviewer.review(taskReviewJob(db, cluster, await taskView(taskId)));
 	const settled = await taskView(taskId);
 	expect(settled.phase).toBe("awaiting_user");
 	expect(settled.approval?.review).toMatchObject({
 		decision: "escalate",
-		reason: "review failed: history unavailable",
+		reason: "review failed: the tool call store is unavailable",
 	});
 
 	await cluster.decide(taskId, {

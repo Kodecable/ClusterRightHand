@@ -7,7 +7,7 @@
  * which terminals exist, and their byte streams continue from the offsets in the data-connection
  * handshake; a terminal that cannot be continued is closed. Nothing here is persisted.
  */
-import type { ApprovalBody, PtyListResponse, PtyView, Rule } from "@crh/api";
+import type { ApprovalBody, PtyListResponse, PtyView, ReviewVerdict, Rule } from "@crh/api";
 import type { TransportCiphers } from "@crh/noise";
 import { PTY_STREAM_LOST, type PtyStatus, type TaskSpec } from "@crh/protocol";
 import type { WebSocket } from "ws";
@@ -16,6 +16,7 @@ import { approvalRequestForPty } from "../approvals/request.ts";
 import type { Audit, AuditActor } from "../audit/audit.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { isAdmin } from "../auth/sessions.ts";
+import { approvalAudit, autoReviewDecision } from "../cluster/approval.ts";
 import type { TaskAuthorizationRecord } from "../cluster/authorization.ts";
 import { AUTHORIZATION_CODES, type Cluster } from "../cluster/cluster.ts";
 import { checkUserNodeAccess, nodeAccess, userCanAccessNode } from "../cluster/node-access.ts";
@@ -23,6 +24,7 @@ import { getNode, listNodesForUser, type NodeRow } from "../cluster/nodes.ts";
 import { pendingAuthorizationOptions } from "../cluster/pending.ts";
 import type { TerminalSink } from "../cluster/terminal-link.ts";
 import { parseTrustReport } from "../cluster/trust.ts";
+import type { ApprovalDecision } from "../cluster/types.ts";
 import { parseRulesForWrite } from "../policy/refs.ts";
 import { appendRule, type RuleRef } from "../policy/store.ts";
 import { windowIdentity } from "../privilege/planner.ts";
@@ -37,17 +39,19 @@ import {
 	type PendingApproval,
 	pendingApproval,
 	type RuleApprovalRequest,
+	storedApproval,
 } from "./approval.ts";
 import { PtyWire } from "./connection.ts";
 import { TerminalScreen } from "./emulator.ts";
 import {
+	type ApprovalOutcome,
+	type ApprovalPhase,
 	type Terminal,
 	type TerminalApproval,
 	type TerminalApprovalDecision,
 	type TerminalCloseReason,
 	type TerminalDataConnection,
 	TerminalError,
-	type TerminalMarks,
 	type TerminalRead,
 	type Viewer,
 } from "./types.ts";
@@ -132,8 +136,11 @@ export interface AgentOpenInput {
 	callKey?: string;
 	/** The tool call's abort signal: a stopped session ends its waiting approval. */
 	signal?: AbortSignal;
-	/** Runs Auto Review for the request before the user is asked; absent when the preset is not Auto Review. */
-	review?: (request: RuleApprovalRequest, screen: string) => Promise<"approve" | "reject" | "escalate">;
+	/**
+	 * The one gate of a rule request (doc/design/pty.md "Rules"): the tool layer creates the wait, runs Auto
+	 * Review on it and waits for the decision. Absent when the caller has no review to run.
+	 */
+	authorize?: (terminal: Terminal, request: RuleApprovalRequest) => Promise<"approve" | "reject">;
 }
 
 /** What one `pty_watch` reports: why it ended, and the reading a `pty_read` would have returned. */
@@ -308,24 +315,11 @@ export class TerminalService implements TerminalSink {
 			authorizationPhase = "ended";
 		}
 		const approval = terminal.approval;
-		const approvalView =
-			approval === null
-				? null
-				: {
-						id: approval.id,
-						method: approval.method,
-						privileged: approval.privileged,
-						argv: [...approval.argv],
-						input: approval.input,
-						keys: [...approval.keys],
-						createdAt: approval.createdAt,
-						...(approval.attempt === undefined ? {} : { attempt: approval.attempt }),
-						alwaysAllow: approval.alwaysAllow.map((candidate) => ({
-							option: candidate.option,
-							rule: { ...candidate.rule, ...(candidate.rule.nodes ? { nodes: [...candidate.rule.nodes] } : {}) },
-						})),
-					};
-		const approvalRequest = approval === null ? null : await approvalRequestForPty(this.#db, terminal, approval);
+		// A request Auto Review still judges is not the user's yet: neither the view nor the compact request
+		// shows it, so no surface offers a decision the route would refuse (doc/design/pty.md "Rules").
+		const waiting = approval !== null && approval.phase === "awaiting_user";
+		const approvalView = waiting ? storedApproval(approval) : null;
+		const approvalRequest = waiting ? await approvalRequestForPty(this.#db, terminal, approval) : null;
 		return {
 			id: terminal.id,
 			nodeId: terminal.nodeId,
@@ -504,7 +498,7 @@ export class TerminalService implements TerminalSink {
 					chain: [...input.chain],
 					attempt: terminal.authorization?.attempt ?? (terminal.privileged ? 1 : 0),
 				};
-				const outcome = await this.#ruleOutcome(terminal, request, input.review, input.signal);
+				const outcome = await this.#ruleOutcome(terminal, request, input.authorize, input.signal);
 				if (outcome !== "approve") {
 					throw terminal.openError ?? new TerminalError("approval_rejected", "the user rejected opening the terminal");
 				}
@@ -1294,32 +1288,80 @@ export class TerminalService implements TerminalSink {
 	// ---- rules and approvals ----
 
 	/**
-	 * Waits for the user's answer to a terminal rule approval. Auto Review, when it is enabled for the
-	 * chain, is run by the tool layer before this is called.
+	 * Creates the wait a rule request needs (doc/design/pty.md "Rules"): the tool layer runs Auto Review on it
+	 * and then waits for the decision, and a request Auto Review will judge starts `reviewing` — not the user's
+	 * yet, so it is listed nowhere and no decision is accepted until the verdict arrives.
 	 */
-	async awaitRuleApproval(
+	async beginRuleApproval(
 		terminal: Terminal,
 		request: RuleApprovalRequest,
-		signal?: AbortSignal,
-	): Promise<"approve" | "reject"> {
+		phase: ApprovalPhase,
+	): Promise<PendingApproval> {
 		if (terminal.approval !== null)
 			throw new TerminalError("approval_pending", "another approval waits on this terminal");
 		const alwaysAllow = await alwaysAllowCandidates(this.#db, request);
-		return new Promise<"approve" | "reject">((resolve) => {
-			const onAbort = () => {
-				this.#finishApproval(terminal, { decision: "rejected", reason: "the session stopped" });
-			};
-			const approval = pendingApproval(request, alwaysAllow, (outcome) => {
-				signal?.removeEventListener("abort", onAbort);
-				if (terminal.approval === approval) terminal.approval = null;
-				resolve(outcome.decision === "approved" ? "approve" : "reject");
-			});
-			terminal.approval = approval;
-			terminal.approvalDecision = null;
-			this.#onApprovalChanged(approval.sessionId);
-			if (signal?.aborted) onAbort();
-			else signal?.addEventListener("abort", onAbort, { once: true });
+		let settle: (outcome: ApprovalOutcome) => void = () => {};
+		const decided = new Promise<ApprovalOutcome>((resolve) => {
+			settle = resolve;
 		});
+		const approval = pendingApproval(request, alwaysAllow, phase, decided, settle);
+		terminal.approval = approval;
+		terminal.approvalDecision = null;
+		// While Auto Review judges the request the session keeps running, as it does for a task: only a request
+		// that became the user's is a wait (doc/design/agent-runtime.md "Session state").
+		if (phase === "awaiting_user") this.#onApprovalChanged(approval.sessionId);
+		return approval;
+	}
+
+	/** The decision of a wait, ended by the user, Auto Review or the session stopping. */
+	async waitForDecision(
+		terminal: Terminal,
+		approval: PendingApproval,
+		signal?: AbortSignal,
+	): Promise<"approve" | "reject"> {
+		const onAbort = () => {
+			this.#finishApproval(terminal, { decision: "rejected", reason: "the session stopped" });
+		};
+		if (signal?.aborted) onAbort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+		try {
+			const outcome = await approval.decided;
+			return outcome.decision === "approved" ? "approve" : "reject";
+		} finally {
+			signal?.removeEventListener("abort", onAbort);
+		}
+	}
+
+	/** The wait on a terminal, when one waits (doc/design/pty.md "Rules"). */
+	pendingApproval(terminal: Terminal): PendingApproval | null {
+		return terminal.approval as PendingApproval | null;
+	}
+
+	/** Opens a reviewing wait to the user: Auto Review escalated it, or will not run after all. */
+	publishWait(terminal: Terminal, approval: PendingApproval): void {
+		if (terminal.approval !== approval || approval.phase === "awaiting_user") return;
+		approval.phase = "awaiting_user";
+		this.#onApprovalChanged(approval.sessionId);
+	}
+
+	/** Stores Auto Review's verdict on a wait; an escalated request becomes the user's (doc/design/pty.md "Rules"). */
+	recordReview(terminal: Terminal, approval: PendingApproval, review: ReviewVerdict): void {
+		if (terminal.approval !== approval) return;
+		approval.review = review;
+		if (review.decision === "escalate") this.publishWait(terminal, approval);
+	}
+
+	/** Settles a wait Auto Review approved: the decision recorded, the wait resolved and the audit written. */
+	approveReviewed(terminal: Terminal, approval: PendingApproval, review: ReviewVerdict): void {
+		if (terminal.approval !== approval) return;
+		approval.review = review;
+		const decision = autoReviewDecision(review);
+		this.#finishApproval(terminal, {
+			decision: "approved",
+			by: { type: "system", id: "auto-review" },
+			reason: decision.reason ?? "",
+		});
+		this.#audit?.record(approvalAudit("pty", terminal.id, terminal.userId, decision));
 	}
 
 	/**
@@ -1329,7 +1371,10 @@ export class TerminalService implements TerminalSink {
 	 */
 	async decideApproval(terminal: Terminal, user: SessionUser, body: ApprovalBody): Promise<void> {
 		const approval = terminal.approval as PendingApproval | null;
-		if (!approval) throw new TerminalError("not_waiting", "the request is no longer waiting for approval");
+		// A request Auto Review still judges is not the user's yet: it is not waiting for a decision.
+		if (approval?.phase !== "awaiting_user") {
+			throw new TerminalError("not_waiting", "the request is no longer waiting for approval");
+		}
 		// An approval belongs to the terminal's user, like every other approval belongs to its owner.
 		if (terminal.userId !== user.userId) throw new TerminalError("not_found", "no such approval");
 		const decision = body.decision === "approve" ? "approved" : "rejected";
@@ -1359,13 +1404,18 @@ export class TerminalService implements TerminalSink {
 			}
 			rule = parsed;
 		}
-		this.#finishApproval(terminal, { decision, ...(reason ? { reason } : {}), by: { type: "user", id: user.userId } });
-		this.#audit?.record({
-			actor: { type: "user", id: user.userId, onBehalfOfUserId: user.userId },
-			action: "pty.approval",
-			target: { type: "pty", id: terminal.id },
-			detail: { decision, method: approval.method, ...(reason ? { reason } : {}) },
+		const decided: ApprovalDecision = {
+			decision,
+			by: { type: "user", id: user.userId },
+			at: new Date().toISOString(),
+			...(reason ? { reason } : {}),
+		};
+		this.#finishApproval(terminal, {
+			decision,
+			...(reason ? { reason } : {}),
+			by: { type: "user", id: user.userId },
 		});
+		this.#audit?.record(approvalAudit("pty", terminal.id, user.userId, decided));
 		if (rule) {
 			const root = approval.chain[0] as RuleRef;
 			await appendRule(this.#db, root, rule);
@@ -1396,7 +1446,8 @@ export class TerminalService implements TerminalSink {
 	pendingApprovals(): { terminal: Terminal; approval: TerminalApproval }[] {
 		const waiting: { terminal: Terminal; approval: TerminalApproval }[] = [];
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.approval !== null) waiting.push({ terminal, approval: terminal.approval });
+			// A request Auto Review still judges is not shown as a user wait (doc/design/pty.md "Rules").
+			if (terminal.approval?.phase === "awaiting_user") waiting.push({ terminal, approval: terminal.approval });
 		}
 		return waiting;
 	}
@@ -1419,7 +1470,8 @@ export class TerminalService implements TerminalSink {
 	/** Whether a session's tool call waits for a terminal rule approval. */
 	hasPendingApproval(sessionId: string): boolean {
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.approval?.sessionId === sessionId) return true;
+			const approval = terminal.approval;
+			if (approval?.sessionId === sessionId && approval.phase === "awaiting_user") return true;
 		}
 		return false;
 	}
@@ -1449,7 +1501,7 @@ export class TerminalService implements TerminalSink {
 	pendingApprovalSessions(): Set<string> {
 		const sessions = new Set<string>();
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.approval !== null) sessions.add(terminal.approval.sessionId);
+			if (terminal.approval?.phase === "awaiting_user") sessions.add(terminal.approval.sessionId);
 		}
 		return sessions;
 	}
@@ -1457,7 +1509,7 @@ export class TerminalService implements TerminalSink {
 	/** One terminal's waiting approval, when it is the one the caller named. */
 	pendingApprovalOf(terminalId: string): { terminal: Terminal; approval: TerminalApproval } | undefined {
 		const terminal = this.#terminals.get(terminalId);
-		if (!terminal?.approval) return undefined;
+		if (terminal?.approval?.phase !== "awaiting_user") return undefined;
 		return { terminal, approval: terminal.approval };
 	}
 
@@ -1491,19 +1543,16 @@ export class TerminalService implements TerminalSink {
 		this.#onApprovalChanged(approval.sessionId);
 	}
 
-	/** Runs Auto Review, then asks the user; the terminal itself supplies the screen. */
+	/** The caller's gate (Auto Review, then the user), or the user alone when the caller has none. */
 	async #ruleOutcome(
 		terminal: Terminal,
 		request: RuleApprovalRequest,
-		review: AgentOpenInput["review"],
+		authorize: AgentOpenInput["authorize"],
 		signal?: AbortSignal,
 	): Promise<"approve" | "reject"> {
-		if (review) {
-			const screen = terminal.screen ? (await terminal.screen.screen()).text : "";
-			const verdict = await review(request, screen);
-			if (verdict === "approve" || verdict === "reject") return verdict;
-		}
-		return this.awaitRuleApproval(terminal, request, signal);
+		if (authorize) return authorize(terminal, request);
+		const approval = await this.beginRuleApproval(terminal, request, "awaiting_user");
+		return this.waitForDecision(terminal, approval, signal);
 	}
 
 	// ---- session events ----

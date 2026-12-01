@@ -28,7 +28,6 @@ import {
 	matchesHandler,
 	mergeApproval,
 	pendingReview,
-	reviewAudit,
 	rulesApproval,
 	rulesRejection,
 } from "./approval.ts";
@@ -898,6 +897,16 @@ export class TaskGroups {
 	}
 
 	/** Stores Auto Review's verdict on a waiting group, on the group's approval queue. */
+	/** The durable tool task that created a task group, for Auto Review's operation; null when no tool call did. */
+	async sourceToolTask(id: string): Promise<string | null> {
+		const row = await this.#db
+			.selectFrom("task_groups")
+			.select("source_tool_task")
+			.where("id", "=", id)
+			.executeTakeFirst();
+		return row?.source_tool_task ?? null;
+	}
+
 	async recordReview(id: string, review: ApprovalReview): Promise<void> {
 		await this.#approvalQueue.run(id, async () => {
 			const row = await this.#row(id);
@@ -910,8 +919,8 @@ export class TaskGroups {
 				.where("id", "=", id)
 				.where("state", "=", "awaiting_approval")
 				.executeTakeFirst();
+			// The review driver audits `<subject>.review` once for every subject, so this write does not.
 			if (res.numUpdatedRows === 0n) return;
-			this.#auditLater(reviewAudit("task_group", id, row.on_behalf_of_user_id, review));
 		});
 	}
 

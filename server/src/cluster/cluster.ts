@@ -449,6 +449,16 @@ export class Cluster {
 		return tasks.recordReview(this.#core, id, review);
 	}
 
+	/** The durable tool task that created a task, for Auto Review's operation; null when no tool call did. */
+	async sourceToolTask(id: string): Promise<string | null> {
+		const row = await this.#core.db
+			.selectFrom("tasks")
+			.select("source_tool_task")
+			.where("id", "=", id)
+			.executeTakeFirst();
+		return row?.source_tool_task ?? null;
+	}
+
 	/**
 	 * Hands a waiting task's approval to an ancestor session's agent. False when it is no longer waiting (Auto Review
 	 * or the user settled it first).

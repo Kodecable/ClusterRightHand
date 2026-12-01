@@ -50,10 +50,18 @@ export interface Viewer extends PtyViewer {
 	pending: Uint8Array[];
 }
 
+/**
+ * Where a rule approval stands (doc/design/pty.md "Rules"): `reviewing` while Auto Review judges it — not the
+ * user's yet, so no surface lists it and a decision is refused — and `awaiting_user` when it is.
+ */
+export type ApprovalPhase = "reviewing" | "awaiting_user";
+
 /** A rule approval waiting for the user on one terminal. */
 export interface TerminalApproval extends PtyApproval {
 	/** The acting session whose tool call waits; its root is the request's source. */
 	readonly sessionId: string;
+	/** Reviewing, or waiting for the user. */
+	phase: ApprovalPhase;
 	/** Resolves when the user or Auto Review settles the request. */
 	resolve: (decision: ApprovalOutcome) => void;
 }

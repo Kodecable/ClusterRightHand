@@ -11,7 +11,7 @@ import type { RuleRef } from "../policy/store.ts";
 import type { AgentRequest, ApprovalDecision, ApprovalExpect } from "./types.ts";
 
 /** What waits for the approval: names the audit actions (`task.*`, `task_group.*`) and their target. */
-export type ApprovalSubject = "task" | "task_group" | "external_call";
+export type ApprovalSubject = "task" | "task_group" | "external_call" | "pty";
 
 /** Auto Review's settled verdict on a waiting request. */
 export type ApprovalReview = ReviewVerdict;
@@ -141,6 +141,19 @@ export function approvalAudit(
 		action: `${subject}.approval`,
 		target: { type: subject, id },
 		detail: { decision: decision.decision, reason: decision.reason },
+	};
+}
+
+/**
+ * The decision Auto Review records when it approves: the same actor and words on every subject, so a task and a
+ * terminal read alike (doc/design/access-control.md "Audit").
+ */
+export function autoReviewDecision(review: ReviewVerdict, at = new Date().toISOString()): ApprovalDecision {
+	return {
+		decision: "approved",
+		by: { type: "system", id: "auto-review" },
+		at,
+		reason: `auto review (${review.model}): ${review.reason}`,
 	};
 }
 

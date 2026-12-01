@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ApprovalAlwaysAllowSchema, ApprovalRequestSchema } from "./approval-request.ts";
 import { PendingAuthorizationSchema, TaskAuthorizationRejectionSchema } from "./authorizations.ts";
 import { ErrorResponseSchema } from "./common.ts";
+import { ReviewVerdictSchema } from "./policy.ts";
 
 /** The maximum accepted rows or columns, as crha validates them. */
 export const PTY_MAX_SIZE = 1000;
@@ -55,6 +56,9 @@ export const PtyApprovalSchema = z
 		keys: z.array(z.string()).describe("For pty.io: the named keys the agent would send."),
 		createdAt: z.string(),
 		attempt: z.number().optional().describe("For pty.create: the pty.open attempt the request belongs to."),
+		review: ReviewVerdictSchema.optional().describe(
+			"Auto Review's verdict when it escalated the request, so the panel shows its risk and reason; absent when no review ran.",
+		),
 		alwaysAllow: z.array(ApprovalAlwaysAllowSchema).describe("The server-built always-allow candidates."),
 	})
 	.meta({ id: "PtyApproval" });

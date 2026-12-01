@@ -5,13 +5,13 @@
  * the session's rule chain root, in the same shape every other approval surface uses, and only when
  * appending one to the root would end the approval (doc/design/access-control.md "Approvals").
  */
-import type { ApprovalAlwaysAllow, PtyApproval, Rule } from "@crh/api";
+import type { ApprovalAlwaysAllow, PtyApproval, ReviewVerdict, Rule } from "@crh/api";
 import { alwaysRuleLifts } from "../approvals/always-allow.ts";
 import type { RuleRef } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
 import { newId } from "../util/id.ts";
 import { shellQuote } from "../util/shell-quote.ts";
-import type { ApprovalOutcome, TerminalApproval } from "./types.ts";
+import type { ApprovalOutcome, ApprovalPhase, TerminalApproval } from "./types.ts";
 
 /** The request one approval waits on. */
 export interface RuleApprovalRequest {
@@ -39,7 +39,11 @@ export function canonicalArgv(argv: readonly string[]): string {
 }
 
 /** The stored approval view of a request, with the always-allow candidates its page renders. */
-export function approvalView(request: RuleApprovalRequest, alwaysAllow: ApprovalAlwaysAllow[]): PtyApproval {
+export function approvalView(
+	request: RuleApprovalRequest,
+	alwaysAllow: ApprovalAlwaysAllow[],
+	review?: ReviewVerdict,
+): PtyApproval {
 	return {
 		id: newId(),
 		method: request.method,
@@ -49,25 +53,35 @@ export function approvalView(request: RuleApprovalRequest, alwaysAllow: Approval
 		keys: [...request.keys],
 		createdAt: new Date().toISOString(),
 		...(request.attempt === undefined ? {} : { attempt: request.attempt }),
+		...(review === undefined ? {} : { review: { ...review } }),
 		alwaysAllow,
 	};
 }
 
-/** An in-memory approval with its settlement callback and the rule chain it belongs to. */
+/** An in-memory approval with its request, its settlement callback and the rule chain it belongs to. */
 export interface PendingApproval extends TerminalApproval {
 	readonly chain: RuleRef[];
+	/** The request itself: the reviewer builds its operation from it and the wait answers from it. */
+	readonly request: RuleApprovalRequest;
+	/** The decision the tool call waits for; settled by the user, Auto Review or the session stopping. */
+	readonly decided: Promise<ApprovalOutcome>;
 }
 
 /** Creates the approval the terminal stores; the caller resolves it through `resolve`. */
 export function pendingApproval(
 	request: RuleApprovalRequest,
 	alwaysAllow: ApprovalAlwaysAllow[],
+	phase: ApprovalPhase,
+	decided: Promise<ApprovalOutcome>,
 	resolve: (outcome: ApprovalOutcome) => void,
 ): PendingApproval {
 	return {
 		...approvalView(request, alwaysAllow),
 		sessionId: request.sessionId,
 		chain: [...request.chain],
+		request,
+		phase,
+		decided,
 		resolve,
 	};
 }
@@ -111,4 +125,23 @@ export async function alwaysAllowCandidates(db: Db, request: RuleApprovalRequest
 /** Clips a string to `max` characters, marking the cut. */
 export function clip(text: string, max: number): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/** The wire view of a pending approval: its stored fields, copied, without the settle callback or the chain. */
+export function storedApproval(approval: TerminalApproval): PtyApproval {
+	return {
+		id: approval.id,
+		method: approval.method,
+		privileged: approval.privileged,
+		argv: [...approval.argv],
+		input: approval.input,
+		keys: [...approval.keys],
+		createdAt: approval.createdAt,
+		...(approval.attempt === undefined ? {} : { attempt: approval.attempt }),
+		...(approval.review === undefined ? {} : { review: { ...approval.review } }),
+		alwaysAllow: approval.alwaysAllow.map((candidate) => ({
+			option: candidate.option,
+			rule: { ...candidate.rule, ...(candidate.rule.nodes ? { nodes: [...candidate.rule.nodes] } : {}) },
+		})),
+	};
 }

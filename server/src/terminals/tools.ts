@@ -30,12 +30,12 @@ export interface PtyToolContext {
 	terminals?: TerminalService;
 	/** The tool call's abort signal: a watch ends when the session stops. */
 	signal?: AbortSignal;
-	/** Auto Review for a terminal request; absent unless the review preset is on for this chain. */
-	reviewPty?: (
-		actor: Actor,
-		request: RuleApprovalRequest,
-		screen: string,
-	) => Promise<"approve" | "reject" | "escalate">;
+	/** Whether Auto Review will judge a request on this chain (doc/design/access-control.md "Auto Review"). */
+	willReview?: (chain: RuleRef[]) => Promise<boolean>;
+	/** Auto Review for one terminal request; it settles the wait itself. Absent when no review runs. */
+	reviewPty?: (request: RuleApprovalRequest, terminal: Terminal) => Promise<void>;
+	/** Progress for the transcript while a wait is reviewing or waiting. */
+	onStatus?: (status: Record<string, unknown>) => Promise<void>;
 }
 
 /** Named keys `pty_write` accepts, as the bytes a terminal sends for them. */
@@ -146,7 +146,6 @@ export async function ptyOpen(
 	},
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
-	let screen = "";
 	const terminal = await service.openForAgent({
 		user: ctx.user,
 		sessionId: ctx.actor.id,
@@ -157,16 +156,8 @@ export async function ptyOpen(
 		...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
 		idleTimeoutMs: args.idle_timeout * 1000,
 		...(ctx.signal ? { signal: ctx.signal } : {}),
-		...(ctx.reviewPty
-			? {
-					review: async (request: RuleApprovalRequest, current: string) => {
-						screen = current;
-						return ctx.reviewPty?.(ctx.actor, request, current) ?? "escalate";
-					},
-				}
-			: {}),
+		authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
 	});
-	void screen;
 	return textResult(
 		[
 			{
@@ -437,11 +428,32 @@ async function requireIoDecision(
 		screen,
 		chain: [...ctx.chain],
 	};
-	if (ctx.reviewPty) {
-		const verdict = await ctx.reviewPty(ctx.actor, request, screen);
-		if (verdict === "approve") return;
-		if (verdict === "reject") throw new UserError("Auto Review rejected writing to this terminal", "approval_rejected");
-	}
-	const outcome = await service.awaitRuleApproval(terminal, { ...request, screen }, ctx.signal);
+	const outcome = await authorizePty(ctx, terminal, request);
 	if (outcome !== "approve") throw new UserError("the user rejected writing to this terminal", "approval_rejected");
+}
+
+/**
+ * The one gate of a terminal rule request (doc/design/pty.md "Rules"): the wait is created first — `reviewing`
+ * when Auto Review will judge it, so no surface shows it as the user's — then the reviewer runs on it, then the
+ * tool waits for the decision. The reviewer settles an approval; an escalation opens the wait to the user.
+ */
+async function authorizePty(
+	ctx: PtyToolContext,
+	terminal: Terminal,
+	request: RuleApprovalRequest,
+): Promise<"approve" | "reject"> {
+	const service = requireService(ctx);
+	const reviewing = ctx.reviewPty !== undefined && (await ctx.willReview?.(request.chain)) === true;
+	const approval = await service.beginRuleApproval(terminal, request, reviewing ? "reviewing" : "awaiting_user");
+	if (reviewing) {
+		// While Auto Review judges the request the call keeps its in-progress look and has no approval link.
+		await ctx.onStatus?.({ pty_id: terminal.id, state: "awaiting_approval", phase: "reviewing" });
+		try {
+			await ctx.reviewPty?.(request, terminal);
+		} finally {
+			// A review that ended without a verdict must not leave the wait invisible and undecidable.
+			service.publishWait(terminal, approval);
+		}
+	}
+	return service.waitForDecision(terminal, approval, ctx.signal);
 }

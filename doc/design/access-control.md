@@ -389,9 +389,11 @@ of a task group.
 
 A task, task group or external call records the durable tool task of the tool call that created it
 (`source_tool_task`), and the reviewer reads that call, complete, from the requesting session's
-transcript. A model may reuse call ids, so the durable task, not the id, identifies the call. Auto Review
-judges tool calls: a request no tool call made (an API token or MCP request, or work created by the
-WebUI) never enters it and waits for the user from the start. When the tool task is gone (after
+transcript. A terminal rule request has no durable row: the reviewer builds its operation from the request
+itself (the argv of an open, or the text and keys of a write, plus the screen), with the same trusted
+context of node names, groups and the flagged part. A model may reuse call ids, so the durable task, not
+the id, identifies the call. Auto Review judges tool calls: a request no tool call made (an API token or
+MCP request, or work created by the WebUI) never enters it and waits for the user from the start. When the tool task is gone (after
 retention, for example) or does not name a matching call, the request goes to the user without a model
 call: a review that cannot see the exact call cannot stand in for the user's decision. The call under review has no result yet, so it stays out of the history
 facts above.
@@ -400,7 +402,17 @@ A task, task group or external call records the pending marker only when the roo
 Review and a review model resolves, so other requests are user-facing from the start. The marker is
 durable while the review call is not: after a restart every request still carrying it is reviewed
 again, and a replaying tool call joins that review instead of starting a second one
-([Session state](agent-runtime.md#session-state)).
+([Session state](agent-runtime.md#session-state)). A terminal's wait is in memory, exactly like the
+terminal: it is created `reviewing` before the review starts, so no surface lists it and no decision is
+accepted until the verdict arrives, and the verdict replaces the marker on the same wait (a crhs restart
+closes the terminal, so there is no wait to resume).
+
+The review itself has one implementation: a driver takes a job that reads and writes one store —
+`markReviewing`, `prepare`, `record`, `approve` (and `abandon` when Auto Review will not run after all) —
+and the driver does the rest in one place: the preset and model check, the single flight per request, the
+model call and its charge, the verdict's audit (`<subject>.review`) and, for an approval, the decision
+with the shared wording (`auto review (model): reason`) and its own audit (`<subject>.approval`). A task,
+a task group, an external call and a terminal therefore differ only in where the waiting request lives.
 
 The reviewer assigns one of three risk levels:
 

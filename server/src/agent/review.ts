@@ -2,16 +2,16 @@ import type { Api, Model, TextContent, ThinkingContent, Tool, ToolCall, ToolChoi
 import { clampThinkingLevel } from "@earendil-works/pi-ai/models";
 import { Type } from "typebox";
 import type { Audit } from "../audit/audit.ts";
-import { reviewAudit } from "../cluster/approval.ts";
-import type { ApprovalDecision, Cluster, TaskView } from "../cluster/cluster.ts";
+import { type ApprovalSubject, autoReviewDecision, reviewAudit } from "../cluster/approval.ts";
+import type { Cluster, TaskView } from "../cluster/cluster.ts";
 import { nodeGroupsForNodes } from "../cluster/node-groups.ts";
 import type { TaskGroups, TaskGroupView } from "../cluster/task-groups.ts";
-import type { Actor } from "../cluster/types.ts";
 import { matchApiRoute } from "../extensions/api-reference.ts";
 import { apiRoutesForReview } from "../extensions/builtin.ts";
 import {
 	clearExternalCallReviewPending,
 	decideExternalCall,
+	externalCallApprovalAudit,
 	externalCallArguments,
 	externalCallOperation,
 	getExternalCall,
@@ -20,7 +20,9 @@ import {
 } from "../extensions/external-calls.ts";
 import { getRuleSet, type RuleRef } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
-import type { RuleApprovalRequest } from "../terminals/approval.ts";
+import { canonicalArgv } from "../terminals/approval.ts";
+import type { TerminalService } from "../terminals/registry.ts";
+import type { Terminal } from "../terminals/types.ts";
 import { SingleFlight } from "../util/single-flight.ts";
 import { LlmTimeoutError, streamSimpleWithTimeouts } from "./llm-timeout.ts";
 import type { ModelPresets } from "./model-presets.ts";
@@ -371,27 +373,15 @@ export function reviewInput(entries: readonly ReviewHistoryEntry[], operation: R
 export class Reviewer {
 	readonly #db: Db;
 	readonly #models: ModelConfig;
-	readonly #cluster: Cluster;
-	readonly #taskGroups: TaskGroups;
 	readonly #presets: ModelPresets;
 	readonly #deps: ReviewDependencies;
 	readonly #audit: Audit | undefined;
 	/** One review per request: a restart sweep and a live hook (or a replay) must not judge the same row twice. */
 	readonly #flights = new SingleFlight<void>();
 
-	constructor(
-		db: Db,
-		models: ModelConfig,
-		cluster: Cluster,
-		taskGroups: TaskGroups,
-		presets: ModelPresets,
-		deps: ReviewDependencies,
-		audit?: Audit,
-	) {
+	constructor(db: Db, models: ModelConfig, presets: ModelPresets, deps: ReviewDependencies, audit?: Audit) {
 		this.#db = db;
 		this.#models = models;
-		this.#cluster = cluster;
-		this.#taskGroups = taskGroups;
 		this.#presets = presets;
 		this.#deps = deps;
 		this.#audit = audit;
@@ -498,30 +488,6 @@ export class Reviewer {
 	}
 
 	/**
-	 * Runs one review; when it throws outside the model call (reading the history, charging, writing), the
-	 * request is escalated with the error as the reason. A pending marker left behind would keep the request
-	 * hidden from the user and the session looking busy until the next restart.
-	 */
-	async #escalateOnFailure(
-		kind: "task" | "task_group" | "external_call",
-		id: string,
-		record: (outcome: ReviewOutcome) => Promise<unknown>,
-		review: () => Promise<void>,
-	): Promise<void> {
-		try {
-			await review();
-		} catch (err) {
-			console.error(`review: reviewing ${kind} ${id} failed:`, err);
-			await record({
-				decision: "escalate",
-				risk: "high",
-				reason: `review failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
-				model: "auto-review",
-			});
-		}
-	}
-
-	/**
 	 * Charges a review's tokens to the session whose task it judged, walking up the chain as any other model call
 	 * (doc/design/agent-runtime.md "Quota and token accounting"). A task without a session (an API token) is not charged. A review never
 	 * moves the context fill: that is the session's own last main-agent call.
@@ -541,274 +507,139 @@ export class Reviewer {
 		return (await this.#modelFor(root)) ?? null;
 	}
 
-	/** The durable tool task recorded when a tool created the task; null when no tool call did. */
-	async #taskSourceToolTask(id: string): Promise<string | null> {
-		const row = await this.#db.selectFrom("tasks").select("source_tool_task").where("id", "=", id).executeTakeFirst();
-		return row?.source_tool_task ?? null;
-	}
-
-	/** The durable tool task recorded when a tool created the task group; null when no tool call did. */
-	async #groupSourceToolTask(id: string): Promise<string | null> {
-		const row = await this.#db
-			.selectFrom("task_groups")
-			.select("source_tool_task")
-			.where("id", "=", id)
-			.executeTakeFirst();
-		return row?.source_tool_task ?? null;
-	}
-
-	/**
-	 * The call behind a task's durable tool task, or null when it cannot be read or it is not one of crhs's
-	 * own cluster tools (an extension tool never creates a task).
-	 */
-	async #taskCall(sourceToolTask: string, sessionId: string | undefined): Promise<ReviewToolCallRecord | null> {
-		if (sessionId === undefined) return null;
-		const call = await this.#deps.toolCall(sessionId, sourceToolTask);
-		if (!call || call.name === "call_tool") return null;
-		return call;
-	}
-
-	/**
-	 * Auto Review for an agent's terminal request (doc/design/pty.md "Rules"): the operation and the
-	 * screen are judged by the same review model that judges tasks. Returns `escalate` when the preset is
-	 * not Auto Review or the request should remain the user's.
-	 */
-	async reviewTerminalRequest(
-		actor: Actor,
-		request: RuleApprovalRequest,
-		screen: string,
-		signal?: AbortSignal,
-	): Promise<"approve" | "reject" | "escalate"> {
-		const model = await this.#wanted(request.chain);
-		if (!model) return "escalate";
-		const sessionId = sessionOfActor(actor.type, actor.id);
-		const operation: Record<string, unknown> = {
-			requested_by: actor.id,
-			method: request.method,
-			privileged: request.privileged,
-			...(request.method === "pty.create" ? { argv: request.argv } : {}),
-			...(request.method === "pty.io" ? { text: request.input, keys: request.keys } : {}),
-			screen: screen.slice(0, 20_000),
-			trusted_context: {
-				nodes: [],
-				flagged: [
-					{
-						method: request.method,
-						target: request.method === "pty.create" ? request.argv.join(" ") : "",
-					},
-				],
-			},
-		};
-		const entries = sessionId ? await this.#deps.history(sessionId) : [];
-		const { outcome, tokens } = await this.#ask(
-			model,
-			reviewInput(entries, operation),
-			reviewInput([], operation),
-			sessionId,
-			signal,
-		);
-		await this.#charge(actor.type, actor.id, tokens);
-		return outcome.decision === "approve" ? "approve" : "escalate";
-	}
-
 	/** Whether Auto Review will judge a request on this chain; the caller marks the row before writing it. */
 	async willReview(chain: RuleRef[] | null): Promise<boolean> {
 		return (await this.#wanted(chain)) !== null;
 	}
 
 	/**
-	 * Called for a task that just started waiting; settles it if the reviewer approves. Concurrent calls for the
-	 * same task share one review, so a restart sweep and a live hook cannot judge it twice.
+	 * Runs one review (doc/design/access-control.md "Auto Review"): the driver every subject shares. The job
+	 * reads its store in `prepare` and gets the verdict back; the marker, the verdict's audit and the approving
+	 * decision are written here, once, for a task, a task group, an external call and a terminal alike.
 	 */
-	reviewTask(task: TaskView, signal?: AbortSignal): Promise<void> {
-		return this.#flights.run(`task:${task.id}`, () =>
-			this.#escalateOnFailure(
-				"task",
-				task.id,
-				(outcome) => this.#cluster.recordReview(task.id, outcome),
-				async () => {
-					const model = await this.#wanted(task.ruleChain);
-					if (!model || !task.operation) {
-						// Auto Review will not run after all (its preset or model changed between the marker and now).
-						await this.#cluster.abandonReview(task.id);
-						return;
-					}
-					const sourceToolTask = await this.#taskSourceToolTask(task.id);
-					if (sourceToolTask === null) {
-						// Auto Review judges tool calls; a task no tool call made is the user's.
-						await this.#cluster.abandonReview(task.id);
-						return;
-					}
-					const sessionId = sessionOfActor(task.actorType, task.actorId);
-					const [entries, on] = await Promise.all([
-						sessionId ? this.#deps.history(sessionId) : Promise.resolve([]),
-						nodeFacts(this.#db, [task.nodeId]),
-					]);
-					const call = await this.#taskCall(sourceToolTask, sessionId);
-					const description = call ? await this.#deps.builtinToolDescription(call.name) : null;
-					if (!call || description === null) {
-						// The reviewer would otherwise judge a summary the model cannot be trusted to see as complete.
-						await this.#cluster.recordReview(task.id, CALL_NOT_FOUND);
-						return;
-					}
-					const operation = reviewTaskOperation(task, call, description, on);
-					const { outcome, tokens } = await this.#ask(
-						model,
-						reviewInput(entries, operation),
-						reviewInput([], operation),
-						sessionId,
-						signal,
-					);
-					await this.#charge(task.actorType, task.actorId, tokens);
-					await this.#cluster.recordReview(task.id, outcome);
-					if (outcome.decision === "approve") await this.#cluster.decide(task.id, decision(outcome));
-				},
-			),
-		);
+	review(job: ReviewJob, signal?: AbortSignal): Promise<void> {
+		return this.#flights.run(job.key, () => this.#run(job, signal));
 	}
 
-	/**
-	 * Called for an external call that just started waiting; approves it when the reviewer says so. The pending
-	 * marker is set when the review starts (a call routed to an agent is not reviewed), so the call looks like a
-	 * tool call still in progress only while it really is being judged.
-	 */
-	reviewExternalCall(id: string, signal?: AbortSignal): Promise<void> {
-		return this.#flights.run(`external_call:${id}`, () =>
-			this.#escalateOnFailure(
-				"external_call",
-				id,
-				async (outcome) => {
-					await recordExternalCallReview(this.#db, id, outcome);
-				},
-				async () => {
-					const row = await getExternalCall(this.#db, id);
-					// A request routed to an agent is that agent's; the review model only stands in for the user.
-					if (row?.state !== "awaiting_approval" || row.handler_type !== "user") return;
-					let chain: RuleRef[] | null = null;
-					try {
-						chain = row.rule_chain ? (JSON.parse(row.rule_chain) as RuleRef[]) : null;
-					} catch {
-						chain = null;
-					}
-					const model = await this.#wanted(chain);
-					// Auto Review judges tool calls; a call without a durable tool task is the user's.
-					if (!model || row.source_tool_task === null) {
-						// Auto Review is not enabled for this call after all: drop the marker and let the user decide.
-						await clearExternalCallReviewPending(this.#db, id);
-						return;
-					}
-					// The write is guarded on the state and handler, so a decision that landed meanwhile wins.
-					if (!(await markExternalCallReviewPending(this.#db, id))) return;
-					const sessionId = sessionOfActor(row.actor_type, row.actor_id);
-					const args = externalCallArguments(row);
-					const [entries, description] = await Promise.all([
-						sessionId ? this.#deps.history(sessionId) : Promise.resolve([]),
-						this.#deps.toolDescription(row.extension_name, row.tool_name),
-					]);
-					const call = sessionId === undefined ? null : await this.#deps.toolCall(sessionId, row.source_tool_task);
-					if (!call || !matchesExternalCall(call, row)) {
-						if (await recordExternalCallReview(this.#db, id, CALL_NOT_FOUND)) {
-							void this.#audit?.record(reviewAudit("external_call", id, row.on_behalf_of_user_id, CALL_NOT_FOUND));
-						}
-						return;
-					}
-					let annotations: unknown = null;
-					try {
-						annotations = row.annotations ? JSON.parse(row.annotations) : null;
-					} catch {
-						annotations = null;
-					}
-					const routeSummary = apiRouteSummary(row.extension_name, row.tool_name, args);
-					const operation = externalCallOperation(row);
-					const block: Record<string, unknown> = {
-						requested_by: row.actor_id,
-						extension: row.extension_name,
-						tool: row.tool_name,
-						tool_call: reviewCall(call),
-						...(description === null ? {} : { tool_description: description }),
-						...(routeSummary === null ? {} : { route_summary: routeSummary }),
-						annotations,
-						trusted_context: {
-							nodes: [],
-							flagged: [{ method: operation.method, target: operation.target }],
-						},
-					};
-					const { outcome, tokens } = await this.#ask(
-						model,
-						reviewInput(entries, block),
-						reviewInput([], block),
-						sessionId,
-						signal,
-					);
-					await this.#charge(row.actor_type, row.actor_id, tokens);
-					if (!(await recordExternalCallReview(this.#db, id, outcome))) return;
-					void this.#audit?.record(reviewAudit("external_call", id, row.on_behalf_of_user_id, outcome));
-					if (outcome.decision === "approve") {
-						const decided = await decideExternalCall(this.#db, id, decision(outcome));
-						if (decided) {
-							void this.#audit?.record({
-								actor: { type: "system", id: "auto-review", onBehalfOfUserId: row.on_behalf_of_user_id },
-								action: "external_call.approval",
-								target: { type: "external_call", id },
-								detail: {
-									decision: "approved",
-									extension: row.extension_name,
-									tool: row.tool_name,
-									reason: `auto review (${outcome.model}): ${outcome.reason}`,
-								},
-							});
-						}
-					}
-				},
-			),
-		);
+	/** The call behind a durable tool task, for a job's operation. */
+	toolCall(sessionId: string, toolTaskId: string): Promise<ReviewToolCallRecord | null> {
+		return this.#deps.toolCall(sessionId, toolTaskId);
 	}
 
-	async reviewGroup(group: TaskGroupView, signal?: AbortSignal): Promise<void> {
-		return this.#flights.run(`task_group:${group.id}`, () =>
-			this.#escalateOnFailure(
-				"task_group",
-				group.id,
-				(outcome) => this.#taskGroups.recordReview(group.id, outcome),
-				async () => {
-					const model = await this.#wanted(group.ruleChain);
-					if (!model || !group.operation) {
-						await this.#taskGroups.abandonReview(group.id);
-						return;
-					}
-					const sourceToolTask = await this.#groupSourceToolTask(group.id);
-					if (sourceToolTask === null) {
-						// Auto Review judges tool calls; a group no tool call made is the user's.
-						await this.#taskGroups.abandonReview(group.id);
-						return;
-					}
-					const sessionId = sessionOfActor(group.actorType, group.actorId);
-					const [entries, on] = await Promise.all([
-						sessionId ? this.#deps.history(sessionId) : Promise.resolve([]),
-						nodeFacts(this.#db, group.nodeIds),
-					]);
-					const call = await this.#taskCall(sourceToolTask, sessionId);
-					const description = call ? await this.#deps.builtinToolDescription(call.name) : null;
-					if (!call || description === null) {
-						// The reviewer would otherwise judge a summary the model cannot be trusted to see as complete.
-						await this.#taskGroups.recordReview(group.id, CALL_NOT_FOUND);
-						return;
-					}
-					const operation = reviewGroupOperation(group, call, description, on);
-					const { outcome, tokens } = await this.#ask(
-						model,
-						reviewInput(entries, operation),
-						reviewInput([], operation),
-						sessionId,
-						signal,
-					);
-					await this.#charge(group.actorType, group.actorId, tokens);
-					await this.#taskGroups.recordReview(group.id, outcome);
-					if (outcome.decision === "approve") await this.#taskGroups.decide(group.id, decision(outcome));
-				},
-			),
-		);
+	/** The description of one of crhs's own cluster tools, for a job's operation. */
+	builtinToolDescription(tool: string): Promise<string | null> {
+		return this.#deps.builtinToolDescription(tool);
 	}
+
+	/** The description of an external tool, for an external call's operation. */
+	toolDescription(extension: string, tool: string): Promise<string | null> {
+		return this.#deps.toolDescription(extension, tool);
+	}
+
+	async #run(job: ReviewJob, signal?: AbortSignal): Promise<void> {
+		try {
+			const model = await this.#wanted(await job.chain());
+			if (!model) {
+				// Auto Review will not run after all: its preset or its model changed since the marker was written.
+				await job.abandon();
+				return;
+			}
+			const prepared = await job.prepare(this);
+			if (prepared.kind === "abandon") {
+				await job.abandon();
+				return;
+			}
+			if (prepared.kind === "verdict") {
+				if (await job.record(prepared.outcome)) this.#auditReview(job, prepared.outcome);
+				return;
+			}
+			if (!(await job.markReviewing())) return;
+			const entries = prepared.sessionId === undefined ? [] : await this.#deps.history(prepared.sessionId);
+			const { outcome, tokens } = await this.#ask(
+				model,
+				reviewInput(entries, prepared.operation),
+				reviewInput([], prepared.operation),
+				prepared.sessionId,
+				signal,
+			);
+			await this.#charge(prepared.actorType, prepared.actorId, tokens);
+			if (!(await job.record(outcome))) return;
+			this.#auditReview(job, outcome);
+			if (outcome.decision === "approve") await job.approve(outcome);
+		} catch (err) {
+			// A failure outside the model call (reading the store, charging, writing) must not leave the request
+			// marked as reviewing: the owner gets an escalation with the error as its reason.
+			console.error(`review: reviewing ${job.subject} ${job.id} failed:`, err);
+			const outcome: ReviewOutcome = {
+				decision: "escalate",
+				risk: "high",
+				reason: `review failed: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
+				model: "auto-review",
+			};
+			try {
+				if (await job.record(outcome)) this.#auditReview(job, outcome);
+			} catch {
+				// The store is gone too; there is nothing left to mark.
+			}
+		}
+	}
+
+	/** One audit entry per verdict, whichever subject it judged: `<subject>.review`. */
+	#auditReview(job: ReviewJob, outcome: ReviewOutcome): void {
+		void this.#audit?.record(reviewAudit(job.subject, job.id, job.onBehalfOfUserId, outcome));
+	}
+}
+
+/** What a job reads from the reviewer while it prepares the operation. */
+export interface ReviewSources {
+	toolCall(sessionId: string, toolTaskId: string): Promise<ReviewToolCallRecord | null>;
+	builtinToolDescription(tool: string): Promise<string | null>;
+	toolDescription(extension: string, tool: string): Promise<string | null>;
+}
+
+/** What `prepare` found: the operation to ask about, a verdict that needs no model call, or a dropped marker. */
+export type ReviewPreparation =
+	| { kind: "ask"; operation: Record<string, unknown>; actorType: string; actorId: string; sessionId?: string }
+	| { kind: "verdict"; outcome: ReviewOutcome }
+	| { kind: "abandon" };
+
+/**
+ * One waiting request Auto Review judges (doc/design/access-control.md "Auto Review"): the driver is the same for
+ * every subject, and a job is only the read and the write on one store — the marker, the verdict, the decision.
+ */
+export interface ReviewJob {
+	/** The single-flight key: one review per request, however many callers ask. */
+	readonly key: string;
+	/** The audit subject (`task`, `task_group`, `external_call`, `pty`). */
+	readonly subject: ApprovalSubject;
+	/** The audit target of the request. */
+	readonly id: string;
+	/** The user the request is on behalf of, for the audit entry. */
+	readonly onBehalfOfUserId: string;
+	/** The chain whose root decides whether Auto Review applies. */
+	chain(): Promise<RuleRef[] | null>;
+	/** Whether the request still waits; a store with a marker writes it here. */
+	markReviewing(): Promise<boolean>;
+	/** The operation, a verdict, or "abandon" when the request is not Auto Review's after all. */
+	prepare(sources: ReviewSources): Promise<ReviewPreparation>;
+	/** Drops the marker: the request is the user's. */
+	abandon(): Promise<void>;
+	/** Stores the verdict; false when the request no longer waits. */
+	record(outcome: ReviewOutcome): Promise<boolean>;
+	/** Applies an approving verdict. */
+	approve(outcome: ReviewOutcome): Promise<void>;
+}
+
+/** The call behind a durable tool task, or null when it cannot be read or is the call_tool router. */
+async function sourceCall(
+	sources: ReviewSources,
+	sourceToolTask: string | null,
+	sessionId: string | undefined,
+): Promise<ReviewToolCallRecord | null> {
+	if (sourceToolTask === null || sessionId === undefined) return null;
+	const call = await sources.toolCall(sessionId, sourceToolTask);
+	if (!call || call.name === "call_tool") return null;
+	return call;
 }
 
 /** A task's actor names the session that requested it; API tokens have no session. */
@@ -816,11 +647,199 @@ function sessionOfActor(actorType: string, actorId: string): string | undefined 
 	return actorType === "session" || actorType === "subagent" ? actorId : undefined;
 }
 
-function decision(outcome: ReviewOutcome): ApprovalDecision {
+/** The review job of a waiting task (doc/design/access-control.md "Auto Review"). */
+export function taskReviewJob(db: Db, cluster: Cluster, task: TaskView): ReviewJob {
 	return {
-		decision: "approved",
-		by: { type: "system", id: "auto-review" },
-		at: new Date().toISOString(),
-		reason: `auto review (${outcome.model}): ${outcome.reason}`,
+		key: `task:${task.id}`,
+		subject: "task",
+		id: task.id,
+		onBehalfOfUserId: task.onBehalfOfUserId,
+		chain: async () => task.ruleChain,
+		markReviewing: async () => (await cluster.getTask(task.id))?.state === "awaiting_approval",
+		async prepare(sources) {
+			if (!task.operation) return { kind: "abandon" };
+			const sessionId = sessionOfActor(task.actorType, task.actorId);
+			const call = await sourceCall(sources, await cluster.sourceToolTask(task.id), sessionId);
+			const description = call === null ? null : await sources.builtinToolDescription(call.name);
+			if (call === null || description === null) return { kind: "verdict", outcome: CALL_NOT_FOUND };
+			const operation = reviewTaskOperation(task, call, description, await nodeFacts(db, [task.nodeId]));
+			return {
+				kind: "ask",
+				operation,
+				actorType: task.actorType,
+				actorId: task.actorId,
+				...(sessionId === undefined ? {} : { sessionId }),
+			};
+		},
+		abandon: async () => {
+			await cluster.abandonReview(task.id);
+		},
+		record: async (outcome) => {
+			await cluster.recordReview(task.id, outcome);
+			return true;
+		},
+		approve: async (outcome) => {
+			await cluster.decide(task.id, autoReviewDecision(outcome));
+		},
+	};
+}
+
+/** The review job of a waiting task group. */
+export function groupReviewJob(db: Db, groups: TaskGroups, group: TaskGroupView): ReviewJob {
+	return {
+		key: `task_group:${group.id}`,
+		subject: "task_group",
+		id: group.id,
+		onBehalfOfUserId: group.onBehalfOfUserId,
+		chain: async () => group.ruleChain,
+		markReviewing: async () => (await groups.get(group.id))?.state === "awaiting_approval",
+		async prepare(sources) {
+			if (!group.operation) return { kind: "abandon" };
+			const sessionId = sessionOfActor(group.actorType, group.actorId);
+			const call = await sourceCall(sources, await groups.sourceToolTask(group.id), sessionId);
+			const description = call === null ? null : await sources.builtinToolDescription(call.name);
+			if (call === null || description === null) return { kind: "verdict", outcome: CALL_NOT_FOUND };
+			const operation = reviewGroupOperation(group, call, description, await nodeFacts(db, group.nodeIds));
+			return {
+				kind: "ask",
+				operation,
+				actorType: group.actorType,
+				actorId: group.actorId,
+				...(sessionId === undefined ? {} : { sessionId }),
+			};
+		},
+		abandon: async () => {
+			await groups.abandonReview(group.id);
+		},
+		record: async (outcome) => {
+			await groups.recordReview(group.id, outcome);
+			return true;
+		},
+		approve: async (outcome) => {
+			await groups.decide(group.id, autoReviewDecision(outcome));
+		},
+	};
+}
+
+/** The review job of a waiting external call; null when the row is gone. */
+export async function externalCallReviewJob(db: Db, id: string, audit?: Audit): Promise<ReviewJob | null> {
+	const row = await getExternalCall(db, id);
+	if (!row) return null;
+	let chain: RuleRef[] | null = null;
+	try {
+		chain = row.rule_chain ? (JSON.parse(row.rule_chain) as RuleRef[]) : null;
+	} catch {
+		chain = null;
+	}
+	return {
+		key: `external_call:${id}`,
+		subject: "external_call",
+		id,
+		onBehalfOfUserId: row.on_behalf_of_user_id,
+		chain: async () => chain,
+		// The write is guarded on the state and handler, so a decision that landed meanwhile wins.
+		markReviewing: () => markExternalCallReviewPending(db, id),
+		async prepare(sources) {
+			// A request routed to an agent is that agent's; the review model only stands in for the user.
+			if (row.state !== "awaiting_approval" || row.handler_type !== "user") return { kind: "abandon" };
+			// Auto Review judges tool calls; a call without a durable tool task is the user's.
+			if (row.source_tool_task === null) return { kind: "abandon" };
+			const sessionId = sessionOfActor(row.actor_type, row.actor_id);
+			const call = sessionId === undefined ? null : await sources.toolCall(sessionId, row.source_tool_task);
+			if (!call || !matchesExternalCall(call, row)) return { kind: "verdict", outcome: CALL_NOT_FOUND };
+			const description = await sources.toolDescription(row.extension_name, row.tool_name);
+			const args = externalCallArguments(row);
+			let annotations: unknown = null;
+			try {
+				annotations = row.annotations ? JSON.parse(row.annotations) : null;
+			} catch {
+				annotations = null;
+			}
+			const routeSummary = apiRouteSummary(row.extension_name, row.tool_name, args);
+			const operation = externalCallOperation(row);
+			const block: Record<string, unknown> = {
+				requested_by: row.actor_id,
+				extension: row.extension_name,
+				tool: row.tool_name,
+				tool_call: reviewCall(call),
+				...(description === null ? {} : { tool_description: description }),
+				...(routeSummary === null ? {} : { route_summary: routeSummary }),
+				annotations,
+				trusted_context: {
+					nodes: [],
+					flagged: [{ method: operation.method, target: operation.target }],
+				},
+			};
+			return {
+				kind: "ask",
+				operation: block,
+				actorType: row.actor_type,
+				actorId: row.actor_id,
+				...(sessionId === undefined ? {} : { sessionId }),
+			};
+		},
+		abandon: async () => {
+			await clearExternalCallReviewPending(db, id);
+		},
+		record: async (outcome) => recordExternalCallReview(db, id, outcome),
+		approve: async (outcome) => {
+			const decision = autoReviewDecision(outcome);
+			if (!(await decideExternalCall(db, id, decision))) return;
+			void audit?.record(
+				externalCallApprovalAudit(
+					{ type: "system", id: "auto-review", onBehalfOfUserId: row.on_behalf_of_user_id },
+					row,
+					"approve",
+					decision.reason,
+				),
+			);
+		},
+	};
+}
+
+/** The review job of the rule approval waiting on a terminal; null when no request waits. */
+export function ptyReviewJob(db: Db, service: TerminalService, terminal: Terminal): ReviewJob | null {
+	const wait = service.pendingApproval(terminal);
+	if (!wait) return null;
+	const request = wait.request;
+	return {
+		key: `pty:${terminal.id}`,
+		subject: "pty",
+		id: terminal.id,
+		onBehalfOfUserId: terminal.userId,
+		chain: async () => request.chain,
+		markReviewing: async () => terminal.approval === wait && wait.phase === "reviewing",
+		async prepare() {
+			const operation: Record<string, unknown> = {
+				requested_by: request.sessionId,
+				method: request.method,
+				privileged: request.privileged,
+				...(request.method === "pty.create"
+					? { argv: [...request.argv] }
+					: { text: request.input, keys: [...request.keys] }),
+				...(request.screen === "" ? {} : { screen: request.screen }),
+				trusted_context: {
+					nodes: await nodeFacts(db, [request.nodeId]),
+					flagged: [
+						{
+							node: request.nodeId,
+							method: request.method,
+							target: request.method === "pty.create" ? canonicalArgv(request.argv) : "",
+						},
+					],
+				},
+			};
+			return { kind: "ask", operation, actorType: "session", actorId: request.sessionId, sessionId: request.sessionId };
+		},
+		abandon: async () => {
+			service.publishWait(terminal, wait);
+		},
+		record: async (outcome) => {
+			service.recordReview(terminal, wait, outcome);
+			return terminal.approval === wait;
+		},
+		approve: async (outcome) => {
+			service.approveReviewed(terminal, wait, outcome);
+		},
 	};
 }

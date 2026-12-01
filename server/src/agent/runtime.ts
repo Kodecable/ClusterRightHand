@@ -17,6 +17,7 @@ import { createJobs } from "../jobs/jobs.ts";
 import type { JobRow } from "../jobs/types.ts";
 import type { Rule, RulePreset } from "../policy/rules.ts";
 import type { RuleApprovalRequest } from "../terminals/approval.ts";
+import type { Terminal } from "../terminals/types.ts";
 import { TodoLists } from "../todos/todos.ts";
 import { TOOLS } from "../tools/catalog.ts";
 import { execJobRenderers } from "../tools/job-renderers.ts";
@@ -25,7 +26,7 @@ import { clusterExtension, directToolsExtension, sessionExtensionViews, syncSess
 import { GenerationTimings } from "./latency.ts";
 import { ModelPresets } from "./model-presets.ts";
 import { CLIENT_IDENTITY, type ModelRef } from "./models.ts";
-import { Reviewer } from "./review.ts";
+import { externalCallReviewJob, groupReviewJob, ptyReviewJob, Reviewer, taskReviewJob } from "./review.ts";
 import type { AgentRuntimeOptions, RuntimeHost, SessionEvent, SessionInfo, SessionView } from "./runtime-core.ts";
 import { HandlerWakes } from "./runtime-host/handler-wakes.ts";
 import { Inboxes } from "./runtime-host/inboxes.ts";
@@ -306,8 +307,6 @@ export class AgentRuntime {
 		const reviewer = new Reviewer(
 			options.db,
 			options.models,
-			options.cluster,
-			options.taskGroups,
 			presets,
 			{
 				history: (sessionId) => reviewHistory(runtime.#host, sessionId),
@@ -341,10 +340,13 @@ export class AgentRuntime {
 		options.approvalChanged = approvalChanged;
 		options.willReview = (chain) => reviewer.willReview(chain);
 		options.cluster.onReviewPlanned = options.willReview;
-		options.reviewPty = async (actor, request: RuleApprovalRequest, screen: string) =>
-			reviewer.reviewTerminalRequest(actor, request, screen);
+		options.reviewPty = async (_request: RuleApprovalRequest, terminal: Terminal) => {
+			const job = options.terminals ? ptyReviewJob(options.db, options.terminals, terminal) : null;
+			if (job) await reviewer.review(job);
+		};
 		options.reviewExternalCall = async (id, signal) => {
-			await reviewer.reviewExternalCall(id, signal);
+			const job = await externalCallReviewJob(options.db, id, options.audit);
+			if (job) await reviewer.review(job, signal);
 			// The call may have been approved (running), escalated or dropped its marker: the session's
 			// wait and the chat notification follow the row now (doc/design/agent-runtime.md "Session state").
 			const row = await getExternalCall(options.db, id);
@@ -362,12 +364,12 @@ export class AgentRuntime {
 			return routed;
 		};
 		options.cluster.onAwaitingApproval = async (task, signal) => {
-			await reviewer.reviewTask(task, signal);
+			await reviewer.review(taskReviewJob(options.db, options.cluster, task), signal);
 			await routeAwaiting(runtime.#host, "task", task.actorId, task.id, task.approval);
 			await runtime.refreshState(task.actorId);
 		};
 		options.taskGroups.onAwaitingApproval = async (group, signal) => {
-			await reviewer.reviewGroup(group, signal);
+			await reviewer.review(groupReviewJob(options.db, options.taskGroups, group), signal);
 			await routeAwaiting(runtime.#host, "task_group", group.actorId, group.id, group.approval);
 			await runtime.refreshState(group.actorId);
 		};

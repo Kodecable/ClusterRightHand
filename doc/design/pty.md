@@ -402,7 +402,12 @@ terminal-only notice:
   wait makes the session `awaiting` with wait kind `authorization` until it opens, fails or is closed.
   Stopping the session or ending its run rejects the pending terminal approvals. A crhs restart has no
   terminal waits: terminals and their approvals are memory-only.
-- Auto Review answers first when its preset is on; an escalated request waits for the user.
+- Auto Review answers first when its preset is on. The tool creates the wait before the review starts,
+  `reviewing`: no list, panel or decision reaches the user until the verdict arrives, and the tool row
+  shows `Auto Review is reviewing…`. An escalation opens the same wait with the verdict on it, so the
+  card and the panel show its risk and reason; an approval settles it with the decision recorded and the
+  two audit events above. The review runs the same driver as a task's, so it is judged by the same model,
+  with the same input rules and the same audit.
 - The decision is the ordinary body `{decision: "approve"|"reject", reason?, always?}` through
   `POST /api/ptys/:id/approval`, from the approvals page, the terminal page, the session dock or chat.
   Only the terminal's user decides, like every approval's owner. An `always` rule must be an allow rule
@@ -478,7 +483,8 @@ Session-level events only; no input or output:
 | `pty.opened` | Node, privileged, argv, size, creating session, how it was authorized |
 | `pty.attached`, `pty.detached` | Viewer, client address |
 | `pty.associated`, `pty.unassociated` | Session |
-| `pty.approval` | Rule method, decision and reason |
+| `pty.review` | Auto Review's verdict on a rule request: decision, risk, reason, model |
+| `pty.approval` | The decision and its reason, whoever took it: the user or Auto Review |
 | `pty.closed` | Reason, exit code, duration, bytes in and out |
 
 An agent's `pty_write` is a tool call like any other and stays in its session's transcript.

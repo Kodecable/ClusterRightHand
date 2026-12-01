@@ -129,6 +129,52 @@ describe("TerminalPage", () => {
 		expect(screen.queryByRole("tab", { name: "Reject" })).not.toBeInTheDocument();
 	});
 
+	test("shows Auto Review's verdict beside a terminal approval", async () => {
+		route.params = { id: "term-1" };
+		mockApi({
+			terminal: terminal({
+				state: "running",
+				creatingSessionId: "session-1",
+				approval: {
+					id: "approval-1",
+					method: "pty.io",
+					privileged: false,
+					argv: [],
+					input: "rm -rf /",
+					keys: ["Enter"],
+					createdAt: "2026-01-01T00:00:00.000Z",
+					review: {
+						decision: "escalate",
+						risk: "high",
+						reason: "it deletes everything under the root",
+						model: "gpt-test",
+					},
+					alwaysAllow: [],
+				},
+				approvalRequest: {
+					kind: "pty",
+					id: "term-1",
+					phase: "awaiting_user",
+					source: { type: "session", sessionId: "session-1", title: "Terminal work" },
+					action: { type: "pty.io", input: "rm -rf /", keys: ["Enter"] },
+					nodes: ["worker-01"],
+					privileged: false,
+					review: { risk: "high", reason: "it deletes everything under the root" },
+					alwaysAllow: [],
+				},
+			}),
+		});
+		renderTerminalPage(<TerminalPage />);
+
+		const verdict = await screen.findByTestId("terminal-review");
+		expect(verdict).toHaveTextContent("Escalated");
+		expect(verdict).toHaveTextContent("High");
+		expect(verdict).toHaveTextContent("it deletes everything under the root");
+		expect(verdict).toHaveTextContent("gpt-test");
+		// The card above carries the same verdict in its own words.
+		expect(screen.getAllByText("it deletes everything under the root").length).toBeGreaterThan(0);
+	});
+
 	test("shows the server-built approval request inline without the terminal screen", async () => {
 		route.params = { id: "term-1" };
 		mockApi({

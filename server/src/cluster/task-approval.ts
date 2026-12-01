@@ -18,7 +18,6 @@ import {
 	isPendingReview,
 	matchesHandler,
 	mergeApproval,
-	reviewAudit,
 	rulesApproval,
 } from "./approval.ts";
 import { type ClusterCore, now } from "./core.ts";
@@ -169,8 +168,9 @@ export async function recordReview(core: ClusterCore, id: string, review: Approv
 			{ states: ["awaiting_approval"], rev: row.rev },
 			{ approval: JSON.stringify(record) },
 		);
+		// No audit here: the one review driver records `<subject>.review` for every subject
+		// (doc/design/access-control.md "Auto Review").
 		if (!recorded) return;
-		core.auditLater(reviewAudit("task", id, row.on_behalf_of_user_id, review));
 	});
 }
 
