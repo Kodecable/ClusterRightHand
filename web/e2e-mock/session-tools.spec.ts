@@ -139,12 +139,26 @@ test("the dock slides in and out without changing its column's size", async ({ p
 	expect(await dock.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0.2s");
 	expect(await dock.evaluate((element) => getComputedStyle(element).transitionProperty)).toContain("translate");
 
-	await toggle.click();
-	await expect(dock).toHaveAttribute("data-animation", "leaving");
-	// Still in the layout at its own width while it leaves; the space comes back once the slide is over.
-	expect(await dock.evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(360);
-	await page.waitForTimeout(100);
-	expect(await dock.evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(360);
+	// The click and the sampling share one page task, so a slow CI roundtrip cannot outlast the 200 ms exit.
+	const leaving = await page.evaluate(async () => {
+		document.querySelector<HTMLElement>('[data-testid="session-tools-toggle"]')?.click();
+		const element = document.querySelector<HTMLElement>("#session-tools-dock");
+		if (element === null) return [];
+		const samples: { state: string | null; width: number }[] = [];
+		for (let index = 0; index < 24; index++) {
+			samples.push({
+				state: element.getAttribute("data-animation"),
+				width: Math.round(element.getBoundingClientRect().width),
+			});
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+		}
+		return samples;
+	});
+	for (const sample of leaving) {
+		if (sample.state !== "closed") expect(sample.width).toBe(360);
+	}
+	expect(leaving.some((sample) => sample.state === "leaving")).toBe(true);
+	expect(leaving.some((sample) => sample.state === "closed")).toBe(true);
 	await expect(dock).toBeHidden();
 	await expect
 		.poll(() => page.evaluate(() => (window as unknown as { crhTransitions: string[] }).crhTransitions))
