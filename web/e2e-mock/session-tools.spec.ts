@@ -67,6 +67,90 @@ test("the tools column opens beside the session and folds the navigation", async
 	await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute("data-state", "expanded");
 });
 
+test("the dock keeps its tabs and open state across a page switch", async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openSessionPage(page);
+	await openTools(page);
+
+	await page.getByTestId("session-tools-launcher-files").click();
+	const dialog = page.getByTestId("node-files-dialog");
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole("combobox", { name: "Node" }).click();
+	await page.getByRole("option", { name: /worker-01/ }).click();
+	await dialog.getByRole("button", { name: "Open" }).click();
+	const dock = page.getByTestId("session-tools-dock");
+	await expect(dock.getByTestId("session-tools-tab-files:node-1")).toHaveAttribute("aria-selected", "true");
+
+	// Another page inside the same tab: the sessions layout unmounts, the dock's state does not.
+	await test.step("leave", async () => {
+		await page.getByTestId("nav-approvals").click();
+	});
+	await expect(page.getByTestId("session-tools-dock")).toHaveCount(0);
+	await test.step("return", async () => {
+		await page.goBack();
+		await expect(page.getByTestId("session-page")).toBeVisible();
+	});
+	await test.step("tab survives", async () => {
+		await expect(dock.getByTestId("session-tools-tab-files:node-1")).toHaveAttribute("aria-selected", "true");
+		await expect(dock.getByRole("table", { name: "Files in worker-01" })).toBeVisible();
+	});
+
+	// The collapsed state comes back too, not just the tabs.
+	await page.getByTestId("session-tools-toggle").click();
+	await expect(dock).toBeHidden();
+	await page.getByTestId("nav-approvals").click();
+	await page.goBack();
+	await expect(page.getByTestId("session-page")).toBeVisible();
+	await expect(dock).toBeHidden();
+	await page.getByTestId("session-tools-toggle").click();
+	await expect(dock.getByTestId("session-tools-tab-files:node-1")).toHaveAttribute("aria-selected", "true");
+});
+
+test("the dock slides in and out without changing its column's size", async ({ page }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await openSessionPage(page);
+	const toggle = page.getByTestId("session-tools-toggle");
+	const dock = page.getByTestId("session-tools-dock");
+	// The dock mounts on its first open, so the recorder watches the document from before the click.
+	await page.evaluate(() => {
+		const record: string[] = [];
+		(window as unknown as { crhTransitions: string[] }).crhTransitions = record;
+		document.addEventListener("transitionstart", (event) => {
+			if ((event.target as HTMLElement | null)?.id === "session-tools-dock") {
+				record.push((event as TransitionEvent).propertyName);
+			}
+		});
+	});
+
+	await toggle.click();
+	await expect(dock).toBeVisible();
+	// Across the entry, the column's box keeps one width: only the transform and opacity run, so the
+	// terminal inside is never refitted frame by frame.
+	const widths = await dock.evaluate(async (element) => {
+		const samples: number[] = [];
+		for (let index = 0; index < 8; index++) {
+			samples.push(Math.round(element.getBoundingClientRect().width));
+			await new Promise((resolve) => requestAnimationFrame(resolve));
+		}
+		return samples;
+	});
+	expect(new Set(widths)).toEqual(new Set([360]));
+	await expect(dock).toHaveAttribute("data-animation", "entered");
+	expect(await dock.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0.2s");
+	expect(await dock.evaluate((element) => getComputedStyle(element).transitionProperty)).toContain("translate");
+
+	await toggle.click();
+	await expect(dock).toHaveAttribute("data-animation", "leaving");
+	// Still in the layout at its own width while it leaves; the space comes back once the slide is over.
+	expect(await dock.evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(360);
+	await page.waitForTimeout(100);
+	expect(await dock.evaluate((element) => Math.round(element.getBoundingClientRect().width))).toBe(360);
+	await expect(dock).toBeHidden();
+	await expect
+		.poll(() => page.evaluate(() => (window as unknown as { crhTransitions: string[] }).crhTransitions))
+		.toEqual(expect.arrayContaining(["translate"]));
+});
+
 test("a node's files open in a tab next to the session", async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openSessionPage(page);

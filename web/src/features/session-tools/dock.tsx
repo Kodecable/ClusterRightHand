@@ -1,12 +1,12 @@
 import { useLingui } from "@lingui/react/macro";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useShellChrome } from "@/lib/shell-chrome";
 import { cn } from "@/lib/utils";
 import { useSessionToolsRequired } from "./context";
 import { FilesTab } from "./files-tab";
 import { SessionToolsLauncher } from "./launcher";
 import { DockSplitter } from "./splitter";
-import type { SessionToolTab } from "./state";
+import { DOCK_ANIMATION_MS, type SessionToolTab } from "./state";
 import { SessionToolsTabs } from "./tabs";
 import { TerminalTab } from "./terminal-tab";
 
@@ -15,35 +15,60 @@ import { TerminalTab } from "./terminal-tab";
  * room; collapsing it restores whatever the user had chosen.
  *
  * Collapsing hides the column instead of unmounting it, so the open terminal keeps its attachment and its
- * output (the terminal itself runs on the node either way). Only leaving the sessions area unmounts this, and
- * the dock's state dies with the browser tab: it is never stored or shared.
+ * output (the terminal itself runs on the node either way). Leaving the sessions area unmounts this, but its
+ * state lives in the shell for the whole browser tab, so coming back shows the same tabs and the same open or
+ * collapsed state. Nothing is stored or shared.
+ *
+ * The entry and exit slide the column's content over the navigation's own fold time. The column's box never
+ * animates: a width transition would refit the terminal on every frame, so the box takes its final width (or
+ * keeps it until the exit ends), and only its position and opacity move (doc/design/webui.md "Session tools").
  */
 export default function SessionToolsDock() {
 	const { t } = useLingui();
 	const tools = useSessionToolsRequired();
 	const chrome = useShellChrome();
+	const open = tools.open;
+
+	// `shown` keeps the column in the layout during the exit; `entered` is where the content has slid to. A
+	// column mounted already open starts settled, so returning to the sessions page does not replay the entry.
+	const [shown, setShown] = useState(open);
+	const [entered, setEntered] = useState(open);
+	useEffect(() => {
+		if (open) {
+			setShown(true);
+			// One painted frame at the closed position, then the transition runs.
+			const frame = requestAnimationFrame(() => setEntered(true));
+			return () => cancelAnimationFrame(frame);
+		}
+		setEntered(false);
+		const timer = setTimeout(() => setShown(false), DOCK_ANIMATION_MS);
+		return () => clearTimeout(timer);
+	}, [open]);
 
 	useEffect(() => {
-		chrome.foldNavigation(tools.open);
+		chrome.foldNavigation(open);
 		return () => chrome.foldNavigation(false);
-	}, [chrome, tools.open]);
+	}, [chrome, open]);
 
 	const active = tools.tabs.find((tab) => tab.id === tools.activeId);
 	return (
 		<>
-			{tools.open && <DockSplitter />}
+			{open && <DockSplitter />}
 			<section
 				id="session-tools-dock"
 				data-testid="session-tools-dock"
-				data-open={tools.open}
+				data-open={open}
+				data-animation={open ? (entered ? "entered" : "entering") : shown ? "leaving" : "closed"}
 				aria-label={t`Session tools`}
 				className={cn(
 					// The splitter's own line is the boundary, so the column carries no border of its own.
 					"min-h-0 shrink-0 flex-col overflow-hidden bg-background",
-					"hidden",
-					tools.open && "lg:flex",
+					// Tailwind v4's `translate-x-*` writes the `translate` property, not `transform`.
+					"transition-[translate,opacity] ease-linear motion-reduce:transition-none",
+					entered ? "translate-x-0 opacity-100" : "translate-x-full opacity-0",
+					shown ? "lg:flex" : "hidden",
 				)}
-				style={{ width: tools.width }}
+				style={{ width: tools.width, transitionDuration: `${DOCK_ANIMATION_MS}ms` }}
 			>
 				<SessionToolsTabs />
 				<div

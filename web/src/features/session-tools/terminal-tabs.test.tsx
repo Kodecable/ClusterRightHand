@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ShellChromeProvider } from "@/lib/shell-chrome";
 import { renderWithRouter } from "@/test/render";
-import { SessionToolsProvider, useSessionToolsRequired } from "./context";
+import { SessionToolsProvider, SessionToolsRoom, useSessionToolsRequired } from "./context";
 import SessionToolsDock from "./dock";
 
 function terminal(overrides: Partial<PtyView> = {}): PtyView {
@@ -128,9 +128,11 @@ function Opener() {
 async function openDock() {
 	const result = await renderWithRouter(
 		<ShellChromeProvider value={{ foldNavigation: () => {} }}>
-			<SessionToolsProvider areaWidth={1400} sessionId="session-1">
-				<Opener />
-				<SessionToolsDock />
+			<SessionToolsProvider>
+				<SessionToolsRoom areaWidth={1400} sessionId="session-1">
+					<Opener />
+					<SessionToolsDock />
+				</SessionToolsRoom>
 			</SessionToolsProvider>
 		</ShellChromeProvider>,
 	);

@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import { Outlet, useLocation, useParams } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
-import { SessionToolsProvider, useSessionTools } from "@/features/session-tools/context";
+import { SessionToolsRoom, useSessionTools } from "@/features/session-tools/context";
 import { useElementWidth } from "@/hooks/use-element-width";
 import { cn } from "@/lib/utils";
 import { SessionList } from "./session-list";
@@ -20,8 +20,8 @@ const SessionToolsDock = lazy(() => import("@/features/session-tools/dock"));
  * the draft is hidden, while `lg` and up show both side by side. The page's back
  * button returns to `/sessions`, which shows the list on narrow screens.
  *
- * The dock's state lives here, above the routed page, so it survives a switch between sessions and dies when
- * the sessions area does (doc/design/webui.md "Session tools").
+ * The dock's state lives in the shell, above every routed page, so it survives a switch between sessions and
+ * a visit to another page (doc/design/webui.md "Session tools"); this layout only lends the dock its room.
  */
 export function SessionsLayout() {
 	const params = useParams({ strict: false }) as { sessionId?: string };
@@ -32,7 +32,7 @@ export function SessionsLayout() {
 	// The row measures itself: the dock's split follows the room this layout has, not the window's width.
 	const [row, areaWidth] = useElementWidth<HTMLDivElement>();
 	return (
-		<SessionToolsProvider areaWidth={areaWidth} sessionId={params.sessionId}>
+		<SessionToolsRoom areaWidth={areaWidth} sessionId={params.sessionId}>
 			<div
 				ref={row}
 				className="flex min-h-0 flex-1"
@@ -45,7 +45,7 @@ export function SessionsLayout() {
 				    the dock's left edge, so the divider follows the pointer as the column grows or shrinks. */}
 				<SessionToolsSlot />
 			</div>
-		</SessionToolsProvider>
+		</SessionToolsRoom>
 	);
 }
 

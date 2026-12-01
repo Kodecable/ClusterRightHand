@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { navItemForPath } from "@/app/shell/nav";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { SessionToolsProvider } from "@/features/session-tools/context";
 import { SessionSearchDialog } from "@/features/sessions/session-search-dialog";
 import { useServerLocaleSync } from "@/hooks/use-user-settings";
 import { APP_NAME } from "@/lib/meta";
@@ -73,31 +74,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 	return (
 		<PageTitleProvider setTitle={setPageTitle}>
 			<ShellChromeProvider value={chrome}>
-				<SidebarProvider
-					open={open && !folded}
-					onOpenChange={(next) => {
-						// The trigger, the shortcut or a resize: the user asked for the navigation, so it unfolds for good.
-						setFolded(false);
-						changeOpen(next);
-					}}
-					className="h-[var(--app-height,100svh)] min-h-[var(--app-height,100svh)] overflow-hidden"
-				>
-					<AppSidebar />
-					<SidebarInset className="h-[var(--app-height,100svh)] min-h-0 min-w-0 overflow-hidden">
-						<header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-							<SidebarTrigger data-testid="sidebar-trigger" aria-label={t`Toggle sidebar`} />
-							<Separator orientation="vertical" />
-							<h1 className="truncate text-sm font-medium" data-testid="page-title" data-path={pathname}>
-								{title}
-							</h1>
-						</header>
-						<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="page-content">
-							{children}
-						</div>
-					</SidebarInset>
-					{/* One dialog and one Ctrl/⌘+K listener for every authenticated page. */}
-					<SessionSearchDialog />
-				</SidebarProvider>
+				{/* The dock's state belongs to the browser tab, not to the sessions area: switching pages keeps
+				    the open tabs (doc/design/webui.md "Session tools"). */}
+				<SessionToolsProvider>
+					<SidebarProvider
+						open={open && !folded}
+						onOpenChange={(next) => {
+							// The trigger, the shortcut or a resize: the user asked for the navigation, so it unfolds for good.
+							setFolded(false);
+							changeOpen(next);
+						}}
+						className="h-[var(--app-height,100svh)] min-h-[var(--app-height,100svh)] overflow-hidden"
+					>
+						<AppSidebar />
+						<SidebarInset className="h-[var(--app-height,100svh)] min-h-0 min-w-0 overflow-hidden">
+							<header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+								<SidebarTrigger data-testid="sidebar-trigger" aria-label={t`Toggle sidebar`} />
+								<Separator orientation="vertical" />
+								<h1 className="truncate text-sm font-medium" data-testid="page-title" data-path={pathname}>
+									{title}
+								</h1>
+							</header>
+							<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="page-content">
+								{children}
+							</div>
+						</SidebarInset>
+						{/* One dialog and one Ctrl/⌘+K listener for every authenticated page. */}
+						<SessionSearchDialog />
+					</SidebarProvider>
+				</SessionToolsProvider>
 			</ShellChromeProvider>
 		</PageTitleProvider>
 	);

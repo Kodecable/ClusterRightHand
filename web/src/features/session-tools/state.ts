@@ -3,10 +3,16 @@
  * each one a terminal or a node's files. The model is plain data so the layout math and the tab rules can be
  * tested without a browser.
  *
- * Nothing here is persisted. The dock is one instance for the whole sessions area — its tabs survive a switch
- * to another session — and it lives as long as the browser tab does: no storage, no URL, no server state.
+ * Nothing here is persisted. The dock is one instance for the whole browser tab — its tabs and open state
+ * survive a switch to another session and a visit to another page — and it dies with the tab: no storage, no
+ * URL, no server state, so a reload starts over.
  */
 
+/**
+ * How long the dock's enter and leave take: the navigation sidebar folds over the same time
+ * (`components/ui/sidebar.tsx`, `duration-200 ease-linear`), so the two move together.
+ */
+export const DOCK_ANIMATION_MS = 200;
 /** The narrowest the dock may get; narrower tabs cannot show a shell or a file name. */
 export const DOCK_MIN_WIDTH = 320;
 /** The widest it may get on a huge screen. */

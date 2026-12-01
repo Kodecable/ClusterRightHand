@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ShellChromeProvider } from "@/lib/shell-chrome";
 import { renderWithI18n } from "@/test/render";
 import { SessionToolsButton } from "./button";
-import { SessionToolsProvider, useSessionToolsRequired } from "./context";
+import { SessionToolsProvider, SessionToolsRoom, useSessionToolsRequired } from "./context";
 import SessionToolsDock from "./dock";
 
 // The file view and the node picker bring their own data layer; what this test is about is the dock around
@@ -38,9 +38,11 @@ function Opener() {
 function renderDock(areaWidth = 1400) {
 	return renderWithI18n(
 		<ShellChromeProvider value={{ foldNavigation }}>
-			<SessionToolsProvider areaWidth={areaWidth}>
-				<Opener />
-				<SessionToolsDock />
+			<SessionToolsProvider>
+				<SessionToolsRoom areaWidth={areaWidth}>
+					<Opener />
+					<SessionToolsDock />
+				</SessionToolsRoom>
 			</SessionToolsProvider>
 		</ShellChromeProvider>,
 	);
@@ -133,6 +135,56 @@ describe("session tools dock", () => {
 		await userEvent.click(await screen.findByTestId("session-tools-tab-close-files:node-1"));
 		expect(screen.queryByTestId("files-tab")).not.toBeInTheDocument();
 		expect(screen.getByTestId("session-tools-launcher")).toBeVisible();
+	});
+
+	test("leaving the sessions area unmounts the column but keeps its tabs and open state", async () => {
+		// A page switch unmounts the routed layout; the state lives in the shell, above it.
+		const tree = (show: boolean) => (
+			<ShellChromeProvider value={{ foldNavigation }}>
+				<SessionToolsProvider>
+					<SessionToolsRoom areaWidth={1400}>
+						<Opener />
+						{show && <SessionToolsDock />}
+					</SessionToolsRoom>
+				</SessionToolsProvider>
+			</ShellChromeProvider>
+		);
+		const { rerender } = renderWithI18n(tree(true));
+		await userEvent.click(screen.getByTestId("open-tools"));
+		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
+		const dialog = await screen.findByTestId("node-files-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-node"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		expect(await screen.findByTestId("files-tab")).toBeVisible();
+
+		rerender(tree(false));
+		expect(screen.queryByTestId("session-tools-dock")).not.toBeInTheDocument();
+		expect(screen.getByTestId("open-tools")).toBeVisible();
+
+		rerender(tree(true));
+		expect(screen.getByTestId("session-tools-dock")).toHaveAttribute("data-open", "true");
+		expect(screen.getByTestId("session-tools-dock")).toHaveAttribute("data-animation", "entered");
+		expect(await screen.findByTestId("files-tab")).toBeVisible();
+		expect(screen.getByTestId("session-tools-tab-files:node-1")).toHaveAttribute("aria-selected", "true");
+	});
+
+	test("the entry and exit move the content over the navigation's fold time, never the column's size", async () => {
+		renderDock();
+		await userEvent.click(screen.getByTestId("open-tools"));
+		const dock = screen.getByTestId("session-tools-dock");
+		// The box is in the layout at its final width from the first frame; only the transform and opacity run.
+		expect(dock.getAttribute("data-animation")).toMatch(/entering|entered/);
+		expect(dock).toHaveStyle({ width: "360px", transitionDuration: "200ms" });
+		expect(dock.className).toContain("transition-[translate,opacity]");
+		await waitFor(() => expect(dock).toHaveAttribute("data-animation", "entered"));
+
+		await userEvent.click(screen.getByTestId("open-tools"));
+		// Still in the layout while the content slides out: its size does not change during the animation.
+		expect(dock).toHaveAttribute("data-animation", "leaving");
+		expect(dock).toHaveStyle({ width: "360px" });
+		expect(dock.className).toContain("translate-x-full");
+		await waitFor(() => expect(dock).toHaveAttribute("data-animation", "closed"), { timeout: 2_000 });
+		expect(dock.className).toContain("hidden");
 	});
 
 	test("the header button renders nothing outside the sessions layout", () => {

@@ -752,9 +752,11 @@ only for someone else keeps the normal composer and the waiting reason.
 On wide screens a column of tools can sit on the right of the session. Its button in the session header
 (and on the draft page) opens it, and opening folds the system navigation to its icon rail for the room;
 collapsing restores whatever the user had chosen, so the fold is never written to the stored
-preference. The dock is one instance for the whole sessions area: its tabs survive a switch between
-sessions, and everything about it lives in this browser tab's memory — no storage, no URL, no cache — so a
-reload starts over.
+preference. The dock belongs to the browser tab, like the tab's own memory: it is owned above the routed
+pages, so visiting another page and coming back finds the same tabs and the same open or collapsed state,
+and a reload starts over. Only memory holds it — no storage, no URL, no cache, nothing on the server.
+Returning to a session mounts the column again, so a terminal tab reattaches (the terminal itself never
+stopped running); switching between sessions keeps it as it was.
 
 Its tabs are views rather than pages: one node's files, which is the same browser as the node page's Files
 tab, and one terminal, which is the same viewer as `/terminals/:id` ([Terminals](pty.md#webui)). The strip
@@ -785,6 +787,12 @@ one shrunk to fit. A terminal that somebody else already sized — one opened fr
 size, and a size the new-terminal form asked for explicitly wins over the automatic fit. A terminal opened or created from this dock is associated with the current
 session, so its agent can use it; that happens only when the session is the signed-in user's own, is
 recorded in the audit log like any other association, and is never done on the draft.
+
+Opening and closing the dock are animated over the navigation's own fold (200 ms, linear): the content
+slides in from the right and back out, clipped by the column. The column's box never animates — it takes
+its width on the first frame of the entry and keeps it until the exit has finished — because a width
+transition would refit the terminal inside on every frame. The space it occupied returns when the slide
+ends, and a terminal the column shows is therefore never resized mid-animation.
 
 The dock's left edge is a splitter against the session — one vertical line, not a line plus a border —
 and that line is the boundary and the handle at once: it darkens on hover, on focus and while dragging. The
