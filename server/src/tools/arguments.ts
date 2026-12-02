@@ -8,69 +8,254 @@ import { editDistance } from "../util/text.ts";
  * accepts, and a model cannot tell what to change. A tool's `prepareArguments` runs first and its throw is the
  * call's `invalid_arguments` diagnostic, so this replaces that message with one the model can act on.
  *
- * Only names are checked here; types, ranges and the rest stay the Harness's. Names are checked at the top level
- * only, and a schema that accepts free-form objects (`additionalProperties` other than `false`) is left alone.
+ * The check walks the whole argument tree: a nested object (`size.col`), an array of objects
+ * (`edits[0].newText`) and a union of object shapes (`source.patj` versus `node`+`path` or `library`+`path`) each
+ * report the names that shape accepts. A union reports a name only when every variant rejects it, an open object
+ * (`additionalProperties` not `false`) reports nothing, and a `$ref` is followed into the document's own
+ * definitions. Types, ranges and constraints stay the Harness's.
  */
 
-/** A schema as the model receives it, reduced to what naming an argument needs. */
-interface Shape {
-	readonly properties: Record<string, unknown>;
+/** How deep the walk follows an argument tree; a recursive schema stops being useful long before this. */
+const MAX_DEPTH = 12;
+
+/** The names one object shape accepts, with the required ones marked. */
+interface Accepted {
+	readonly names: readonly string[];
 	readonly required: ReadonlySet<string>;
-	readonly patterns: readonly RegExp[];
-	/** `additionalProperties: false`: a name outside the shape is an error. */
-	readonly closed: boolean;
+	/** The shape names further arguments by pattern, not by name. */
+	readonly patterns: boolean;
+	/** Set for a union of shapes: each variant's names, reported as "takes one of". */
+	readonly variants?: readonly Accepted[];
 }
+
+/** One name the schema does not declare, at the object that does not declare it. */
+interface Violation {
+	/** The path of the object in the arguments; empty at the root. */
+	readonly parent: readonly string[];
+	readonly name: string;
+	readonly accepted: Accepted;
+}
+
+type Schema = Record<string, unknown>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function shapeOf(parameters: unknown): Shape | undefined {
-	if (!isRecord(parameters) || parameters.type !== "object") return undefined;
-	const properties = isRecord(parameters.properties) ? parameters.properties : {};
-	const required = new Set(
-		Array.isArray(parameters.required)
-			? parameters.required.filter((key): key is string => typeof key === "string")
-			: [],
+function isSchema(value: unknown): value is Schema {
+	return isRecord(value) || value === true || value === false;
+}
+
+function schemaOf(value: unknown): Schema | undefined {
+	return isRecord(value) ? value : undefined;
+}
+
+function requiredOf(schema: Schema): ReadonlySet<string> {
+	return new Set(
+		Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === "string") : [],
 	);
-	const patterns = isRecord(parameters.patternProperties)
-		? Object.keys(parameters.patternProperties).flatMap((pattern) => {
-				try {
-					return [new RegExp(pattern)];
-				} catch {
-					return [];
-				}
-			})
-		: [];
-	return { properties, required, patterns, closed: parameters.additionalProperties === false };
+}
+
+/** The names an object schema declares, or undefined where it is not an object shape at all. */
+function acceptedOf(schema: Schema): Accepted | undefined {
+	if (schema.type !== "object" && !isRecord(schema.properties)) return undefined;
+	return {
+		names: Object.keys(isRecord(schema.properties) ? schema.properties : {}),
+		required: requiredOf(schema),
+		patterns: isRecord(schema.patternProperties) && Object.keys(schema.patternProperties).length > 0,
+	};
+}
+
+/** Resolves a local `$ref` (`#/definitions/x` or `#/$defs/x`) against the document's root. */
+function resolve(schema: Schema, root: Schema): Schema {
+	const reference = schema.$ref;
+	if (typeof reference !== "string" || !reference.startsWith("#/")) return schema;
+	let node: unknown = root;
+	for (const segment of reference.slice(2).split("/")) {
+		if (!isRecord(node)) return schema;
+		node = node[segment.replaceAll("~1", "/").replaceAll("~0", "~")];
+	}
+	return isRecord(node) ? node : schema;
+}
+
+/** The union's object variants, if this is a union of object shapes. */
+function unionVariants(schema: Schema): Schema[] | undefined {
+	const variants = schema.anyOf ?? schema.oneOf;
+	if (!Array.isArray(variants)) return undefined;
+	const objects = variants.flatMap((variant) => {
+		const resolved = schemaOf(variant);
+		return resolved !== undefined && acceptedOf(resolved) !== undefined ? [resolved] : [];
+	});
+	return objects.length === 0 ? undefined : objects;
 }
 
 /**
- * Throws when `args` names an argument the tool's schema does not declare, with the accepted names and, for a name
- * that looks like a typo or an abbreviation, the closest accepted one. Returns otherwise; never touches `args`.
+ * Throws when `args` names an argument its schema does not declare, anywhere in the tree, with the accepted names
+ * and, for a name that looks like a typo or an abbreviation, the closest accepted one. Returns otherwise; never
+ * touches `args`.
  */
 export function assertArgumentNames(tool: string, parameters: unknown, args: unknown): void {
-	const shape = shapeOf(parameters);
-	if (shape === undefined || !shape.closed || !isRecord(args)) return;
-	const accepted = Object.keys(shape.properties);
-	const unknown = Object.keys(args).filter(
-		(key) => !Object.hasOwn(shape.properties, key) && !shape.patterns.some((pattern) => pattern.test(key)),
-	);
-	if (unknown.length === 0) return;
-	const names = unknown.map((name) => named(name, accepted)).join(", ");
-	const takes =
-		accepted.length > 0
-			? `The tool takes: ${accepted.map((key) => (shape.required.has(key) ? `${key} (required)` : key)).join(", ")}.`
-			: shape.patterns.length > 0
-				? "The tool accepts only names matching its declared patterns."
-				: "The tool takes no arguments.";
-	throw new Error(`${tool}: unknown ${unknown.length === 1 ? "argument" : "arguments"} ${names}. ${takes}`);
+	const root = schemaOf(parameters);
+	if (root === undefined || !isRecord(args)) return;
+	const violations: Violation[] = [];
+	walk(root, args, [], root, 0, new Set(), violations);
+	if (violations.length === 0) return;
+	throw new Error(describe(tool, violations));
 }
 
-/** One name as the model wrote it, with the accepted name it most looks like. */
-function named(name: string, accepted: readonly string[]): string {
-	const close = closestName(name, accepted);
-	return close === undefined ? `\`${name}\`` : `\`${name}\` (did you mean \`${close}\`?)`;
+/** Collects the undeclared names under `value`, following the schemas that apply to it. */
+function walk(
+	schemaValue: unknown,
+	value: unknown,
+	parent: readonly string[],
+	root: Schema,
+	depth: number,
+	seen: ReadonlySet<Schema>,
+	violations: Violation[],
+): void {
+	if (depth > MAX_DEPTH || !isSchema(schemaValue)) return;
+	const schema = resolve(schemaOf(schemaValue) ?? {}, root);
+	if (seen.has(schema)) return;
+	const variants = unionVariants(schema);
+	if (variants !== undefined) {
+		walkUnion(variants, value, parent, root, depth, new Set([...seen, schema]), violations);
+		return;
+	}
+	const properties = isRecord(schema.properties) ? schema.properties : {};
+	const patterns = patternsOf(schema);
+	if (Array.isArray(value)) {
+		walkItems(schema.items, value, parent, root, depth, seen, violations);
+		return;
+	}
+	if (!isRecord(value)) return;
+	const accepted = acceptedOf(schema);
+	const additional = schema.additionalProperties;
+	for (const [name, child] of Object.entries(value)) {
+		const declared = Object.hasOwn(properties, name) ? properties[name] : undefined;
+		const pattern = declared === undefined ? patterns.find((entry) => entry.pattern.test(name)) : undefined;
+		if (declared !== undefined) walk(declared, child, [...parent, name], root, depth + 1, seen, violations);
+		else if (pattern !== undefined) walk(pattern.schema, child, [...parent, name], root, depth + 1, seen, violations);
+		else if (additional === false && accepted !== undefined)
+			violations.push({
+				parent,
+				name,
+				accepted: { names: accepted.names, required: accepted.required, patterns: accepted.patterns },
+			});
+		else if (isRecord(additional)) walk(additional, child, [...parent, name], root, depth + 1, seen, violations);
+	}
+}
+
+/** An array: each element against the item schema, at its own path (`edits[0]`). */
+function walkItems(
+	items: unknown,
+	value: readonly unknown[],
+	parent: readonly string[],
+	root: Schema,
+	depth: number,
+	seen: ReadonlySet<Schema>,
+	violations: Violation[],
+): void {
+	for (const [index, child] of value.entries()) {
+		const schema = Array.isArray(items) ? items[index] : items;
+		walk(schema, child, indexed(parent, index), root, depth + 1, seen, violations);
+	}
+}
+
+/**
+ * A union of object shapes: a name is undeclared only where every variant rejects it, and the message then names
+ * the shapes rather than one flat list, because no single list describes them.
+ */
+function walkUnion(
+	variants: readonly Schema[],
+	value: unknown,
+	parent: readonly string[],
+	root: Schema,
+	depth: number,
+	seen: ReadonlySet<Schema>,
+	violations: Violation[],
+): void {
+	if (!isRecord(value)) return;
+	const rejected = variants.map((variant) => {
+		const found: Violation[] = [];
+		walk(variant, value, parent, root, depth + 1, seen, found);
+		return new Set(found.map((violation) => violation.name));
+	});
+	const first = rejected[0];
+	if (first === undefined) return;
+	const everywhere = [...first.keys()].filter((name) => rejected.every((names) => names.has(name)));
+	if (everywhere.length === 0) return;
+	const shapes = variants.flatMap((variant) => {
+		const accepted = acceptedOf(variant);
+		return accepted === undefined ? [] : [accepted];
+	});
+	const names = [...new Set(shapes.flatMap((shape) => shape.names))];
+	for (const name of everywhere) {
+		violations.push({ parent, name, accepted: { names, required: new Set(), patterns: false, variants: shapes } });
+	}
+}
+
+function patternsOf(schema: Schema): { pattern: RegExp; schema: unknown }[] {
+	if (!isRecord(schema.patternProperties)) return [];
+	return Object.entries(schema.patternProperties).flatMap(([pattern, value]) => {
+		try {
+			return [{ pattern: new RegExp(pattern), schema: value }];
+		} catch {
+			return [];
+		}
+	});
+}
+
+/** `parent[i]`: the path of an array element. */
+function indexed(parent: readonly string[], index: number): string[] {
+	if (parent.length === 0) return [`[${index}]`];
+	return [...parent.slice(0, -1), `${parent.at(-1) ?? ""}[${index}]`];
+}
+
+/** The message the model reads: the undeclared names, the accepted ones, and the closest match. */
+function describe(tool: string, violations: readonly Violation[]): string {
+	// Names at different objects cannot share one "takes" sentence: one line each.
+	const first = violations[0];
+	if (first === undefined) return `${tool}: unknown argument`;
+	const parents = new Set(violations.map((violation) => violation.parent.join(".")));
+	if (parents.size > 1) return violations.map((violation) => `${tool}: ${sentence(violation)}`).join("\n");
+	const names = violations.map((violation) => named(violation)).join(", ");
+	const head =
+		first.parent.length === 0
+			? `${tool}: unknown ${violations.length === 1 ? "argument" : "arguments"} ${names}.`
+			: `${tool}: unknown argument ${names}.`;
+	return `${head} ${takes(first.parent, first.accepted)}`;
+}
+
+/** One undeclared name, with the full path and the accepted name it looks like. */
+function named(violation: Violation): string {
+	const path = [...violation.parent, violation.name].join(".");
+	const close = closestName(violation.name, violation.accepted.names);
+	if (close === undefined) return `\`${path}\``;
+	const suggestion = [...violation.parent, close].join(".");
+	return `\`${path}\` (did you mean \`${suggestion}\`?)`;
+}
+
+/** What the object at `parent` accepts. */
+function takes(parent: readonly string[], accepted: Accepted): string {
+	const head = parent.length === 0 ? "The tool" : `\`${parent.join(".")}\``;
+	if (accepted.variants !== undefined) {
+		const shapes = accepted.variants.map((shape) => `{${nameList(shape)}}`).join(" or ");
+		return `${head} takes one of: ${shapes}.`;
+	}
+	if (accepted.names.length === 0 && accepted.patterns)
+		return `${head} accepts only names matching its declared patterns.`;
+	if (accepted.names.length === 0) return `${head} takes no arguments.`;
+	return `${head} takes: ${nameList(accepted)}.`;
+}
+
+/** `rows (required), cols`: the names, marking the required ones. */
+function nameList(shape: Accepted): string {
+	return shape.names.map((name) => (shape.required.has(name) ? `${name} (required)` : name)).join(", ");
+}
+
+/** One undeclared name at an object of its own, for the per-line form. */
+function sentence(violation: Violation): string {
+	return `unknown argument ${named(violation)}. ${takes(violation.parent, violation.accepted)}`;
 }
 
 /** The accepted name an undeclared one looks like: a typo, a different case or separator, or an abbreviation. */

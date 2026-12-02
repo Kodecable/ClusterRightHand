@@ -182,7 +182,11 @@ takes: targets (required), cmd, argv, …". Every cluster tool checks this in `p
 (`server/src/tools/arguments.ts`), which the Harness runs before it validates the call: its message is the
 call's `invalid_arguments` diagnostic, replacing the schema engine's own wording (`command: schema is
 false`, `root: must not have additional properties`), which never names either the offending argument's
-role or the accepted ones. Types, ranges and free-form objects stay the Harness's and the schema's.
+role or the accepted ones. The check walks the whole argument tree: a nested object (`size.col`), an array
+element (`edits[0].newText`) and a union of object shapes (`source.patj`, where `source` takes
+`{node, path}` or `{library, path}`) each report the names that shape accepts, and a union reports a
+name only where every variant rejects it. Types, ranges, free-form objects and open shapes stay the
+Harness's and the schema's.
 
 ### Tool categories and shared components
 
