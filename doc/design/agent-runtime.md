@@ -461,11 +461,15 @@ generated title is written only if the session still wants one, in the same stat
 Clearing the title stops generation for good. A failure only leaves the session untitled until the next
 run ends. Subagents are titled with the start of their task and scheduled runs with the schedule's name.
 
-A title is at most 60 characters, counted in Unicode code points, not UTF-16 units
-(`SESSION_TITLE_MAX_CHARS` in `packages/api`). A generated title is cut to that length; a create or
-patch request with a longer one is a 400, and the WebUI's title editor shows a field error and does not
-submit it. Fork suffixes count against the same limit, so the base is shortened rather than the title
-growing past it.
+A title is one line of valid text, at most 60 characters counted in Unicode code points rather than
+UTF-16 units (`SESSION_TITLE_MAX_CHARS` in `packages/api`). Every path that gives a session a title —
+creation, an owner's edit, a generated one, a fork, a subagent and a scheduled run — writes it through
+`writeSessionTitle` (`server/src/sessions/titles.ts`), which fits the text and sets `title_pending`;
+nothing else writes either column. So no row can carry a title the WebUI's title hint would flag, and the
+hint can only ever be about an edit in progress. A create or patch request with a longer title is a 400,
+and the editor shows a field error instead of submitting it. Fork suffixes count against the same limit,
+so the base is shortened rather than the title growing past it. Rows written before the rule (an 80-unit
+subagent title, a schedule name taken as it came) are cut once by migration `0004_session_title_length`.
 
 ## Subagents
 

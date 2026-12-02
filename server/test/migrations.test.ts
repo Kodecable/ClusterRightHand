@@ -3,6 +3,7 @@ import type { Migration } from "kysely/migration";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/storage/db.ts";
 import { migrateToLatest, runMigrations } from "../src/storage/migrate.ts";
+import * as m0004 from "../src/storage/migrations/0004_session_title_length.ts";
 import { type Backend, describeBackends, openTestDb, withDdlLockOn } from "./helpers/db.ts";
 
 // Opening a schema runs the migrator or creates tables under the shared DDL lock; in the full parallel
@@ -367,8 +368,61 @@ describeBackends("initial migration", (backend) => {
 		// The migrator introspects every schema, so a parallel test dropping its schema must not run now.
 		await withDdlLockOn(backend, () => migrateToLatest(db, schema ? { schema } : {}));
 		const rows = await sql<{ name: string }>`select name from kysely_migration order by name`.execute(db);
-		expect(rows.rows).toEqual([{ name: "0001_initial" }, { name: "0002_metrics" }, { name: "0003_node_extras" }]);
+		expect(rows.rows).toEqual([
+			{ name: "0001_initial" },
+			{ name: "0002_metrics" },
+			{ name: "0003_node_extras" },
+			{ name: "0004_session_title_length" },
+		]);
 		expect(await tableNames(backend, db)).toEqual(TABLES);
+	});
+});
+
+describeBackends("session title length repair", (backend) => {
+	let db: Db;
+
+	beforeEach(async () => {
+		db = await openTestDb(backend);
+	});
+
+	afterEach(async () => {
+		await db.destroy();
+	});
+
+	it("cuts titles over the code-point limit and leaves the rest alone", async () => {
+		const org = (await sql<{ id: string }>`select id from orgs limit 1`.execute(db)).rows[0];
+		if (org === undefined) throw new Error("the initial migration seeds no organization");
+		await sql`
+			insert into users (id, org_id, username, display_name, kind, status, created_at)
+			values ('u1', ${org.id}, 'u1', 'U1', 'member', 'active', '2026-01-01T00:00:00Z')
+		`.execute(db);
+		const insert = (id: string, title: string | null) =>
+			sql`
+				insert into sessions (
+					id, org_id, owner_user_id, conversation_id, title, model, status, created_at, updated_at, root_session_id
+				) values (
+					${id}, ${org.id}, 'u1', ${`conversation-${id}`}, ${title}, '{}', 'active',
+					'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ${id}
+				)
+			`.execute(db);
+		await insert("long", "题".repeat(70));
+		await insert("emoji", "😀".repeat(70));
+		await insert("padded", `${"x".repeat(59)} tail`);
+		await insert("exact", "x".repeat(60));
+		await insert("none", null);
+
+		await m0004.up(db as unknown as Kysely<unknown>);
+
+		const titles = new Map(
+			(await db.selectFrom("sessions").select(["id", "title"]).execute()).map((row) => [row.id, row.title]),
+		);
+		// Code points, not UTF-16 units: an astral character is one.
+		expect(titles.get("long")).toBe("题".repeat(60));
+		expect(titles.get("emoji")).toBe("😀".repeat(60));
+		// The cut lands on a space, which is dropped; a title at the limit is untouched.
+		expect(titles.get("padded")).toBe("x".repeat(59));
+		expect(titles.get("exact")).toBe("x".repeat(60));
+		expect(titles.get("none")).toBeNull();
 	});
 });
 

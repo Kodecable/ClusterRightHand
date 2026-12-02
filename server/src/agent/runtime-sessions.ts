@@ -20,7 +20,7 @@ import { ruleRefs } from "../policy/refs.ts";
 import type { Rule, RulePreset } from "../policy/rules.ts";
 import { createRootRuleSet, deleteRuleSet, getRuleSet, setRulePreset } from "../policy/store.ts";
 import { type SessionRow, sessionChain, sessionDescendants } from "../sessions/session-chain.ts";
-import { forkedSessionTitle } from "../sessions/titles.ts";
+import { forkedSessionTitle, writeSessionTitle } from "../sessions/titles.ts";
 import { defaultOrgId } from "../storage/org.ts";
 import { parseStoredTodos } from "../todos/todos.ts";
 import { getUserSettings } from "../users/settings.ts";
@@ -131,7 +131,6 @@ export async function createSession(
 	);
 	const id = newId();
 	const now = new Date().toISOString();
-	const title = input.title?.trim() || null;
 	try {
 		const orgId = await defaultOrgId(host.db);
 		await host.db.transaction().execute(async (trx) => {
@@ -144,9 +143,6 @@ export async function createSession(
 					conversation_id: String(conversation.id),
 					parent_session_id: null,
 					root_session_id: id,
-					title,
-					// A user-created root without a title wants one generated at its first run end.
-					title_pending: title === null ? 1 : 0,
 					create_request_id: input.createRequestId ?? null,
 					model: JSON.stringify(model),
 					status: "active",
@@ -163,6 +159,8 @@ export async function createSession(
 					state_changed_at: now,
 				})
 				.execute();
+			// A user-created root without a title wants one generated at its first run end.
+			await writeSessionTitle(trx, id, input.title ?? null);
 			await createRootRuleSet(trx, orgId, { type: "session", id }, input.rulePreset);
 		});
 	} catch (err) {
@@ -354,9 +352,6 @@ export async function forkSession(
 					forked_from_entry_id: input.entryId,
 					root_session_id: id,
 					schedule_id: null,
-					title,
-					// The title is settled when the row is written; the fork never generates one.
-					title_pending: 0,
 					create_request_id: requestId,
 					model: JSON.stringify(model),
 					status: "active",
@@ -397,6 +392,8 @@ export async function forkSession(
 			// (doc/design/access-control.md "Rule chain"). A scheduled run's root is an ordinary session too.
 			const rootId = (await sessionChain(trx, sourceId)).at(-1);
 			const copiedRules = rootId === undefined ? undefined : await getRuleSet(trx, { type: "session", id: rootId });
+			// The title is settled when the row is written; the fork never generates one.
+			await writeSessionTitle(trx, id, title);
 			if (copiedRules?.rulePreset == null) throw new UserError("the source session has no rule set to copy");
 			await createRootRuleSet(trx, orgId, { type: "session", id }, copiedRules.rulePreset, copiedRules.rules);
 		});
@@ -611,9 +608,6 @@ export async function createScheduledSession(
 					parent_session_id: null,
 					root_session_id: input.id,
 					schedule_id: input.scheduleId,
-					title: input.title.trim() || "Scheduled run",
-					// A scheduled run's title is its schedule's name; it never generates one.
-					title_pending: 0,
 					model: JSON.stringify(model),
 					status: "active",
 					created_at: now,
@@ -628,6 +622,8 @@ export async function createScheduledSession(
 					state_changed_at: now,
 				})
 				.execute();
+			// A scheduled run's title is its schedule's name; it never generates one.
+			await writeSessionTitle(trx, input.id, input.title.trim() || "Scheduled run");
 			// The run gets its own root rule set, copied from the schedule as it is now: the schedule is a template,
 			// never a level of this session's chain (doc/design/scheduling.md "Rules and quotas").
 			await createRootRuleSet(trx, orgId, { type: "session", id: input.id }, input.rulePreset, input.rules ?? []);
@@ -755,7 +751,6 @@ export async function configure(
 			: (await getRuleSet(host.db, { type: "session", id: sessionId }))?.rulePreset;
 	const ref = { type: "session" as const, id: sessionId };
 	const restoreRow = {
-		...(change.title === undefined ? {} : { title: row.title, title_pending: row.title_pending }),
 		...(model ? { model: row.model } : {}),
 		...(change.budgetRemaining === undefined ? {} : { quota_tokens: row.quota_tokens }),
 		...(disabledExtensions === undefined ? {} : { disabled_extensions: row.disabled_extensions }),
@@ -771,8 +766,6 @@ export async function configure(
 		await trx
 			.updateTable("sessions")
 			.set({
-				// Any manual title ends generation, a blank one included: null shows the default name and stays.
-				...(change.title === undefined ? {} : { title: change.title.trim() || null, title_pending: 0 }),
 				...(model ? { model: JSON.stringify(model) } : {}),
 				...(disabledExtensions === undefined
 					? {}
@@ -781,6 +774,8 @@ export async function configure(
 			})
 			.where("id", "=", sessionId)
 			.execute();
+		// Any manual title ends generation, a blank one included: null shows the default name and stays.
+		if (change.title !== undefined) await writeSessionTitle(trx, sessionId, change.title, { pending: false });
 		if (change.rulePreset !== undefined) await setRulePreset(trx, ref, change.rulePreset);
 	});
 	if (model) {
@@ -798,6 +793,12 @@ export async function configure(
 			try {
 				await host.db.transaction().execute(async (trx) => {
 					await trx.updateTable("sessions").set(restoreRow).where("id", "=", sessionId).execute();
+					if (change.title !== undefined) {
+						await writeSessionTitle(trx, sessionId, row.title, {
+							pending: row.title_pending === 1,
+							updatedAt: row.updated_at,
+						});
+					}
 					if (previousPreset) await setRulePreset(trx, ref, previousPreset);
 				});
 			} catch (restoreError) {

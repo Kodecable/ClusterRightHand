@@ -17,6 +17,7 @@ import type { SubagentJobRun } from "../jobs/types.ts";
 import type { RuleSet } from "../policy/rules.ts";
 import { createRuleSet } from "../policy/store.ts";
 import { MAX_SESSION_TREE_DEPTH, sessionAncestors } from "../sessions/session-chain.ts";
+import { writeSessionTitle } from "../sessions/titles.ts";
 import { NotFoundError, UserError } from "../util/errors.ts";
 import { derivedId } from "../util/id.ts";
 import { subagentRequestsBlock, syncSessionExtensions } from "./extension.ts";
@@ -225,9 +226,6 @@ export async function createSubagent(
 				parent_session_id: parent.id,
 				root_session_id: parent.root_session_id,
 				disabled_extensions: disabledExtensions.length === 0 ? null : JSON.stringify(disabledExtensions),
-				title: input.task.slice(0, 80),
-				// A child's title is the start of its task; it never generates one.
-				title_pending: 0,
 				model: JSON.stringify(model),
 				status: "active",
 				created_at: now,
@@ -241,6 +239,8 @@ export async function createSubagent(
 				state_changed_at: now,
 			})
 			.execute();
+		// A child's title is the start of its task; it never generates one.
+		await writeSessionTitle(trx, childId, input.task);
 		await createRuleSet(trx, parent.org_id, { type: "session", id: childId }, input.rules);
 	});
 	host.sessionCaches.rememberSubagentParent(parent.id);

@@ -1,3 +1,4 @@
+import { SESSION_TITLE_MAX_CHARS } from "@crh/api";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,7 +25,13 @@ interface FakeConversation {
  * A RuntimeHost with a fake Harness: createScheduledSession only needs conversations to exist and to be
  * abortable, and the test has to observe which one is aborted.
  */
-function fakeHost(db: Db, models: ModelConfig, conversations: FakeConversation[]): RuntimeHost {
+function fakeHost(
+	db: Db,
+	models: ModelConfig,
+	conversations: FakeConversation[],
+	options: { releaseAfter?: number } = {},
+): RuntimeHost {
+	const releaseAfter = options.releaseAfter ?? 2;
 	let created = 0;
 	let releaseBoth!: () => void;
 	const bothCreated = new Promise<void>((resolve) => {
@@ -36,7 +43,7 @@ function fakeHost(db: Db, models: ModelConfig, conversations: FakeConversation[]
 			conversations.push(conversation);
 			// Both calls must have passed the getSession check before either transaction runs, so the insert
 			// conflict is what the test exercises rather than an earlier return.
-			if (++created === 2) releaseBoth();
+			if (++created >= releaseAfter) releaseBoth();
 			await bothCreated;
 			return conversation;
 		},
@@ -84,6 +91,21 @@ describeBackends("createScheduledSession", (backend) => {
 
 	afterEach(async () => {
 		await db.destroy();
+	});
+
+	it("keeps the run's title within the stored limit", async () => {
+		const conversations: FakeConversation[] = [];
+		const host = fakeHost(db, models, conversations, { releaseAfter: 1 });
+		const session = await createScheduledSession(host, owner, {
+			id: "scheduled-run-title",
+			title: "名".repeat(SESSION_TITLE_MAX_CHARS + 10),
+			model: model(),
+			budgetRemaining: null,
+			scheduleId,
+			rulePreset: "yolo",
+			rules: [],
+		});
+		expect(session.title).toBe("名".repeat(SESSION_TITLE_MAX_CHARS));
 	});
 
 	it("returns one session when two concurrent calls build the same derived id", async () => {

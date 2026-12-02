@@ -1,7 +1,7 @@
-import { SESSION_TITLE_MAX_CHARS } from "@crh/api";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { SubmissionId } from "@earendil-works/pi-durable";
+import { writeSessionTitle } from "../sessions/titles.ts";
 import { streamSimpleWithTimeouts } from "./llm-timeout.ts";
 import { DEFAULT_TITLE_PROMPT, TITLE_PROTOCOL } from "./model-presets.ts";
 import type { ModelRef } from "./models.ts";
@@ -78,7 +78,8 @@ function stripOnce(value: string): string {
 
 /**
  * The title a model answer carries: its first non-empty line, with surrounding quotes/brackets, leading quote
- * marks and trailing punctuation removed, then cut to 60 code points. Undefined when nothing is left.
+ * marks and trailing punctuation removed. Undefined when nothing is left; the length and one-line form belong to
+ * the write, not here (`writeSessionTitle`).
  */
 export function sanitizeTitle(answer: string): string | undefined {
 	const line = answer
@@ -91,8 +92,7 @@ export function sanitizeTitle(answer: string): string | undefined {
 		previous = title;
 		title = stripOnce(title);
 	}
-	const cut = Array.from(title).slice(0, SESSION_TITLE_MAX_CHARS).join("").trim();
-	return cut === "" ? undefined : cut;
+	return title === "" ? undefined : title;
 }
 
 /**
@@ -240,15 +240,8 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 		return;
 	}
 
-	const now = new Date().toISOString();
 	// One conditional UPDATE: the `title_pending` check and the write are atomic without a transaction.
-	const result = await host.db
-		.updateTable("sessions")
-		.set({ title, title_pending: 0, updated_at: now })
-		.where("id", "=", sessionId)
-		.where("title_pending", "=", 1)
-		.executeTakeFirst();
-	const written = result.numUpdatedRows > 0n;
+	const written = await writeSessionTitle(host.db, sessionId, title, { onlyIfPending: true });
 	// A manual rename during the generation cleared `title_pending`; its title wins and this one is dropped.
 	if (written) host.sessionList.publishSession(sessionId);
 }

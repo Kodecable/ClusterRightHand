@@ -98,10 +98,9 @@ describe("sanitizeTitle", () => {
 		expect(sanitizeTitle('""')).toBeUndefined();
 	});
 
-	it("cuts the title to 60 code points", () => {
-		const title = sanitizeTitle("x".repeat(70));
-		expect(title).toBe("x".repeat(60));
-		expect(Array.from(title ?? "")).toHaveLength(60);
+	it("leaves the length to the stored write", () => {
+		// `sanitizeTitle` only strips the answer; the limit belongs to `writeSessionTitle`.
+		expect(sanitizeTitle("x".repeat(70))).toBe("x".repeat(70));
 	});
 });
 
@@ -149,6 +148,15 @@ it("generates after the first run and not again after", async () => {
 	expect(await sessionRow(session.id)).toEqual({ title: "Deploy the cluster", title_pending: 0 });
 	expect(faux.getPendingResponseCount()).toBe(1);
 	faux.setResponses([]);
+});
+
+it("fits a long generated title when it is stored", async () => {
+	faux.setResponses([answer("An answer"), answer("😀".repeat(70))]);
+	const session = await runtime.createSession(owner, { model: model(), rulePreset: "yolo" });
+	const submission = await runtime.submit(session.id, owner, "Do something", "title-fit");
+	expect((await waitSubmission(runtime, session.id, submission)).status).toBe("done");
+	await waitTitle(session.id, "😀".repeat(60));
+	expect(await sessionRow(session.id)).toEqual({ title: "😀".repeat(60), title_pending: 0 });
 });
 
 it("lets a manual rename before the run win", async () => {

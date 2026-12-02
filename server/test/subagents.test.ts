@@ -1,3 +1,4 @@
+import { SESSION_TITLE_MAX_CHARS } from "@crh/api";
 import type { TaskSpec } from "@crh/protocol";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage, type ToolRegistration } from "@earendil-works/pi-durable";
@@ -197,6 +198,20 @@ it("runs a subagent in the background and waits for its answer", async () => {
 	expect(children.map((c) => c.id)).toEqual([child.id]);
 	expect(await runtime.isDescendant(parent.id, child.id)).toBe(true);
 	expect(await runtime.isDescendant(child.id, parent.id)).toBe(false);
+});
+
+it("titles a child with the start of its task, within the title limit", async () => {
+	const parent = await runtime.createSession(owner, { model: model(), rulePreset: "yolo" });
+	const task = `在 web-1 上检查磁盘占用并报告结果，不要修改文件。${"很长的任务描述。".repeat(20)}`;
+	const child = await runtime.createSubagent(parent.id, {
+		callKey: "title-limit",
+		task,
+		rules: { default: "inherit", rules: [] } as never,
+		quota: null,
+	});
+	const row = await db.selectFrom("sessions").select("title").where("id", "=", child.id).executeTakeFirstOrThrow();
+	expect(Array.from(row.title ?? "")).toHaveLength(SESSION_TITLE_MAX_CHARS);
+	expect(row.title).toBe(Array.from(task).slice(0, SESSION_TITLE_MAX_CHARS).join(""));
 });
 
 it("nests at most two levels below a root session", async () => {

@@ -234,7 +234,9 @@ behaves the same on every page:
 - **`displaySessionTitle`** is the one session title: the stored title, or **New Session** for a null,
   empty or whitespace-only one. Lists, breadcrumbs, decision cards and the channel cards all use it.
   Titles are at most 60 code points (`SESSION_TITLE_MAX_CHARS`); the title editor shows a field error
-  for a longer one and does not send it, rather than letting the server's 400 be the only feedback.
+  for a longer one and does not send it, rather than letting the server's 400 be the only feedback. The
+  server fits every stored title to the same limit, so that error is always about an edit in progress,
+  never about a row that was written for the user.
 - **`CodeFrame`** is the one code-block frame: a bordered rounded block with an optional header bar
   (title, optional meta such as a byte count, and actions such as copy), a transparent scrollable body
   and an optional footer bar. **`CodeText`** is the collapsible output variant: its label is the header
