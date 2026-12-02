@@ -62,6 +62,47 @@ export function ConfirmDialog({
 }
 
 /**
+ * A dialog whose body owns its action row (doc/design/webui.md "Session tools"): the frame, the header and the
+ * clipped rounded popup are shared, while everything below the header is the caller's — one panel with its own
+ * footer, or a tab strip over such panels. Unlike `FormDialog` it adds neither a form nor a footer, so a panel
+ * keeps its own submit and error line.
+ */
+export function PanelDialog({
+	open,
+	onOpenChange,
+	title,
+	description,
+	testId,
+	className,
+	children,
+}: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	title: ReactNode;
+	description?: ReactNode;
+	testId?: string;
+	className?: string;
+	children: ReactNode;
+}) {
+	return (
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent
+				data-slot="panel-dialog"
+				className={cn("flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0", className)}
+				data-testid={testId}
+				showCloseButton={false}
+			>
+				<DialogHeader className="border-b p-4">
+					<DialogTitle>{title}</DialogTitle>
+					{description !== undefined && <DialogDescription>{description}</DialogDescription>}
+				</DialogHeader>
+				{children}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/**
  * A dialog that wraps a form: title, description, fields, an error line and
  * the cancel/submit footer. The header and footer stay fixed while the fields
  * scroll in their own body, inside the popup's clipped rounded frame. The

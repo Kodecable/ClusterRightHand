@@ -446,7 +446,9 @@ from the next request.
   administrator): node, the program's title, user, state, creating session, associated sessions and
   age. A privileged terminal carries the shared **Privileged** mark beside its title; there is no
   privileged or viewers column. **New terminal** picks an active crha node with the shared
-  `EntityPicker` (SSH nodes have no terminals), a command, the privileged mode and a size.
+  `EntityPicker` (SSH nodes have no terminals), a command, the privileged mode and a size. That
+  creation panel is shared with the session tools column, whose Terminal dialog shows it as its
+  **New** tab beside an **Attach** tab over the existing terminals.
 - `/terminals/:id` attaches with xterm.js, bundled with the WebUI. The heading is the program's title;
   without one it is the command line, the argv joined with spaces, or the localized "Terminal" for
   an empty argv. The browser tab and the top bar show `<heading> · <node>`. One small grey meta line

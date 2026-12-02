@@ -51,6 +51,15 @@ async function openTools(page: Page) {
 	await expect(page.getByTestId("session-tools-dock")).toBeVisible();
 }
 
+/** The launcher's Terminal button, then one of the dialog's plain tabs. */
+async function openTerminalDialog(page: Page, tab: "new" | "open") {
+	await page.getByTestId("session-tools-launcher-terminal").click();
+	const dialog = page.getByTestId("terminal-dialog");
+	await expect(dialog).toBeVisible();
+	await page.getByTestId(`terminal-dialog-tab-${tab}`).click();
+	return dialog;
+}
+
 test("the tools column opens beside the session and folds the navigation", async ({ page }) => {
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await openSessionPage(page);
@@ -73,7 +82,7 @@ test("the dock keeps its tabs and open state across a page switch", async ({ pag
 	await openTools(page);
 
 	await page.getByTestId("session-tools-launcher-files").click();
-	const dialog = page.getByTestId("node-files-dialog");
+	const dialog = page.getByTestId("files-dialog");
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("combobox", { name: "Node" }).click();
 	await page.getByRole("option", { name: /worker-01/ }).click();
@@ -171,7 +180,7 @@ test("a node's files open in a tab next to the session", async ({ page }) => {
 	await openTools(page);
 
 	await page.getByTestId("session-tools-launcher-files").click();
-	const dialog = page.getByTestId("node-files-dialog");
+	const dialog = page.getByTestId("files-dialog");
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("combobox", { name: "Node" }).click();
 	await page.getByRole("option", { name: /worker-01/ }).click();
@@ -191,9 +200,7 @@ test("a terminal opens in a tab, attaches, and is linked to the session", async 
 	await mockAttach(page);
 	await openTools(page);
 
-	await page.getByTestId("session-tools-launcher-open-terminal").click();
-	const dialog = page.getByTestId("open-terminal-dialog");
-	await expect(dialog).toBeVisible();
+	const dialog = await openTerminalDialog(page, "open");
 	// The dialog is the shared entity picker: search, then pick the terminal it found.
 	await dialog.getByRole("combobox", { name: "Terminal" }).click();
 	await page.getByRole("option", { name: /build log/ }).click();
@@ -231,8 +238,7 @@ test("opening a terminal that already has a tab jumps to that tab", async ({ pag
 
 	const open = async (title: RegExp) => {
 		await page.getByTestId("session-tools-new-tab").click();
-		await page.getByTestId("session-tools-launcher-open-terminal").click();
-		const dialog = page.getByTestId("open-terminal-dialog");
+		const dialog = await openTerminalDialog(page, "open");
 		await dialog.getByRole("combobox", { name: "Terminal" }).click();
 		await page.getByRole("option", { name: title }).click();
 		await dialog.getByRole("button", { name: "Open" }).click();
@@ -268,8 +274,7 @@ test("a terminal's signature wait is decided inside the column", async ({ page }
 	});
 	await openTools(page);
 
-	await page.getByTestId("session-tools-launcher-open-terminal").click();
-	const dialog = page.getByTestId("open-terminal-dialog");
+	const dialog = await openTerminalDialog(page, "open");
 	await dialog.getByRole("combobox", { name: "Terminal" }).click();
 	await page.getByRole("option").first().click();
 	await dialog.getByRole("button", { name: "Open" }).click();
@@ -287,11 +292,10 @@ test("a new terminal from the dock opens in a tab", async ({ page }) => {
 	await mockAttach(page);
 	await openTools(page);
 
-	await page.getByTestId("session-tools-launcher-new-terminal").click();
-	const dialog = page.getByTestId("new-terminal-dialog");
+	const dialog = await openTerminalDialog(page, "new");
 	await dialog.getByRole("combobox", { name: "Node" }).click();
 	await page.getByRole("option", { name: /worker-01/ }).click();
-	await dialog.getByRole("button", { name: "Open terminal" }).click();
+	await dialog.getByRole("button", { name: "Create" }).click();
 
 	// Unlike the terminals page, the dock does not navigate away: the new terminal opens in its tab.
 	await expect(page.getByTestId("session-tools-dock").getByTestId("terminal-screen")).toBeVisible();

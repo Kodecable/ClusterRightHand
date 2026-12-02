@@ -328,7 +328,7 @@ msgstr "必须填写 Base URL。"
 msgid "A built-in extension ships with crhs and is always ready. You can disable it, change whether its tools are listed directly, its availability and its grants."
 msgstr "内置扩展随 crhs 提供，始终可用。你可以停用它，或修改是否直接列出其工具、可用范围和授权。"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "A command has at most {MAX_ARGV} arguments."
 msgstr "命令最多包含 {MAX_ARGV} 个参数。"
 
@@ -942,6 +942,10 @@ msgstr "至少 50 分钟，且不短于第 1 级。默认：{0}。"
 msgid "At least 8 characters."
 msgstr "至少 8 个字符。"
 
+#: src/features/session-tools/terminal-dialog.tsx
+msgid "Attach"
+msgstr "接入"
+
 #: src/features/sessions/attachments.tsx
 msgid "Attach files"
 msgstr "添加文件"
@@ -1153,8 +1157,10 @@ msgstr "缓存"
 #: src/features/nodes/ssh-wizard.tsx
 #: src/features/nodes/upgrade-crha-dialog.tsx
 #: src/features/schedules/create-schedule-dialog.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
 #: src/features/settings/model-dialog.tsx
 #: src/features/settings/model-discovery-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/tokens/rules-dialog.tsx
 msgid "Cancel"
 msgstr "取消"
@@ -1309,7 +1315,7 @@ msgstr "选择一个节点组"
 msgid "Choose a node or node group"
 msgstr "选择一个节点或节点组"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Choose a node."
 msgstr "请选择一个节点。"
 
@@ -1488,13 +1494,13 @@ msgstr "收起子 Agent 的后台任务"
 msgid "Collect host metrics"
 msgstr "采集主机指标"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Columns"
 msgstr "列数"
 
 #: src/features/authorizations/pages.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Command"
 msgstr "命令"
 
@@ -1730,6 +1736,7 @@ msgid "CPU usage"
 msgstr "CPU 使用率"
 
 #: src/features/nodes/ssh-wizard.tsx
+#: src/features/session-tools/terminal-dialog.tsx
 msgid "Create"
 msgstr "创建"
 
@@ -1884,7 +1891,7 @@ msgstr "解码速度：{0} tok/s"
 
 #: src/components/decision/evaluation.tsx
 #: src/features/channels/chat-accounts-section.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Default"
 msgstr "默认"
 
@@ -2188,7 +2195,7 @@ msgstr "下载 {name}"
 msgid "Drag the slider or scroll to zoom inside the loaded range."
 msgstr "拖动滑块或滚动以在已加载范围内缩放。"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "e.g. top -d 5"
 msgstr "例如 top -d 5"
 
@@ -2415,7 +2422,7 @@ msgstr "请输入源，例如 https://crh.example.com。"
 msgid "Enter at least 1 token, or leave it empty for unlimited."
 msgstr "至少输入 1 个 token，或留空表示不限。"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Enter whole numbers from 1 to {MAX_DIMENSION}."
 msgstr "请输入 1 到 {MAX_DIMENSION} 之间的整数。"
@@ -2610,6 +2617,8 @@ msgstr "文件数量限额：{filesPercent}（{filesUsed}/{filesLimit}）"
 #: src/features/library/library-section.tsx
 #: src/features/library/limits-dialog.tsx
 #: src/features/nodes/pages.tsx
+#: src/features/session-tools/files-dialog.tsx
+#: src/features/session-tools/launcher.tsx
 msgid "Files"
 msgstr "文件"
 
@@ -2729,7 +2738,7 @@ msgstr "生成信任配置"
 msgid "Generating…"
 msgstr "正在生成…"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Give both rows and columns, or neither."
 msgstr "请同时填写行数和列数，或两者都留空。"
 
@@ -3077,7 +3086,7 @@ msgstr "最后在线"
 msgid "Last used"
 msgstr "最后使用"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Leave empty for the login shell. Arguments are split like a shell line; quotes group words."
 msgstr "留空则运行登录 shell。参数按 shell 命令行拆分；引号用于组合词语。"
 
@@ -3537,6 +3546,10 @@ msgstr "永不过期"
 msgid "Never run"
 msgstr "从未运行"
 
+#: src/features/session-tools/terminal-dialog.tsx
+msgid "New"
+msgstr "新建"
+
 #: src/features/channels/channel-dialog.tsx
 #: src/features/channels/channels-page.tsx
 msgid "New channel"
@@ -3617,7 +3630,6 @@ msgstr "新建 SSH 节点"
 msgid "New tab"
 msgstr "新建标签页"
 
-#: src/features/session-tools/launcher.tsx
 #: src/features/terminals/new-terminal-dialog.tsx
 #: src/features/terminals/pages.tsx
 msgid "New terminal"
@@ -3902,8 +3914,12 @@ msgid "No terminals yet"
 msgstr "还没有终端"
 
 #: src/features/session-tools/open-terminal-dialog.tsx
-msgid "No terminals yet. New terminal opens one."
-msgstr "还没有终端。可点“新建终端”打开一个。"
+#~ msgid "No terminals yet. New terminal opens one."
+#~ msgstr "还没有终端。可点“新建终端”打开一个。"
+
+#: src/features/session-tools/open-terminal-panel.tsx
+msgid "No terminals yet. The New tab opens one."
+msgstr "还没有终端。「新建」标签页可以创建一个。"
 
 #: src/features/schedules/schedule-form.tsx
 msgid "No upcoming runs"
@@ -3925,11 +3941,11 @@ msgstr "还没有用户"
 #: src/components/task-facts.tsx
 #: src/features/node-groups/pages.tsx
 #: src/features/nodes/access-grants.tsx
-#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/files-dialog.tsx
 #: src/features/tasks/pages.tsx
 #: src/features/tasks/task-columns.tsx
 #: src/features/tasks/task-group-result.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Node"
 msgstr "节点"
@@ -3939,8 +3955,8 @@ msgid "Node access"
 msgstr "节点访问权限"
 
 #: src/features/session-tools/launcher.tsx
-msgid "Node files"
-msgstr "节点文件"
+#~ msgid "Node files"
+#~ msgstr "节点文件"
 
 #: src/components/entity-picker/entity-picker.tsx
 #: src/features/nodes/access-grants.tsx
@@ -4222,8 +4238,8 @@ msgstr "此节点只记录了可达性。主机指标不可用：采集可能已
 msgid "Only targets without an existing grant are listed."
 msgstr "只列出尚未授权的目标。"
 
-#: src/features/session-tools/launcher.tsx
-#: src/features/session-tools/open-terminal-dialog.tsx
+#: src/features/session-tools/files-dialog.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
 msgid "Open"
 msgstr "打开"
 
@@ -4269,9 +4285,7 @@ msgstr "在独立页面打开"
 msgid "Open session {0}"
 msgstr "打开会话 {0}"
 
-#: src/features/session-tools/launcher.tsx
-#: src/features/session-tools/open-terminal-dialog.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Open terminal"
 msgstr "打开终端"
 
@@ -4891,7 +4905,7 @@ msgstr "移除共享"
 msgid "Remove stored headers"
 msgstr "移除已存储的请求头"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Remove the empty argument."
 msgstr "请移除空参数。"
 
@@ -5099,7 +5113,7 @@ msgstr "角色"
 msgid "Route"
 msgstr "路由"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Rows"
 msgstr "行数"
@@ -5169,7 +5183,7 @@ msgstr "手动运行"
 msgid "Run history"
 msgstr "运行历史"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Run in the privileged mode"
 msgstr "以特权模式运行"
 
@@ -6027,7 +6041,9 @@ msgid "Technical details"
 msgstr "技术信息"
 
 #: src/components/entity-picker/api.ts
-#: src/features/session-tools/open-terminal-dialog.tsx
+#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
+#: src/features/session-tools/terminal-dialog.tsx
 #: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
 msgid "Terminal"

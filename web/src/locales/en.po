@@ -328,7 +328,7 @@ msgstr "A base URL is required."
 msgid "A built-in extension ships with crhs and is always ready. You can disable it, change whether its tools are listed directly, its availability and its grants."
 msgstr "A built-in extension ships with crhs and is always ready. You can disable it, change whether its tools are listed directly, its availability and its grants."
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "A command has at most {MAX_ARGV} arguments."
 msgstr "A command has at most {MAX_ARGV} arguments."
 
@@ -942,6 +942,10 @@ msgstr "At least 50 minutes, and at least as long as level 1. Default: {0}."
 msgid "At least 8 characters."
 msgstr "At least 8 characters."
 
+#: src/features/session-tools/terminal-dialog.tsx
+msgid "Attach"
+msgstr "Attach"
+
 #: src/features/sessions/attachments.tsx
 msgid "Attach files"
 msgstr "Attach files"
@@ -1153,8 +1157,10 @@ msgstr "Cached"
 #: src/features/nodes/ssh-wizard.tsx
 #: src/features/nodes/upgrade-crha-dialog.tsx
 #: src/features/schedules/create-schedule-dialog.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
 #: src/features/settings/model-dialog.tsx
 #: src/features/settings/model-discovery-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/tokens/rules-dialog.tsx
 msgid "Cancel"
 msgstr "Cancel"
@@ -1309,7 +1315,7 @@ msgstr "Choose a node group"
 msgid "Choose a node or node group"
 msgstr "Choose a node or node group"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Choose a node."
 msgstr "Choose a node."
 
@@ -1488,13 +1494,13 @@ msgstr "Collapse the subagent's jobs"
 msgid "Collect host metrics"
 msgstr "Collect host metrics"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Columns"
 msgstr "Columns"
 
 #: src/features/authorizations/pages.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Command"
 msgstr "Command"
 
@@ -1730,6 +1736,7 @@ msgid "CPU usage"
 msgstr "CPU usage"
 
 #: src/features/nodes/ssh-wizard.tsx
+#: src/features/session-tools/terminal-dialog.tsx
 msgid "Create"
 msgstr "Create"
 
@@ -1884,7 +1891,7 @@ msgstr "Decode speed: {0} tok/s"
 
 #: src/components/decision/evaluation.tsx
 #: src/features/channels/chat-accounts-section.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Default"
 msgstr "Default"
 
@@ -2188,7 +2195,7 @@ msgstr "Download {name}"
 msgid "Drag the slider or scroll to zoom inside the loaded range."
 msgstr "Drag the slider or scroll to zoom inside the loaded range."
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "e.g. top -d 5"
 msgstr "e.g. top -d 5"
 
@@ -2415,7 +2422,7 @@ msgstr "Enter an origin such as https://crh.example.com."
 msgid "Enter at least 1 token, or leave it empty for unlimited."
 msgstr "Enter at least 1 token, or leave it empty for unlimited."
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Enter whole numbers from 1 to {MAX_DIMENSION}."
 msgstr "Enter whole numbers from 1 to {MAX_DIMENSION}."
@@ -2610,6 +2617,8 @@ msgstr "File count limit: {filesPercent} ({filesUsed}/{filesLimit})"
 #: src/features/library/library-section.tsx
 #: src/features/library/limits-dialog.tsx
 #: src/features/nodes/pages.tsx
+#: src/features/session-tools/files-dialog.tsx
+#: src/features/session-tools/launcher.tsx
 msgid "Files"
 msgstr "Files"
 
@@ -2729,7 +2738,7 @@ msgstr "Generate trust config"
 msgid "Generating…"
 msgstr "Generating…"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Give both rows and columns, or neither."
 msgstr "Give both rows and columns, or neither."
 
@@ -3077,7 +3086,7 @@ msgstr "Last seen"
 msgid "Last used"
 msgstr "Last used"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Leave empty for the login shell. Arguments are split like a shell line; quotes group words."
 msgstr "Leave empty for the login shell. Arguments are split like a shell line; quotes group words."
 
@@ -3537,6 +3546,10 @@ msgstr "Never"
 msgid "Never run"
 msgstr "Never run"
 
+#: src/features/session-tools/terminal-dialog.tsx
+msgid "New"
+msgstr "New"
+
 #: src/features/channels/channel-dialog.tsx
 #: src/features/channels/channels-page.tsx
 msgid "New channel"
@@ -3617,7 +3630,6 @@ msgstr "New SSH node"
 msgid "New tab"
 msgstr "New tab"
 
-#: src/features/session-tools/launcher.tsx
 #: src/features/terminals/new-terminal-dialog.tsx
 #: src/features/terminals/pages.tsx
 msgid "New terminal"
@@ -3902,8 +3914,12 @@ msgid "No terminals yet"
 msgstr "No terminals yet"
 
 #: src/features/session-tools/open-terminal-dialog.tsx
-msgid "No terminals yet. New terminal opens one."
-msgstr "No terminals yet. New terminal opens one."
+#~ msgid "No terminals yet. New terminal opens one."
+#~ msgstr "No terminals yet. New terminal opens one."
+
+#: src/features/session-tools/open-terminal-panel.tsx
+msgid "No terminals yet. The New tab opens one."
+msgstr "No terminals yet. The New tab opens one."
 
 #: src/features/schedules/schedule-form.tsx
 msgid "No upcoming runs"
@@ -3925,11 +3941,11 @@ msgstr "No users yet"
 #: src/components/task-facts.tsx
 #: src/features/node-groups/pages.tsx
 #: src/features/nodes/access-grants.tsx
-#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/files-dialog.tsx
 #: src/features/tasks/pages.tsx
 #: src/features/tasks/task-columns.tsx
 #: src/features/tasks/task-group-result.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Node"
 msgstr "Node"
@@ -3939,8 +3955,8 @@ msgid "Node access"
 msgstr "Node access"
 
 #: src/features/session-tools/launcher.tsx
-msgid "Node files"
-msgstr "Node files"
+#~ msgid "Node files"
+#~ msgstr "Node files"
 
 #: src/components/entity-picker/entity-picker.tsx
 #: src/features/nodes/access-grants.tsx
@@ -4222,8 +4238,8 @@ msgstr "Only reachability is recorded for this node. Host metrics are unavailabl
 msgid "Only targets without an existing grant are listed."
 msgstr "Only targets without an existing grant are listed."
 
-#: src/features/session-tools/launcher.tsx
-#: src/features/session-tools/open-terminal-dialog.tsx
+#: src/features/session-tools/files-dialog.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
 msgid "Open"
 msgstr "Open"
 
@@ -4269,9 +4285,7 @@ msgstr "Open on its own page"
 msgid "Open session {0}"
 msgstr "Open session {0}"
 
-#: src/features/session-tools/launcher.tsx
-#: src/features/session-tools/open-terminal-dialog.tsx
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Open terminal"
 msgstr "Open terminal"
 
@@ -4891,7 +4905,7 @@ msgstr "Remove share"
 msgid "Remove stored headers"
 msgstr "Remove stored headers"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Remove the empty argument."
 msgstr "Remove the empty argument."
 
@@ -5099,7 +5113,7 @@ msgstr "Role"
 msgid "Route"
 msgstr "Route"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 #: src/features/terminals/pages.tsx
 msgid "Rows"
 msgstr "Rows"
@@ -5169,7 +5183,7 @@ msgstr "run by hand"
 msgid "Run history"
 msgstr "Run history"
 
-#: src/features/terminals/new-terminal-dialog.tsx
+#: src/features/terminals/new-terminal-panel.tsx
 msgid "Run in the privileged mode"
 msgstr "Run in the privileged mode"
 
@@ -6027,7 +6041,9 @@ msgid "Technical details"
 msgstr "Technical details"
 
 #: src/components/entity-picker/api.ts
-#: src/features/session-tools/open-terminal-dialog.tsx
+#: src/features/session-tools/launcher.tsx
+#: src/features/session-tools/open-terminal-panel.tsx
+#: src/features/session-tools/terminal-dialog.tsx
 #: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
 msgid "Terminal"

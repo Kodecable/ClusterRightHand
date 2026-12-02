@@ -1,15 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
 import { FolderTreeIcon, type LucideIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
-import { FormDialog } from "@/components/dialogs";
-import { EntityPicker } from "@/components/entity-picker";
-import { FieldShell } from "@/components/form";
-import { useNodeNames } from "@/features/nodes/api";
 import { usePtyEnabled } from "@/features/terminals/api";
-import { NewTerminalDialog } from "@/features/terminals/new-terminal-dialog";
 import { useSessionToolsRequired } from "./context";
-import { OpenTerminalDialog } from "./open-terminal-dialog";
+import { FilesDialog } from "./files-dialog";
 import { filesTab } from "./state";
+import { TerminalDialog } from "./terminal-dialog";
 import { useOpenTerminalTab } from "./use-open-terminal";
 
 /** One borderless, centred action of the launcher page. */
@@ -37,60 +33,19 @@ function LauncherButton({
 	);
 }
 
-/** The node to browse: the shared node picker, as the new-terminal dialog uses it. */
-function NodeFilesDialog({
-	onClose,
-	onOpen,
-}: {
-	onClose: () => void;
-	onOpen: (nodeId: string, nodeName: string) => void;
-}) {
-	const { t } = useLingui();
-	const [nodeId, setNodeId] = useState("");
-	const nodeNames = useNodeNames();
-	return (
-		<FormDialog
-			open
-			onOpenChange={(open) => {
-				if (!open) onClose();
-			}}
-			title={t`Node files`}
-			submitLabel={t`Open`}
-			submitDisabled={nodeId === ""}
-			onSubmit={() => {
-				if (nodeId === "") return;
-				onOpen(nodeId, nodeNames.get(nodeId) ?? nodeId);
-			}}
-			testId="node-files-dialog"
-		>
-			<FieldShell id="node-files-node" label={t`Node`}>
-				<EntityPicker
-					kind="terminalNode"
-					id="node-files-node"
-					label={t`Node`}
-					includeDisabled={false}
-					value={nodeId === "" ? null : nodeId}
-					onChange={(id) => setNodeId(id ?? "")}
-					testId="node-files-node-picker"
-				/>
-			</FieldShell>
-		</FormDialog>
-	);
-}
-
 /**
- * The dock's new-tab page (doc/design/webui.md "Session tools"): a few borderless, icon-led buttons in the
- * middle of the column. It is a starting point, so the first view replaces this tab. The terminal actions
- * appear only while the subsystem is on, like the navigation entry.
+ * The dock's new-tab page (doc/design/webui.md "Session tools"): a couple of borderless, icon-led buttons in the
+ * middle of the column. It is a starting point, so the first view replaces this tab. Files picks a node; Terminal
+ * opens one dialog whose New and Open tabs create or reopen a terminal. The terminal button appears only while the
+ * subsystem is on, like the navigation entry.
  */
 export function SessionToolsLauncher() {
 	const { t } = useLingui();
 	const tools = useSessionToolsRequired();
 	const ptyEnabled = usePtyEnabled().data === true;
 	const openTerminalTab = useOpenTerminalTab();
-	const [pickingNode, setPickingNode] = useState(false);
-	const [creatingTerminal, setCreatingTerminal] = useState(false);
-	const [openingTerminal, setOpeningTerminal] = useState(false);
+	const [pickingFiles, setPickingFiles] = useState(false);
+	const [choosingTerminal, setChoosingTerminal] = useState(false);
 	return (
 		<div
 			className="flex h-full min-h-0 flex-col items-center justify-center gap-2 p-6"
@@ -98,50 +53,38 @@ export function SessionToolsLauncher() {
 		>
 			<LauncherButton
 				icon={FolderTreeIcon}
-				label={t`Node files`}
+				label={t`Files`}
 				testId="session-tools-launcher-files"
-				onClick={() => setPickingNode(true)}
+				onClick={() => setPickingFiles(true)}
 			/>
 			{ptyEnabled && (
-				<>
-					<LauncherButton
-						icon={TerminalIcon}
-						label={t`New terminal`}
-						testId="session-tools-launcher-new-terminal"
-						onClick={() => setCreatingTerminal(true)}
-					/>
-					<LauncherButton
-						icon={TerminalIcon}
-						label={t`Open terminal`}
-						testId="session-tools-launcher-open-terminal"
-						onClick={() => setOpeningTerminal(true)}
-					/>
-				</>
+				<LauncherButton
+					icon={TerminalIcon}
+					label={t`Terminal`}
+					testId="session-tools-launcher-terminal"
+					onClick={() => setChoosingTerminal(true)}
+				/>
 			)}
-			{pickingNode && (
-				<NodeFilesDialog
-					onClose={() => setPickingNode(false)}
+			{pickingFiles && (
+				<FilesDialog
+					onClose={() => setPickingFiles(false)}
 					onOpen={(nodeId, nodeName) => {
-						setPickingNode(false);
+						setPickingFiles(false);
 						tools.openTab(filesTab(nodeId, nodeName));
 					}}
 				/>
 			)}
-			{creatingTerminal && (
-				<NewTerminalDialog
-					onClose={() => setCreatingTerminal(false)}
+			{choosingTerminal && (
+				<TerminalDialog
+					sessionId={tools.sessionId}
+					onClose={() => setChoosingTerminal(false)}
 					onCreated={(terminal, sized) => {
-						setCreatingTerminal(false);
+						setChoosingTerminal(false);
 						// A terminal with no size yet takes the column's grid at once; an explicit size is kept.
 						openTerminalTab(terminal, { fit: !sized });
 					}}
-				/>
-			)}
-			{openingTerminal && (
-				<OpenTerminalDialog
-					onClose={() => setOpeningTerminal(false)}
-					onOpen={(terminal) => {
-						setOpeningTerminal(false);
+					onOpened={(terminal) => {
+						setChoosingTerminal(false);
 						openTerminalTab(terminal);
 					}}
 				/>

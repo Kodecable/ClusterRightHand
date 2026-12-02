@@ -765,11 +765,12 @@ tab, and one terminal, which is the same viewer as `/terminals/:id` ([Terminals]
 carries one tab per view and a button that shows the launcher page. The launcher is a view of the column,
 not a tab, so the strip never carries a tab that is not a view: opening the same node or terminal again
 jumps to the tab already there — the strip scrolls it into view — and closing the last tab returns to the
-launcher. New terminal and Open terminal share the terminal's icon, since they are the same view opened
-two ways. Collapsing the column is
-the session header's button, so the strip has no close control of its own. The launcher page is a few
-borderless, icon-led buttons in the middle of the column: node files, a new terminal, and one already
-running.
+launcher. Collapsing the column is the session header's button, so the strip has no close control of its
+own. The launcher page is a couple of borderless, icon-led buttons in the middle of the column: **Files**
+and **Terminal**. Files picks a node for the files view. Terminal opens one dialog with two plain tabs:
+**New** creates a terminal (the same creation panel the terminals page shows, so the form exists once) and
+**Attach** attaches to one that already exists, the shared terminal picker with this session's terminals
+first.
 
 Only the active tab is mounted. Switching away from a terminal detaches that viewer — the terminal keeps
 running on its node — and switching back attaches it again. A terminal tab's top line names its node and

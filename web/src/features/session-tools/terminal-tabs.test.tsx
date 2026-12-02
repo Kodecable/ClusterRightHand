@@ -140,6 +140,14 @@ async function openDock() {
 	return result;
 }
 
+/** The launcher's Terminal button, then one of the dialog's plain tabs; scoped to the panel it shows. */
+async function openTerminalDialog(tab: "new" | "open") {
+	await userEvent.click(screen.getByTestId("session-tools-launcher-terminal"));
+	const dialog = await screen.findByTestId("terminal-dialog");
+	await userEvent.click(within(dialog).getByTestId(`terminal-dialog-tab-${tab}`));
+	return within(await screen.findByTestId(tab === "new" ? "new-terminal-panel" : "open-terminal-panel"));
+}
+
 beforeEach(() => {
 	fixture.terminals = [
 		terminal({ id: "pty-1" }),
@@ -175,17 +183,15 @@ describe("terminals in the session tools dock", () => {
 		fixture.ptyEnabled = false;
 		await openDock();
 		expect(screen.getByTestId("session-tools-launcher-files")).toBeVisible();
-		expect(screen.queryByTestId("session-tools-launcher-new-terminal")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("session-tools-launcher-open-terminal")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("session-tools-launcher-terminal")).not.toBeInTheDocument();
 	});
 
 	test("opening an existing terminal attaches it in a tab and links it to the session", async () => {
 		await openDock();
 		fixture.pickTerminal = "pty-1";
-		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-		const dialog = await screen.findByTestId("open-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 
 		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
 		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
@@ -200,10 +206,9 @@ describe("terminals in the session tools dock", () => {
 		fixture.terminals.push(created);
 		fixture.create.mockResolvedValue(created);
 		await openDock();
-		await userEvent.click(screen.getByTestId("session-tools-launcher-new-terminal"));
-		const dialog = await screen.findByTestId("new-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminalNode"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open terminal" }));
+		const panel = await openTerminalDialog("new");
+		await userEvent.click(panel.getByTestId("pick-terminalNode"));
+		await userEvent.click(panel.getByRole("button", { name: "Create" }));
 
 		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
 		expect(screen.getByTestId("session-tools-tab-terminal:pty-9")).toBeInTheDocument();
@@ -218,10 +223,9 @@ describe("terminals in the session tools dock", () => {
 		await openDock();
 		// The picker can return another user's terminal; the tab opens and nothing is linked.
 		fixture.pickTerminal = "pty-2";
-		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-		const dialog = await screen.findByTestId("open-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		await screen.findByTestId("session-tools-terminal");
 		expect(fixture.associate).not.toHaveBeenCalled();
 	});
@@ -230,10 +234,9 @@ describe("terminals in the session tools dock", () => {
 		fixture.ownerUserId = "user-2";
 		await openDock();
 		fixture.pickTerminal = "pty-1";
-		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-		const dialog = await screen.findByTestId("open-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		await screen.findByTestId("session-tools-terminal");
 		expect(fixture.associate).not.toHaveBeenCalled();
 	});
@@ -241,10 +244,9 @@ describe("terminals in the session tools dock", () => {
 	test("a privileged terminal's signature wait is signed in the column", async () => {
 		fixture.pickTerminal = "pty-3";
 		await openDock();
-		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-		const dialog = await screen.findByTestId("open-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 
 		// The tab shows the shared signature panel instead of sending the person to the terminal's page.
 		expect(await screen.findByTestId("session-tools-terminal-signature")).toHaveTextContent("pty-3");
@@ -255,10 +257,9 @@ describe("terminals in the session tools dock", () => {
 	test("an agent's rule approval is decided in the column", async () => {
 		fixture.pickTerminal = "pty-4";
 		await openDock();
-		await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-		const dialog = await screen.findByTestId("open-terminal-dialog");
-		await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 
 		await userEvent.click(await screen.findByTestId("approval-panel"));
 		expect(fixture.decide).toHaveBeenCalledWith({ id: "pty-4", body: { decision: "approve" } }, expect.anything());
@@ -269,10 +270,9 @@ describe("terminals in the session tools dock", () => {
 		for (const id of ["pty-1", "pty-2"]) {
 			fixture.pickTerminal = id;
 			await userEvent.click(screen.getByTestId("session-tools-new-tab"));
-			await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-			const dialog = await screen.findByTestId("open-terminal-dialog");
-			await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-			await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+			const panel = await openTerminalDialog("open");
+			await userEvent.click(panel.getByTestId("pick-terminal"));
+			await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		}
 		const first = screen.getByTestId("session-tools-tab-terminal:pty-1");
 		expect(screen.getByTestId("session-tools-tab-terminal:pty-2")).toHaveAttribute("aria-selected", "true");
@@ -288,10 +288,9 @@ describe("terminals in the session tools dock", () => {
 		for (const _ of [0, 1]) {
 			// Each view replaces the launcher, so the second round starts from the strip's new-tab button.
 			await userEvent.click(screen.getByTestId("session-tools-new-tab"));
-			await userEvent.click(screen.getByTestId("session-tools-launcher-open-terminal"));
-			const dialog = await screen.findByTestId("open-terminal-dialog");
-			await userEvent.click(within(dialog).getByTestId("pick-terminal"));
-			await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+			const panel = await openTerminalDialog("open");
+			await userEvent.click(panel.getByTestId("pick-terminal"));
+			await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		}
 		await waitFor(() => expect(screen.getAllByTestId("session-tools-terminal")).toHaveLength(1));
 	});

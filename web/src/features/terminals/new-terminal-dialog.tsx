@@ -1,176 +1,28 @@
-import type { PtyCreateBody, PtySize, PtyView } from "@crh/api";
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Trans } from "@lingui/react/macro";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { FormDialog } from "@/components/dialogs";
-import { EntityPicker } from "@/components/entity-picker";
-import { FieldShell } from "@/components/form";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { errorMessage } from "@/lib/api/client";
-import { splitArgv } from "@/lib/argv";
-import { useCreateTerminal } from "./api";
-
-/** crha's largest accepted rows or columns (doc/design/pty.md "The terminal object"). */
-const MAX_DIMENSION = 1000;
-/** The API's most argv entries. */
-const MAX_ARGV = 64;
-
-function parseDimension(value: string): number | undefined {
-	if (value.trim() === "") return undefined;
-	const number = Number(value);
-	return Number.isInteger(number) && number >= 1 && number <= MAX_DIMENSION ? number : Number.NaN;
-}
+import { PanelDialog } from "@/components/dialogs";
+import { NewTerminalPanel } from "./new-terminal-panel";
 
 /**
- * The "New terminal" dialog (doc/design/webui.md "Terminals page"): pick an active crha node, optionally a
- * command (split like a shell line), the privileged mode and a size. A privileged terminal opens on its
- * page, where its signature wait is shown; every created terminal goes there so the attach happens once.
+ * The terminals page's "New terminal" dialog (doc/design/webui.md "Terminals page"): the shared creation panel
+ * in its own frame, and the page's own outcome — the new terminal's page, where its attach happens once. The
+ * session tools column shows the same panel in its Terminal dialog instead, so the form exists once.
  */
-export function NewTerminalDialog({
-	onClose,
-	onCreated,
-}: {
-	onClose: () => void;
-	/**
-	 * A caller that shows the terminal itself (the session tools dock) takes it here instead of navigating.
-	 * `sized` says the form asked for rows and columns, so the caller must not fit the terminal itself.
-	 */
-	onCreated?: (terminal: PtyView, sized: boolean) => void;
-}) {
-	const { t } = useLingui();
+export function NewTerminalDialog({ onClose }: { onClose: () => void }) {
 	const navigate = useNavigate();
-	const create = useCreateTerminal();
-	const [nodeId, setNodeId] = useState("");
-	const [command, setCommand] = useState("");
-	const [privileged, setPrivileged] = useState(false);
-	const [rows, setRows] = useState("");
-	const [cols, setCols] = useState("");
-	const [error, setError] = useState<string>();
-	const [fieldErrors, setFieldErrors] = useState<{ command?: string; size?: string }>({});
-
-	const submit = async () => {
-		setError(undefined);
-		setFieldErrors({});
-		const nextErrors: { command?: string; size?: string } = {};
-		if (nodeId === "") {
-			setError(t`Choose a node.`);
-			return;
-		}
-		const argv = splitArgv(command);
-		if (argv.length > MAX_ARGV) {
-			nextErrors.command = t`A command has at most ${MAX_ARGV} arguments.`;
-		} else if (argv.some((argument) => argument === "")) {
-			nextErrors.command = t`Remove the empty argument.`;
-		}
-		const parsedRows = parseDimension(rows);
-		const parsedCols = parseDimension(cols);
-		if (Number.isNaN(parsedRows) || Number.isNaN(parsedCols)) {
-			nextErrors.size = t`Enter whole numbers from 1 to ${MAX_DIMENSION}.`;
-		} else if ((parsedRows === undefined) !== (parsedCols === undefined)) {
-			nextErrors.size = t`Give both rows and columns, or neither.`;
-		}
-		if (Object.keys(nextErrors).length > 0) {
-			setFieldErrors(nextErrors);
-			return;
-		}
-		const size: PtySize | undefined =
-			parsedRows !== undefined && parsedCols !== undefined ? { rows: parsedRows, cols: parsedCols } : undefined;
-		const body: PtyCreateBody = {
-			node: nodeId,
-			...(argv.length > 0 ? { argv } : {}),
-			...(privileged ? { privileged: true } : {}),
-			...(size === undefined ? {} : { size }),
-		};
-		try {
-			const terminal = await create.mutateAsync(body);
-			onClose();
-			if (onCreated !== undefined) {
-				onCreated(terminal, size !== undefined);
-				return;
-			}
-			await navigate({ to: "/terminals/$id", params: { id: terminal.id } });
-		} catch (caught) {
-			setError(errorMessage(caught));
-		}
-	};
-
 	return (
-		<FormDialog
+		<PanelDialog
 			open
 			onOpenChange={(open) => {
 				if (!open) onClose();
 			}}
 			title={<Trans>New terminal</Trans>}
-			submitLabel={<Trans>Open terminal</Trans>}
-			busy={create.isPending}
-			error={error}
-			onSubmit={() => void submit()}
 			testId="new-terminal-dialog"
 		>
-			<FieldShell id="new-terminal-node" label={<Trans>Node</Trans>}>
-				<EntityPicker
-					kind="terminalNode"
-					id="new-terminal-node"
-					label={t`Node`}
-					includeDisabled={false}
-					value={nodeId === "" ? null : nodeId}
-					onChange={(id) => setNodeId(id ?? "")}
-					disabled={create.isPending}
-					testId="new-terminal-node-picker"
-				/>
-			</FieldShell>
-			<FieldShell
-				id="new-terminal-command"
-				label={<Trans>Command</Trans>}
-				description={
-					<Trans>Leave empty for the login shell. Arguments are split like a shell line; quotes group words.</Trans>
-				}
-				error={fieldErrors.command}
-			>
-				<Input
-					id="new-terminal-command"
-					value={command}
-					disabled={create.isPending}
-					placeholder={t`e.g. top -d 5`}
-					onChange={(event) => setCommand(event.target.value)}
-				/>
-			</FieldShell>
-			<div className="flex items-start gap-2">
-				<Checkbox
-					id="new-terminal-privileged"
-					className="mt-0.5"
-					checked={privileged}
-					disabled={create.isPending}
-					onCheckedChange={(checked) => setPrivileged(Boolean(checked))}
-				/>
-				<Label htmlFor="new-terminal-privileged">
-					<Trans>Run in the privileged mode</Trans>
-				</Label>
-			</div>
-			<div className="flex flex-wrap items-start gap-3">
-				<FieldShell id="new-terminal-rows" label={<Trans>Rows</Trans>} error={fieldErrors.size} className="w-28">
-					<Input
-						id="new-terminal-rows"
-						inputMode="numeric"
-						value={rows}
-						disabled={create.isPending}
-						placeholder={t`Default`}
-						onChange={(event) => setRows(event.target.value)}
-					/>
-				</FieldShell>
-				<FieldShell id="new-terminal-cols" label={<Trans>Columns</Trans>} className="w-28">
-					<Input
-						id="new-terminal-cols"
-						inputMode="numeric"
-						value={cols}
-						disabled={create.isPending}
-						placeholder={t`Default`}
-						onChange={(event) => setCols(event.target.value)}
-					/>
-				</FieldShell>
-			</div>
-		</FormDialog>
+			<NewTerminalPanel
+				onClose={onClose}
+				onCreated={(terminal) => void navigate({ to: "/terminals/$id", params: { id: terminal.id } })}
+			/>
+		</PanelDialog>
 	);
 }

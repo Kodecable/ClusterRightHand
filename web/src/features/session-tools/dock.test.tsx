@@ -65,7 +65,7 @@ describe("session tools dock", () => {
 		renderDock();
 		await userEvent.click(screen.getByTestId("open-tools"));
 		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
-		const dialog = await screen.findByTestId("node-files-dialog");
+		const dialog = await screen.findByTestId("files-dialog");
 		await userEvent.click(within(dialog).getByTestId("pick-node"));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 
@@ -79,7 +79,7 @@ describe("session tools dock", () => {
 		renderDock();
 		await userEvent.click(screen.getByTestId("open-tools"));
 		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
-		const dialog = await screen.findByTestId("node-files-dialog");
+		const dialog = await screen.findByTestId("files-dialog");
 		await userEvent.click(within(dialog).getByTestId("pick-node"));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 		expect(await screen.findByTestId("files-tab")).toBeVisible();
@@ -98,7 +98,7 @@ describe("session tools dock", () => {
 		renderDock();
 		await userEvent.click(screen.getByTestId("open-tools"));
 		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
-		const dialog = await screen.findByTestId("node-files-dialog");
+		const dialog = await screen.findByTestId("files-dialog");
 		await userEvent.click(within(dialog).getByTestId("pick-node"));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 		await userEvent.click(screen.getByTestId("open-tools"));
@@ -129,7 +129,7 @@ describe("session tools dock", () => {
 		renderDock();
 		await userEvent.click(screen.getByTestId("open-tools"));
 		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
-		const dialog = await screen.findByTestId("node-files-dialog");
+		const dialog = await screen.findByTestId("files-dialog");
 		await userEvent.click(within(dialog).getByTestId("pick-node"));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 		await userEvent.click(await screen.findByTestId("session-tools-tab-close-files:node-1"));
@@ -152,7 +152,7 @@ describe("session tools dock", () => {
 		const { rerender } = renderWithI18n(tree(true));
 		await userEvent.click(screen.getByTestId("open-tools"));
 		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
-		const dialog = await screen.findByTestId("node-files-dialog");
+		const dialog = await screen.findByTestId("files-dialog");
 		await userEvent.click(within(dialog).getByTestId("pick-node"));
 		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
 		expect(await screen.findByTestId("files-tab")).toBeVisible();
