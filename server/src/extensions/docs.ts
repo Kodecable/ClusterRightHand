@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { UserError } from "../util/errors.ts";
 import { OUTPUT_PAGE_BYTES, OUTPUT_PAGE_LINES } from "../util/output-limits.ts";
+import { editDistance } from "../util/text.ts";
 import type { ApiReference } from "./api-reference.ts";
 import { docFiles, readDocText } from "./docs-source.ts";
 import { buildSearchIndex, type SearchIndex, searchIndexRecord, searchQueryTerms } from "./search-index.ts";
@@ -269,26 +270,6 @@ export function searchDocs(documents: readonly DocDocument[], query: string, lim
 			right.score - left.score || left.path.localeCompare(right.path) || left.heading.localeCompare(right.heading),
 	);
 	return results.slice(0, limit);
-}
-
-function editDistance(left: string, right: string): number {
-	const rows = left.length + 1;
-	const columns = right.length + 1;
-	const previous = Array.from({ length: columns }, (_, index) => index);
-	for (let row = 1; row < rows; row += 1) {
-		let diagonal = previous[0] as number;
-		previous[0] = row;
-		for (let column = 1; column < columns; column += 1) {
-			const above = previous[column] as number;
-			previous[column] = Math.min(
-				(previous[column] as number) + 1,
-				(previous[column - 1] as number) + 1,
-				diagonal + (left[row - 1] === right[column - 1] ? 0 : 1),
-			);
-			diagonal = above;
-		}
-	}
-	return previous[columns - 1] as number;
 }
 
 function closest(wanted: string, candidates: readonly string[], limit = 3): string[] {

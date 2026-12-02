@@ -79,6 +79,32 @@ describe.skipIf(!hasGo)("agent sessions against a real crha", () => {
 		}
 	});
 
+	it("tells the model which argument names the tool takes", async () => {
+		const runtime = await open();
+		try {
+			const session = await runtime.createSession(owner, { model, rulePreset: "yolo", title: "names" });
+			let seen = "";
+			faux.setResponses([
+				// The model's habitual name for a command is not the tool's `cmd`.
+				fauxAssistantMessage([fauxToolCall("exec", { targets: [nodeName], command: "echo hi" }, { id: "c1" })], {
+					stopReason: "toolUse",
+				}),
+				(context) => {
+					seen = (context.messages.at(-1) as { content: { text: string }[] }).content[0]?.text ?? "";
+					return fauxAssistantMessage([fauxText("done")]);
+				},
+			]);
+			const sub = await runtime.submit(session.id, owner, "run it", "r1");
+			expect(await waitSubmission(runtime, session.id, sub)).toEqual({ status: "done", answer: "done" });
+			// The harness reports the tool's own diagnostic, not `command: schema is false`.
+			expect(seen).toContain("unknown argument `command` (did you mean `cmd`?)");
+			expect(seen).toContain("The tool takes: targets (required), cmd, argv, cwd, env, stdin, timeout");
+			expect(seen).not.toContain("schema is false");
+		} finally {
+			await runtime.close();
+		}
+	});
+
 	it("waits through an approval under ask", async () => {
 		const runtime = await open();
 		try {

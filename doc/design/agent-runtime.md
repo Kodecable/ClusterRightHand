@@ -175,6 +175,15 @@ Arguments are snake_case. Every node-scoped tool takes `targets`, a list of node
 references or `_all`. File modes are octal strings such as `"0644"`, because JSON has no octal literal
 and decimal integers are easily wrong. Error codes are shared with task error codes.
 
+An argument name a tool's schema does not declare is reported by name in the call's tool result, with the
+names the tool does take (the required ones marked) and, where the name looks like a typo or an
+abbreviation, the closest accepted one — "unknown argument `command` (did you mean `cmd`?) … The tool
+takes: targets (required), cmd, argv, …". Every cluster tool checks this in `prepareArguments`
+(`server/src/tools/arguments.ts`), which the Harness runs before it validates the call: its message is the
+call's `invalid_arguments` diagnostic, replacing the schema engine's own wording (`command: schema is
+false`, `root: must not have additional properties`), which never names either the offending argument's
+role or the accepted ones. Types, ranges and free-form objects stay the Harness's and the schema's.
+
 ### Tool categories and shared components
 
 The task tools (`exec` and the file tools) each create a task or task group, so they get the same rules,

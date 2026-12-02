@@ -41,6 +41,7 @@ import { DEFAULT_SKILLS_PER_USER } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import { parseStoredTodos, todoBlock } from "../todos/todos.ts";
 import { callTool } from "../tools/adapter.ts";
+import { assertArgumentNames } from "../tools/arguments.ts";
 import {
 	DEFAULT_IMAGE_LIMITS,
 	type ImageLimits,
@@ -356,6 +357,23 @@ function withWaitParameter(schema: Record<string, unknown>): Record<string, unkn
 	return { ...schema, type: "object", properties: { ...properties, wait: DIRECT_WAIT_FIELD } };
 }
 
+/**
+ * Every cluster tool reports an argument name its schema does not define before the Harness validates it: the
+ * Harness's own message for that is `command: schema is false` plus `root: must not have additional properties`,
+ * which never names the accepted arguments (doc/design/agent-runtime.md "Cluster tools").
+ */
+function withArgumentNames<T extends ToolRegistration>(tool: T): T {
+	const repair = tool.prepareArguments;
+	return {
+		...tool,
+		prepareArguments: (args: unknown) => {
+			const repaired = repair === undefined ? args : repair(args);
+			assertArgumentNames(tool.name, tool.parameters, repaired);
+			return repaired as never;
+		},
+	};
+}
+
 /** Splits crhs's `wait` from the extension tool's own arguments. */
 function splitWait(args: unknown): { wait?: number; rest: Record<string, unknown> } {
 	if (typeof args !== "object" || args === null || Array.isArray(args)) return { rest: {} };
@@ -379,26 +397,28 @@ export function directToolsExtension(
 		.map((tool) => {
 			const name = externalToolName(extension, tool.name);
 			if (name === undefined) return undefined;
-			return defineTool({
-				name,
-				description: tool.description ?? `The ${tool.name} tool of the ${extension} extension.`,
-				parameters: Type.Unsafe<Record<string, unknown>>(withWaitParameter(tool.inputSchema)),
-				// A replayed durable call finds its external_calls row and returns that outcome instead of calling again.
-				replay: "safe",
-				outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
-				execute: async (args, api, context) => {
-					const ctx = await toolContextFor(options, api, context, runtimeRef);
-					const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
-					if (denied) return denied;
-					const { wait, rest } = splitWait(args);
-					const result = await runExtensionTool(ctx, extension, tool.name, rest, wait);
-					return {
-						output: result.content,
-						isError: result.isError,
-						...(result.details === undefined ? {} : { details: result.details as never }),
-					};
-				},
-			});
+			return withArgumentNames(
+				defineTool({
+					name,
+					description: tool.description ?? `The ${tool.name} tool of the ${extension} extension.`,
+					parameters: Type.Unsafe<Record<string, unknown>>(withWaitParameter(tool.inputSchema)),
+					// A replayed durable call finds its external_calls row and returns that outcome instead of calling again.
+					replay: "safe",
+					outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
+					execute: async (args, api, context) => {
+						const ctx = await toolContextFor(options, api, context, runtimeRef);
+						const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
+						if (denied) return denied;
+						const { wait, rest } = splitWait(args);
+						const result = await runExtensionTool(ctx, extension, tool.name, rest, wait);
+						return {
+							output: result.content,
+							isError: result.isError,
+							...(result.details === undefined ? {} : { details: result.details as never }),
+						};
+					},
+				}),
+			);
 		})
 		.filter((tool): tool is NonNullable<typeof tool> => tool !== undefined);
 	return defineExtension({ name: `ext:${extension}`, tools: registrations });
@@ -910,281 +930,296 @@ export function clusterExtension(
 	];
 	const ptyEnabled = options.settings?.current().pty.enabled !== false && options.terminals !== undefined;
 	const tools = TOOLS.filter((tool) => ptyEnabled || !PTY_TOOL_NAMES.has(tool.name)).map((tool) =>
-		defineTool({
-			name: tool.name,
-			description: tool.description,
-			parameters: Type.Unsafe(z.toJSONSchema(tool.input, { target: "draft-7" }) as Record<string, unknown>),
-			// Every call is idempotent: tasks get ids derived from the durable task id, so a rerun after a restart
-			// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "exec tool semantics").
-			replay: "safe",
-			// The one hard bound on a result (util/output-limits.ts): every tool is cut here, whatever it builds.
-			// A tool that pages its own output keeps a smaller page, and pty output has its own byte caps.
-			outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
-			execute: async (args, api, context) => {
-				const conversationId = String(api.conversationId);
-				const ctx = await toolContextFor(options, api, context, runtimeRef, {
-					imageRejected: async (sha256) => (await rejectedImagesFor(conversationId)).has(sha256),
-					deliveries: true,
-				});
-				const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
-				if (denied) return denied;
-				const call = await callTool(tool, args, ctx, {
-					via: "session",
-					...(options.audit ? { audit: options.audit } : {}),
-				});
-				return {
-					output: call.content,
-					isError: call.isError,
-					...(call.details === undefined ? {} : { details: call.details as never }),
-				};
-			},
-		}),
+		withArgumentNames(
+			defineTool({
+				name: tool.name,
+				description: tool.description,
+				parameters: Type.Unsafe(z.toJSONSchema(tool.input, { target: "draft-7" }) as Record<string, unknown>),
+				// Every call is idempotent: tasks get ids derived from the durable task id, so a rerun after a restart
+				// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "exec tool semantics").
+				replay: "safe",
+				// The one hard bound on a result (util/output-limits.ts): every tool is cut here, whatever it builds.
+				// A tool that pages its own output keeps a smaller page, and pty output has its own byte caps.
+				outputLimits: { maxBytes: MAX_RESULT_BYTES, maxLines: MAX_RESULT_LINES },
+				execute: async (args, api, context) => {
+					const conversationId = String(api.conversationId);
+					const ctx = await toolContextFor(options, api, context, runtimeRef, {
+						imageRejected: async (sha256) => (await rejectedImagesFor(conversationId)).has(sha256),
+						deliveries: true,
+					});
+					const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
+					if (denied) return denied;
+					const call = await callTool(tool, args, ctx, {
+						via: "session",
+						...(options.audit ? { audit: options.audit } : {}),
+					});
+					return {
+						output: call.content,
+						isError: call.isError,
+						...(call.details === undefined ? {} : { details: call.details as never }),
+					};
+				},
+			}),
+		),
 	);
 	// A subagent works on one delegated task and must not offer or accept todo_write (doc/design/todo.md "Scope").
 	const todoTool = tools.find((tool) => tool.name === "todo_write");
 	options.rootSessionTools = todoTool ? [todoTool] : [];
-	const subagent: ToolRegistration = defineTool({
-		name: "subagent",
-		description:
-			"Delegate a self-contained task to a subagent: a separate session with the same tools that answers back. " +
-			"Give it rules to narrow what it may do (it can never do more than you). Its approvals may come to you " +
-			"(subagent_decide); in the background it returns at once with a job id and the answer comes with job_wait.",
-		parameters: Type.Object({
-			task: Type.String({ description: "What the subagent should do, with all the context it needs" }),
-			rules: Type.Optional(
-				Type.Unsafe<Record<string, unknown>>({
-					type: "object",
-					description:
-						'Rules on top of yours, fixed for the subagent\'s life; they can only restrict, e.g. {"default":"deny",' +
-						'"rules":[{"action":"allow","method":"file.read"}]}. Without default (or without rules) it is "inherit": ' +
-						"exactly your limits. The strictest matching rule wins, in any order. Actions allow|deny|require-approval; " +
-						"methods exec|file.read|file.write|ext.read|ext.write|api.read|api.write; nodes; exact|prefix target",
-				}),
-			),
-			quota: Type.Optional(
-				Type.Integer({
-					minimum: 0,
-					description: "Token quota for the subagent; omitted means unlimited",
-				}),
-			),
-			background: Type.Optional(
-				Type.Boolean({ description: "Return at once with the job id; fetch the answer with job_wait" }),
-			),
-			model: Type.Optional(
-				Type.Object({
-					provider: Type.String({ description: "Provider id" }),
-					modelId: Type.String({ description: "Model id" }),
-					thinkingLevel: Type.Optional(
-						Type.Union(
-							THINKING_LEVELS.map((level) => Type.Literal(level)),
-							{
-								description: "Thinking level; omit to keep the parent's level, clamped to the model",
-							},
-						),
+	const subagent: ToolRegistration = withArgumentNames(
+		defineTool({
+			name: "subagent",
+			description:
+				"Delegate a self-contained task to a subagent: a separate session with the same tools that answers back. " +
+				"Give it rules to narrow what it may do (it can never do more than you). Its approvals may come to you " +
+				"(subagent_decide); in the background it returns at once with a job id and the answer comes with job_wait.",
+			parameters: Type.Object(
+				{
+					task: Type.String({ description: "What the subagent should do, with all the context it needs" }),
+					rules: Type.Optional(
+						Type.Unsafe<Record<string, unknown>>({
+							type: "object",
+							description:
+								'Rules on top of yours, fixed for the subagent\'s life; they can only restrict, e.g. {"default":"deny",' +
+								'"rules":[{"action":"allow","method":"file.read"}]}. Without default (or without rules) it is "inherit": ' +
+								"exactly your limits. The strictest matching rule wins, in any order. Actions allow|deny|require-approval; " +
+								"methods exec|file.read|file.write|ext.read|ext.write|api.read|api.write; nodes; exact|prefix target",
+						}),
 					),
-				}),
+					quota: Type.Optional(
+						Type.Integer({
+							minimum: 0,
+							description: "Token quota for the subagent; omitted means unlimited",
+						}),
+					),
+					background: Type.Optional(
+						Type.Boolean({ description: "Return at once with the job id; fetch the answer with job_wait" }),
+					),
+					model: Type.Optional(
+						Type.Object({
+							provider: Type.String({ description: "Provider id" }),
+							modelId: Type.String({ description: "Model id" }),
+							thinkingLevel: Type.Optional(
+								Type.Union(
+									THINKING_LEVELS.map((level) => Type.Literal(level)),
+									{
+										description: "Thinking level; omit to keep the parent's level, clamped to the model",
+									},
+								),
+							),
+						}),
+					),
+				},
+				{ additionalProperties: false },
 			),
-		}),
-		// A rerun after a restart finds the child session and submission it made before.
-		replay: "safe",
-		execute: async (args, api, context) => {
-			const runtime = runtimeRef.current;
-			if (!runtime) throw new Error("the agent runtime is not ready");
-			const ctx = await toolContextFor(options, api, context, runtimeRef);
-			const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
-			if (denied) return denied;
-			// The limit check and the child's creation run under the session's job lock: two parallel subagent
-			// calls cannot both pass a count with one slot left (doc/design/jobs.md "Limit").
-			const started = await withJobLimit(ctx, "subagent", String(api.taskId), async () => {
-				const rules = args.rules
-					? await parseRuleSetForWrite(options.db, ctx.orgId, args.rules, false)
-					: { default: "inherit" as const, rules: [] };
-				const quota = args.quota === undefined ? null : parseQuota(args.quota);
-				const child = await runtime.createSubagent(ctx.actor.id, {
-					callKey: String(api.taskId),
-					task: args.task,
-					rules,
-					quota,
-					...(args.model ? { model: args.model } : {}),
+			// A rerun after a restart finds the child session and submission it made before.
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const runtime = runtimeRef.current;
+				if (!runtime) throw new Error("the agent runtime is not ready");
+				const ctx = await toolContextFor(options, api, context, runtimeRef);
+				const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
+				if (denied) return denied;
+				// The limit check and the child's creation run under the session's job lock: two parallel subagent
+				// calls cannot both pass a count with one slot left (doc/design/jobs.md "Limit").
+				const started = await withJobLimit(ctx, "subagent", String(api.taskId), async () => {
+					const rules = args.rules
+						? await parseRuleSetForWrite(options.db, ctx.orgId, args.rules, false)
+						: { default: "inherit" as const, rules: [] };
+					const quota = args.quota === undefined ? null : parseQuota(args.quota);
+					const child = await runtime.createSubagent(ctx.actor.id, {
+						callKey: String(api.taskId),
+						task: args.task,
+						rules,
+						quota,
+						...(args.model ? { model: args.model } : {}),
+					});
+					await runtime.startSubagent(child.id, args.task, `subagent:${String(api.taskId)}`);
+					// The child session is the record behind the job; both derive from the same durable call key, so
+					// a replayed tool call finds both (doc/design/jobs.md "Ids"). The job is made once the run it
+					// follows started, so it is not projected as a child with no input at all, and before the lock is
+					// released, so the slot is counted.
+					const job = ctx.jobs
+						? await ctx.jobs.ensure({
+								kind: "subagent",
+								callKey: String(api.taskId),
+								...(ctx.orgId === undefined ? {} : { orgId: ctx.orgId }),
+								actor: ctx.actor,
+								sessionId: jobSessionId(ctx),
+								resourceType: "session",
+								resourceId: child.id,
+								action: subagentAction(args.task),
+							})
+						: undefined;
+					return { child, job };
 				});
-				await runtime.startSubagent(child.id, args.task, `subagent:${String(api.taskId)}`);
-				// The child session is the record behind the job; both derive from the same durable call key, so
-				// a replayed tool call finds both (doc/design/jobs.md "Ids"). The job is made once the run it
-				// follows started, so it is not projected as a child with no input at all, and before the lock is
-				// released, so the slot is counted.
-				const job = ctx.jobs
-					? await ctx.jobs.ensure({
-							kind: "subagent",
-							callKey: String(api.taskId),
-							...(ctx.orgId === undefined ? {} : { orgId: ctx.orgId }),
-							actor: ctx.actor,
-							sessionId: jobSessionId(ctx),
-							resourceType: "session",
-							resourceId: child.id,
-							action: subagentAction(args.task),
-						})
-					: undefined;
-				return { child, job };
-			});
-			if ("refused" in started) return { output: started.refused.content as never, isError: true };
-			const { child, job } = started.value;
-			const jobId = job?.id ?? child.id;
-			// A UI watching the parent finds the child here.
-			await api.details({ sessionId: child.id, job_id: jobId }, context);
-			if (args.background) {
-				return {
-					output: [
-						{
-							type: "text",
-							text: `Subagent started in the background (job ${jobId}). ` + `Get its answer with job_wait("${jobId}").`,
-						},
-					],
-					details: { sessionId: child.id, job_id: jobId, requests: [] },
-				};
-			}
-			// The foreground wait is on the job, not only on the child's run: a child that ended while it still
-			// owns background jobs is not finished, and its answer comes after the notice-woken turn
-			// (doc/design/jobs.md "States" and "Completion notices"). The wait collects a settled job.
-			if (job && ctx.jobs) {
-				const waited = await ctx.jobs.waitJob(job, null, {
-					attention: true,
-					signal: context.abortSignal,
-					ctx,
-				});
-				if (!waited) throw new Error("the subagent's job is no longer kept");
-				if (waited.state === "settled") {
-					const outcome = outcomeOf(waited);
-					if (outcome !== undefined && outcome.kind !== "succeeded") {
-						throw new Error(`the subagent did not answer (${outcome.kind})`);
-					}
-					const rendered = await ctx.jobs.render(waited, ctx);
-					const text = rendered.content
-						.flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
-						.join("\n");
-					return {
-						output: [{ type: "text", text: text || "(no answer)" }],
-						isError: rendered.isError,
-						details: { sessionId: child.id, job_id: jobId, requests: [] },
-					};
-				}
-				if (waited.state === "waiting") {
-					// The decision (an approval routed to this agent, or a quota grant) with the request block the
-					// old attention result carried.
-					const requests = await runtime.pendingAgentRequests(ctx.actor.id);
+				if ("refused" in started) return { output: started.refused.content as never, isError: true };
+				const { child, job } = started.value;
+				const jobId = job?.id ?? child.id;
+				// A UI watching the parent finds the child here.
+				await api.details({ sessionId: child.id, job_id: jobId }, context);
+				if (args.background) {
 					return {
 						output: [
 							{
 								type: "text",
 								text:
-									`The subagent is waiting for your decision.\n${subagentRequestsBlock(requests)}\n` +
+									`Subagent started in the background (job ${jobId}). ` + `Get its answer with job_wait("${jobId}").`,
+							},
+						],
+						details: { sessionId: child.id, job_id: jobId, requests: [] },
+					};
+				}
+				// The foreground wait is on the job, not only on the child's run: a child that ended while it still
+				// owns background jobs is not finished, and its answer comes after the notice-woken turn
+				// (doc/design/jobs.md "States" and "Completion notices"). The wait collects a settled job.
+				if (job && ctx.jobs) {
+					const waited = await ctx.jobs.waitJob(job, null, {
+						attention: true,
+						signal: context.abortSignal,
+						ctx,
+					});
+					if (!waited) throw new Error("the subagent's job is no longer kept");
+					if (waited.state === "settled") {
+						const outcome = outcomeOf(waited);
+						if (outcome !== undefined && outcome.kind !== "succeeded") {
+							throw new Error(`the subagent did not answer (${outcome.kind})`);
+						}
+						const rendered = await ctx.jobs.render(waited, ctx);
+						const text = rendered.content
+							.flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
+							.join("\n");
+						return {
+							output: [{ type: "text", text: text || "(no answer)" }],
+							isError: rendered.isError,
+							details: { sessionId: child.id, job_id: jobId, requests: [] },
+						};
+					}
+					if (waited.state === "waiting") {
+						// The decision (an approval routed to this agent, or a quota grant) with the request block the
+						// old attention result carried.
+						const requests = await runtime.pendingAgentRequests(ctx.actor.id);
+						return {
+							output: [
+								{
+									type: "text",
+									text:
+										`The subagent is waiting for your decision.\n${subagentRequestsBlock(requests)}\n` +
+										`Call subagent_decide(request_id, "approve" | "deny" | "escalate", reason?, tokens?), then ` +
+										`job_wait("${jobId}") for its answer.`,
+								},
+							],
+							details: { sessionId: child.id, job_id: jobId, requests: requests.map(requestJson) as never },
+						};
+					}
+					throw new Error("the subagent did not answer (the wait was aborted)");
+				}
+				// Without a job service the wait can only follow the child's run directly (an MCP-style surface).
+				const release = job === undefined ? undefined : ctx.jobs?.beginWait(job.id);
+				let result: Awaited<ReturnType<typeof runtime.waitSubagent>>;
+				try {
+					result = await runtime.waitSubagent(child.id, {
+						attention: true,
+						signal: context.abortSignal,
+						handler: ctx.actor.id,
+					});
+				} finally {
+					release?.();
+				}
+				if (result.status === "attention") {
+					return {
+						output: [
+							{
+								type: "text",
+								text:
+									`The subagent is waiting for your decision.\n${subagentRequestsBlock(result.requests)}\n` +
 									`Call subagent_decide(request_id, "approve" | "deny" | "escalate", reason?, tokens?), then ` +
 									`job_wait("${jobId}") for its answer.`,
 							},
 						],
-						details: { sessionId: child.id, job_id: jobId, requests: requests.map(requestJson) as never },
+						details: { sessionId: child.id, job_id: jobId, requests: result.requests.map(requestJson) as never },
 					};
 				}
-				throw new Error("the subagent did not answer (the wait was aborted)");
-			}
-			// Without a job service the wait can only follow the child's run directly (an MCP-style surface).
-			const release = job === undefined ? undefined : ctx.jobs?.beginWait(job.id);
-			let result: Awaited<ReturnType<typeof runtime.waitSubagent>>;
-			try {
-				result = await runtime.waitSubagent(child.id, {
-					attention: true,
-					signal: context.abortSignal,
-					handler: ctx.actor.id,
-				});
-			} finally {
-				release?.();
-			}
-			if (result.status === "attention") {
+				if (result.status === "unanswered") throw new Error(`the subagent did not answer (${result.reason})`);
+				return {
+					output: [{ type: "text", text: result.answer || "(no answer)" }],
+					details: { sessionId: child.id, job_id: jobId, requests: [] },
+				};
+			},
+		}),
+	) as unknown as ToolRegistration;
+
+	const subagentList: ToolRegistration = withArgumentNames(
+		defineTool({
+			name: "subagent_list",
+			description: "List your subagents and the requests waiting for your decision.",
+			parameters: Type.Object({}, { additionalProperties: false }),
+			execute: async (_args, api, context) => {
+				const runtime = runtimeRef.current;
+				if (!runtime) throw new Error("the agent runtime is not ready");
+				const ctx = await toolContextFor(options, api, context, runtimeRef);
+				const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
+				if (denied) return denied;
 				return {
 					output: [
 						{
 							type: "text",
-							text:
-								`The subagent is waiting for your decision.\n${subagentRequestsBlock(result.requests)}\n` +
-								`Call subagent_decide(request_id, "approve" | "deny" | "escalate", reason?, tokens?), then ` +
-								`job_wait("${jobId}") for its answer.`,
+							text: JSON.stringify({ subagents: await runtime.subagentSessions(ctx.actor.id) }, null, 2),
 						},
 					],
-					details: { sessionId: child.id, job_id: jobId, requests: result.requests.map(requestJson) as never },
 				};
-			}
-			if (result.status === "unanswered") throw new Error(`the subagent did not answer (${result.reason})`);
-			return {
-				output: [{ type: "text", text: result.answer || "(no answer)" }],
-				details: { sessionId: child.id, job_id: jobId, requests: [] },
-			};
-		},
-	}) as unknown as ToolRegistration;
-
-	const subagentList: ToolRegistration = defineTool({
-		name: "subagent_list",
-		description: "List your subagents and the requests waiting for your decision.",
-		parameters: Type.Object({}),
-		execute: async (_args, api, context) => {
-			const runtime = runtimeRef.current;
-			if (!runtime) throw new Error("the agent runtime is not ready");
-			const ctx = await toolContextFor(options, api, context, runtimeRef);
-			const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
-			if (denied) return denied;
-			return {
-				output: [
-					{
-						type: "text",
-						text: JSON.stringify({ subagents: await runtime.subagentSessions(ctx.actor.id) }, null, 2),
-					},
-				],
-			};
-		},
-	}) as unknown as ToolRegistration;
-
-	const subagentDecide: ToolRegistration = defineTool({
-		name: "subagent_decide",
-		description:
-			"Settle a subagent request that was handed to you: approve it, deny it, or escalate an approval to the user. " +
-			"Quota requests (add tokens: N) are approved or denied only. Only requests listed by subagent_list or " +
-			"attached to a tool result are yours.",
-		parameters: Type.Object({
-			request_id: Type.String({
-				description:
-					"The task, task group or external MCP call id, or the paused subagent's session id for a quota wait",
-			}),
-			decision: Type.Union([Type.Literal("approve"), Type.Literal("deny"), Type.Literal("escalate")]),
-			reason: Type.Optional(Type.String({ description: "Why; shown to the subagent and in the audit log" })),
-			tokens: Type.Optional(
-				Type.Integer({
-					minimum: 1,
-					description: "Quota requests only: tokens to add; not capped by this session's own remainder",
-				}),
-			),
+			},
 		}),
-		execute: async (args, api, context) => {
-			const runtime = runtimeRef.current;
-			if (!runtime) throw new Error("the agent runtime is not ready");
-			const ctx = await toolContextFor(options, api, context, runtimeRef);
-			const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
-			if (denied) return denied;
-			const kind = await runtime.decideAgentRequest(
-				ctx.actor.id,
-				args.request_id,
-				args.decision,
-				args.reason,
-				args.tokens,
-			);
-			const what =
-				args.decision === "escalate"
-					? "passed to the user"
-					: args.decision === "approve"
-						? kind === "quota"
-							? `granted ${args.tokens ?? 0} tokens`
-							: "approved"
-						: "denied";
-			return { output: [{ type: "text", text: `The ${kind} request ${args.request_id} was ${what}.` }] };
-		},
-	}) as unknown as ToolRegistration;
+	) as unknown as ToolRegistration;
+
+	const subagentDecide: ToolRegistration = withArgumentNames(
+		defineTool({
+			name: "subagent_decide",
+			description:
+				"Settle a subagent request that was handed to you: approve it, deny it, or escalate an approval to the user. " +
+				"Quota requests (add tokens: N) are approved or denied only. Only requests listed by subagent_list or " +
+				"attached to a tool result are yours.",
+			parameters: Type.Object(
+				{
+					request_id: Type.String({
+						description:
+							"The task, task group or external MCP call id, or the paused subagent's session id for a quota wait",
+					}),
+					decision: Type.Union([Type.Literal("approve"), Type.Literal("deny"), Type.Literal("escalate")]),
+					reason: Type.Optional(Type.String({ description: "Why; shown to the subagent and in the audit log" })),
+					tokens: Type.Optional(
+						Type.Integer({
+							minimum: 1,
+							description: "Quota requests only: tokens to add; not capped by this session's own remainder",
+						}),
+					),
+				},
+				{ additionalProperties: false },
+			),
+			execute: async (args, api, context) => {
+				const runtime = runtimeRef.current;
+				if (!runtime) throw new Error("the agent runtime is not ready");
+				const ctx = await toolContextFor(options, api, context, runtimeRef);
+				const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
+				if (denied) return denied;
+				const kind = await runtime.decideAgentRequest(
+					ctx.actor.id,
+					args.request_id,
+					args.decision,
+					args.reason,
+					args.tokens,
+				);
+				const what =
+					args.decision === "escalate"
+						? "passed to the user"
+						: args.decision === "approve"
+							? kind === "quota"
+								? `granted ${args.tokens ?? 0} tokens`
+								: "approved"
+							: "denied";
+				return { output: [{ type: "text", text: `The ${kind} request ${args.request_id} was ${what}.` }] };
+			},
+		}),
+	) as unknown as ToolRegistration;
 
 	options.subagentTool = subagent;
 	return defineExtension({
