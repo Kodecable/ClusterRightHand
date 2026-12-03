@@ -166,3 +166,17 @@ describe("the cluster tools", () => {
 		);
 	});
 });
+
+describe("the tool schema sent to the model", () => {
+	it("carries no keys the model does not need", () => {
+		const extension = clusterExtension({} as AgentRuntimeOptions, {}, {} as ModelPresets);
+		const tools = extension.tools ?? [];
+		expect(tools.length).toBeGreaterThan(0);
+		for (const tool of tools) {
+			const parameters = JSON.stringify(tool.parameters);
+			expect(parameters, tool.name).not.toContain("~standard");
+			expect(parameters, tool.name).not.toContain("~unsafe");
+			expect(parameters, tool.name).not.toContain('"$schema"');
+		}
+	});
+});

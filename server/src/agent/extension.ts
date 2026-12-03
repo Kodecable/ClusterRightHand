@@ -374,6 +374,17 @@ function withArgumentNames<T extends ToolRegistration>(tool: T): T {
 	};
 }
 
+/**
+ * A tool's parameters as the model receives them. `z.toJSONSchema` adds `$schema`, which no provider reads
+ * from a tool definition, and a non-enumerable `~standard`, which `Type.Unsafe` would clone into an enumerable
+ * key; rebuilding from the enumerable entries drops both.
+ */
+function modelParameters(input: z.ZodType): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(z.toJSONSchema(input, { target: "draft-7" })).filter(([key]) => key !== "$schema"),
+	);
+}
+
 /** Splits crhs's `wait` from the extension tool's own arguments. */
 function splitWait(args: unknown): { wait?: number; rest: Record<string, unknown> } {
 	if (typeof args !== "object" || args === null || Array.isArray(args)) return { rest: {} };
@@ -934,7 +945,7 @@ export function clusterExtension(
 			defineTool({
 				name: tool.name,
 				description: tool.description,
-				parameters: Type.Unsafe(z.toJSONSchema(tool.input, { target: "draft-7" }) as Record<string, unknown>),
+				parameters: Type.Unsafe<Record<string, unknown>>(modelParameters(tool.input)),
 				// Every call is idempotent: tasks get ids derived from the durable task id, so a rerun after a restart
 				// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "exec tool semantics").
 				replay: "safe",
