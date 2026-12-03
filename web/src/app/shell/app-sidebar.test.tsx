@@ -112,6 +112,17 @@ describe("AppSidebar terminal entry", () => {
 	});
 });
 
+describe("AppSidebar brand", () => {
+	test("opens the project's repository in a new tab", async () => {
+		await renderSidebar(0);
+		const brand = await screen.findByTestId("brand-home");
+
+		expect(brand).toHaveAttribute("href", "https://github.com/Kodecable/ClusterRightHand");
+		expect(brand).toHaveAttribute("target", "_blank");
+		expect(brand).toHaveAttribute("rel", "noopener noreferrer");
+	});
+});
+
 describe("AppSidebar administrator items", () => {
 	test("an administrator sees System settings next to Models", async () => {
 		await renderSidebar(0);

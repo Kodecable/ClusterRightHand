@@ -88,8 +88,10 @@ the soft keyboard resizes it (`--app-height`, measured from `window.visualViewpo
 does not resize the layout viewport), and the document itself never scrolls. A detail page may title the
 shell and the browser tab with the object's own name, for example a task's summary. The sidebar header
 shows the CRH mark, a self-contained blue square with white glyphs that needs no tile on the dark theme,
-and the version of the tree under the product name. The favicon set and the web manifest are served from
-the WebUI root (`web/public/`); their sources are the logo delivery package.
+and the version of the tree under the product name. The row opens the project's repository on GitHub in a
+new tab; in the collapsed icon rail the mark shrinks to stay inside the button's rounded corners. The
+favicon set and the web manifest are served from the WebUI root (`web/public/`); their sources are the
+logo delivery package.
 
 Colors, radii and spacing come from semantic design tokens. Depth is expressed only through tokens,
 in the same direction in light and dark themes. The theme is applied by an inline script before the

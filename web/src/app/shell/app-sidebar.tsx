@@ -26,14 +26,18 @@ import { CRH_VERSION, versionLabel } from "@/lib/version";
 import { NAV_GROUPS, type NavItem, navItemForPath } from "./nav";
 import { UserMenu } from "./user-menu";
 
+/** The project's repository, opened from the brand row. */
+const REPOSITORY_URL = "https://github.com/Kodecable/ClusterRightHand";
+
 /**
  * The CRH mark: a self-contained blue square with white glyphs, so it needs no tile of its own on the
- * dark sidebar.
+ * dark sidebar. A collapsed rail's button is the logo's 32px size, and its rounded corners would clip the
+ * tile's own; the mark shrinks to stay inside them.
  */
 function Logo() {
 	return (
 		<div className="flex size-8 shrink-0 items-center justify-center">
-			<img src={logoUrl} alt="" className="size-8" draggable={false} />
+			<img src={logoUrl} alt="" className="size-8 group-data-[collapsible=icon]:size-7" draggable={false} />
 		</div>
 	);
 }
@@ -86,8 +90,16 @@ export function AppSidebar() {
 					<SidebarMenuItem>
 						<SidebarMenuButton
 							size="lg"
-							tooltip={tooltipFor("ClusterRightHand")}
-							render={<Link to="/sessions" data-testid="brand-home" aria-label="ClusterRightHand" />}
+							tooltip={tooltipFor("ClusterRightHand on GitHub")}
+							render={
+								<a
+									href={REPOSITORY_URL}
+									target="_blank"
+									rel="noopener noreferrer"
+									data-testid="brand-home"
+									aria-label="ClusterRightHand on GitHub"
+								/>
+							}
 						>
 							<Logo />
 							<div className="grid flex-1 text-left leading-tight">

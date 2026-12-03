@@ -68,6 +68,19 @@ test("collapsing the sidebar persists across a reload and shows tooltips", async
 
 	await page.getByTestId("nav-sessions").hover();
 	await expect(page.locator('[data-slot="tooltip-content"]:visible').filter({ hasText: "Sessions" })).toBeVisible();
+
+	// The collapsed rail's button is as tall as the mark and its rounded corners used to clip it: the logo
+	// keeps a margin on every side. The row itself opens the project's repository in a new tab.
+	const brand = page.getByTestId("brand-home");
+	await expect(brand).toHaveAttribute("href", "https://github.com/Kodecable/ClusterRightHand");
+	await expect(brand).toHaveAttribute("target", "_blank");
+	const button = await brand.boundingBox();
+	const logo = await brand.locator("img").boundingBox();
+	if (!button || !logo) throw new Error("the brand or its logo has no box");
+	expect(logo.x).toBeGreaterThan(button.x);
+	expect(logo.y).toBeGreaterThan(button.y);
+	expect(logo.x + logo.width).toBeLessThan(button.x + button.width);
+	expect(logo.y + logo.height).toBeLessThan(button.y + button.height);
 });
 
 test("theme and language switch without reloading the app", async ({ page }) => {
