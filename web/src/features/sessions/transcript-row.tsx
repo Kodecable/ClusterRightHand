@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { SafeMarkdown, StreamingMarkdown } from "@/markdown/SafeMarkdown";
 import { useStreamingText } from "@/markdown/stream-store";
 import { AttachmentChip } from "./attachment-chip";
-import { MessageActions, MessageTime, replyFinishedAt } from "./message-actions";
+import { MessageActions, MessageTime, replyFinishedAt, TurnUsageBadge } from "./message-actions";
 import { ToolCard } from "./tool-card";
 import type { NoticeItem, TranscriptItem } from "./transcript-items";
 import { TranscriptLine } from "./transcript-line";
@@ -297,6 +297,7 @@ export function ReplyActionsRow({
 						{forkPending ? <LoaderCircleIcon className="animate-spin" /> : <GitBranchIcon />}
 					</Button>
 				)}
+				<TurnUsageBadge turnUsage={item.turnUsage} />
 				<MessageTime at={replyFinishedAt(item)} />
 			</MessageActions>
 		</div>

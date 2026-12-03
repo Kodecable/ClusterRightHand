@@ -1,6 +1,6 @@
 /** The derived transcript view of a session's state: what the rows render, in display order. */
 
-import type { ChatAttachment, JobNotice } from "@crh/api";
+import type { ChatAttachment, JobNotice, TurnUsage } from "@crh/api";
 import type { Json, JsonObject, Message, TextBlock, ThinkingBlock, ToolCallBlock } from "./session-events";
 import type { SessionState } from "./session-reducer";
 
@@ -33,6 +33,8 @@ type TranscriptItemRow =
 			at?: number;
 			/** How long the producing assistant message took. */
 			durationMs?: number;
+			/** The turn's summed usage, on its final reply (doc/design/webui.md "Message rendering"). */
+			turnUsage?: TurnUsage;
 	  }
 	| {
 			kind: "thinking";
@@ -206,6 +208,7 @@ export function transcript(state: SessionState): TranscriptItem[] {
 		m: Extract<Message, { role: "assistant" }>,
 		streaming: boolean,
 		liveRow: boolean,
+		turnUsage: TurnUsage | undefined,
 	) => {
 		const entry = entryId === undefined ? {} : { entryId };
 		const timing = {
@@ -232,6 +235,7 @@ export function transcript(state: SessionState): TranscriptItem[] {
 						...entry,
 						...(liveRow ? { live: true } : {}),
 						...timing,
+						...(turnUsage === undefined ? {} : { turnUsage }),
 					});
 			} else if (b.type === "thinking") {
 				const text = (b as ThinkingBlock).thinking;
@@ -279,7 +283,7 @@ export function transcript(state: SessionState): TranscriptItem[] {
 			});
 		}
 	};
-	for (const { id, kind, message, data } of ordered) {
+	for (const { id, kind, message, data, turnUsage } of ordered) {
 		if (kind === "pi.compaction" && message.role === "user") {
 			items.push({ kind: "compaction", key: id, entryId: id, text: userText(message.content) });
 		} else if (kind === "crh.notice") {
@@ -300,10 +304,10 @@ export function transcript(state: SessionState): TranscriptItem[] {
 			});
 		} else if (message.role === "assistant") {
 			const liveKey = state.streamedKeys[id];
-			addAssistant(id, liveKey ?? id, message, false, liveKey !== undefined);
+			addAssistant(id, liveKey ?? id, message, false, liveKey !== undefined, turnUsage);
 		}
 	}
-	if (state.streaming) addAssistant(undefined, state.liveKey ?? "streaming", state.streaming, true, true);
+	if (state.streaming) addAssistant(undefined, state.liveKey ?? "streaming", state.streaming, true, true, undefined);
 	// One live row per running compaction, always after everything already shown (doc/design/webui.md "Message rendering").
 	for (const { taskId } of state.compactions) items.push({ kind: "compacting", key: `compacting/${taskId}` });
 	return items;

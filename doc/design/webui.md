@@ -697,10 +697,15 @@ raw Markdown for a reply. The row is always shown, in muted colours, so the acti
 hovering. It also carries the message's time: when a user message was sent, before its Copy, and when a
 final answer finished (its assistant message's start plus its duration), after the buttons, in the short
 absolute form ([Status, time and task results](#status-time-and-task-results)); a message without a time
-shows none. Viewers of a shared
-session get the same copy button. Beside Copy on a final answer, the owner gets Fork, which forks the
-session at that reply and opens the new session; it is absent while the turn is still running and for
-every viewer but the owner.
+shows none. Viewers of a shared session get the same copy button. Beside Copy on a final answer, the owner
+gets Fork, which forks the session at that reply and opens the new session; it is absent while the turn is
+still running and for every viewer but the owner.
+
+A final answer's row also carries the turn's summed tokens between the fork button and the time: a database
+icon and a compact number (for example `5.6M`). Its tooltip names the provider and model and breaks the sum
+into input, cache read with its share of the prompt, cache write when the provider reports one, and output.
+The server sums the turn's own main-agent calls when it serves the transcript; a subagent session has no
+badge, and neither does a turn without reported usage or one longer than 512 entries.
 
 ### Jumping to a message
 

@@ -248,6 +248,25 @@ export const SessionCompactResponseSchema = z
 /** `POST /api/sessions/{id}/quota`: the decision was recorded; these sessions left their quota wait. */
 export const SessionQuotaResponseSchema = z.object({ ok: z.literal(true), sessions: z.array(z.string()) });
 
+/** A turn's summed usage and the models that produced it (doc/design/webui.md "Message rendering"). */
+const TurnUsageSchema = z.object({
+	usage: z.object({
+		input: z.number(),
+		output: z.number(),
+		cacheRead: z.number(),
+		cacheWrite: z.number(),
+		totalTokens: z.number(),
+		cost: z.object({
+			input: z.number(),
+			output: z.number(),
+			cacheRead: z.number(),
+			cacheWrite: z.number(),
+			total: z.number(),
+		}),
+	}),
+	models: z.array(z.object({ provider: z.string(), modelId: z.string() })),
+});
+
 /** `GET /api/sessions/{id}/entries`: one page of older entries, oldest first. */
 export const SessionEntrySchema = z
 	.object({
@@ -257,6 +276,9 @@ export const SessionEntrySchema = z
 		kind: z.string(),
 		model: z.array(z.unknown()).optional().describe("The model-facing messages the entry contributes."),
 		data: z.unknown().optional().describe("Application payload of the entry kind."),
+		turnUsage: TurnUsageSchema.optional().describe(
+			"The turn's summed usage, on its final reply; absent when unknown, on a subagent, or above the aggregation cap.",
+		),
 	})
 	.meta({ id: "SessionEntry" });
 

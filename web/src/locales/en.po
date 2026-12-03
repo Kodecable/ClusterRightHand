@@ -1140,6 +1140,15 @@ msgstr "Built-in"
 msgid "Cache hit: {0} / {1}"
 msgstr "Cache hit: {0} / {1}"
 
+msgid "Cache"
+msgstr "Cache"
+
+msgid "Cache write"
+msgstr "Cache write"
+
+msgid "Input"
+msgstr "Input"
+
 #: src/features/system-settings/attachments-section.tsx
 msgid "Cache size on disk"
 msgstr "Cache size on disk"

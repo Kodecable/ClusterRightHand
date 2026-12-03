@@ -1140,6 +1140,15 @@ msgstr "内置"
 msgid "Cache hit: {0} / {1}"
 msgstr "缓存命中：{0} / {1}"
 
+msgid "Cache"
+msgstr "缓存"
+
+msgid "Cache write"
+msgstr "缓存写入"
+
+msgid "Input"
+msgstr "输入"
+
 #: src/features/system-settings/attachments-section.tsx
 msgid "Cache size on disk"
 msgstr "磁盘缓存大小"

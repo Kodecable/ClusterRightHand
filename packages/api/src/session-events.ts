@@ -82,6 +82,20 @@ export interface EntryRecord {
 	model?: Message[];
 	/** Application payload of the entry kind, for example a compaction's reason and summary. */
 	data?: Json;
+	/**
+	 * On a turn's final reply: the turn's own model calls and their summed usage, for the badge beside the
+	 * reply actions. Absent when the provider reported none, the session is a subagent, or the turn holds more
+	 * entries than the aggregation reads (doc/design/webui.md "Message rendering").
+	 */
+	turnUsage?: TurnUsage;
+}
+
+/** A turn's summed model usage and the models that produced it. */
+export interface TurnUsage {
+	/** Every main-agent call of the turn, the final answer included. */
+	usage: Usage;
+	/** The `provider`/`model` pairs used in the turn, in order; usually one. */
+	models: { provider: string; modelId: string }[];
 }
 
 /** One tool call of the current round, as the snapshot presents it. */

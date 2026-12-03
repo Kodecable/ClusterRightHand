@@ -1,4 +1,4 @@
-import type { ChatAttachment, SessionEntriesPage, SessionOutlinePage, SessionOutlineTurn } from "@crh/api";
+import type { ChatAttachment, SessionEntriesPage, SessionOutlinePage, SessionOutlineTurn, TurnUsage } from "@crh/api";
 import { withAbortSignal } from "@earendil-works/chord/context";
 import {
 	type AgentEvent,
@@ -37,6 +37,7 @@ import { endSessionWork, refreshState } from "./runtime-state.ts";
 import { submit } from "./runtime-submissions.ts";
 import { toEntryRecord, toSessionEvent, toSnapshotEvent } from "./session-events.ts";
 import { markSessionsIdle } from "./session-state.ts";
+import { isFinalAssistantEntry, isTurnStart, MAX_TURN_USAGE_ENTRIES, turnUsageOfEntries } from "./turn-usage.ts";
 
 /**
  * Session lifecycle (doc/design/agent-runtime.md): creating a root (a user's session or a schedule run's), reading
@@ -932,7 +933,7 @@ export async function watch(
 		});
 	}
 	try {
-		await onEvents([await snapshotEvent(host, conversation, stream.snapshot)]);
+		await onEvents([await snapshotEvent(host, row, conversation, stream.snapshot)]);
 		if (signal?.aborted) {
 			stop();
 			return stop;
@@ -949,9 +950,10 @@ export async function watch(
 			return stop;
 		}
 		stream.start(async (events) => {
+			const turnUsages = await liveTurnUsages(host, conversation, row, events);
 			const converted = events
 				.filter(isShownEvent)
-				.map(toSessionEvent)
+				.map((event) => toSessionEvent(event, turnUsages))
 				.filter((event): event is SessionEvent => event !== null);
 			if (converted.length > 0) await onEvents(converted);
 		});
@@ -962,6 +964,111 @@ export async function watch(
 	}
 }
 
+/** Entries one backward read asks for while completing the turn that starts before a page. */
+const TURN_USAGE_READ_PAGE = 100;
+
+/**
+ * The usage of each turn whose final reply is in `entries`, keyed by that entry's id (doc/design/webui.md
+ * "Message rendering"). A page can start inside a turn: its oldest segment is completed by reading older
+ * entries, up to `MAX_TURN_USAGE_ENTRIES`; a longer turn gets no badge. Subagent sessions get none.
+ */
+async function turnUsageByEntry(
+	host: RuntimeHost,
+	conversation: Conversation,
+	row: SessionRow,
+	entries: readonly PiEntryRecord[],
+): Promise<Map<number, TurnUsage>> {
+	const result = new Map<number, TurnUsage>();
+	if (row.parent_session_id !== null || entries.length === 0) return result;
+	const segments: { entries: PiEntryRecord[]; startsBefore: boolean }[] = [];
+	for (const entry of entries) {
+		const last = segments[segments.length - 1];
+		if (last === undefined || isTurnStart(entry)) {
+			segments.push({ entries: [entry], startsBefore: last === undefined && !isTurnStart(entry) });
+		} else {
+			last.entries.push(entry);
+		}
+	}
+	for (const segment of segments) {
+		const final = [...segment.entries].reverse().find(isFinalAssistantEntry);
+		if (final === undefined) continue;
+		// The starting input is not a model call, so it is not one of the turn's usage entries.
+		const turnEntries = segment.startsBefore ? [...segment.entries] : segment.entries.slice(1);
+		let complete = !segment.startsBefore;
+		let cursor: Cursor | undefined = segment.startsBefore
+			? { after: Number(segment.entries[0]?.id), order: "descending" }
+			: undefined;
+		while (!complete && turnEntries.length <= MAX_TURN_USAGE_ENTRIES) {
+			const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, host.context);
+			for (const entry of page.items) {
+				if (!isShownEntry(entry)) continue;
+				if (isTurnStart(entry)) {
+					complete = true;
+					break;
+				}
+				turnEntries.push(entry);
+				if (turnEntries.length > MAX_TURN_USAGE_ENTRIES) break;
+			}
+			if (complete) break;
+			if (!page.next) {
+				// The conversation starts here: the turn has no earlier entries.
+				complete = true;
+				break;
+			}
+			cursor = page.next;
+		}
+		if (!complete) continue;
+		const turnUsage = turnUsageOfEntries(turnEntries);
+		if (turnUsage === undefined) continue;
+		result.set(Number(final.id), turnUsage);
+	}
+	return result;
+}
+
+/** One final reply's turn usage, reading backwards from it to the turn's start (bounded by the cap). */
+async function liveTurnUsage(
+	host: RuntimeHost,
+	conversation: Conversation,
+	row: SessionRow,
+	final: PiEntryRecord,
+): Promise<TurnUsage | undefined> {
+	if (row.parent_session_id !== null || !isFinalAssistantEntry(final)) return undefined;
+	const entries: PiEntryRecord[] = [final];
+	let cursor: Cursor | undefined = { after: Number(final.id), order: "descending" };
+	for (;;) {
+		if (entries.length > MAX_TURN_USAGE_ENTRIES) return undefined;
+		const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, host.context);
+		for (const entry of page.items) {
+			if (!isShownEntry(entry)) continue;
+			if (isTurnStart(entry)) return turnUsageOfEntries(entries);
+			entries.push(entry);
+			if (entries.length > MAX_TURN_USAGE_ENTRIES) return undefined;
+		}
+		if (!page.next) return turnUsageOfEntries(entries);
+		cursor = page.next;
+	}
+}
+
+/** The turn usage for final replies in one live event batch, so their badge appears without a reload. */
+async function liveTurnUsages(
+	host: RuntimeHost,
+	conversation: Conversation,
+	row: SessionRow,
+	events: readonly AgentEvent[],
+): Promise<Map<number, TurnUsage>> {
+	const result = new Map<number, TurnUsage>();
+	if (row.parent_session_id !== null) return result;
+	for (const event of events) {
+		if (event.type !== "message_end" && event.type !== "entry_appended") continue;
+		if (!isFinalAssistantEntry(event.entry)) continue;
+		const id = Number(event.entry.id);
+		if (result.has(id)) continue;
+		const usage = await liveTurnUsage(host, conversation, row, event.entry);
+		if (usage !== undefined) result.set(id, usage);
+	}
+	return result;
+}
+
 /**
  * The first event of a watch, cut down to what the WebUI renders: the newest `SNAPSHOT_ENTRIES` shown entries
  * (system messages are not shown) and a `historyCursor` for `GET /sessions/:id/entries` when older records
@@ -970,6 +1077,7 @@ export async function watch(
  */
 async function snapshotEvent(
 	host: RuntimeHost,
+	row: SessionRow,
 	conversation: Conversation,
 	snapshot: PiSnapshotEvent,
 ): Promise<SessionEvent> {
@@ -987,7 +1095,9 @@ async function snapshotEvent(
 			historyCursor = encodeCursor([], Number(oldestEntry.id));
 		}
 	}
-	return toSnapshotEvent(snapshot, kept, historyCursor);
+	const ordered = [...kept].sort((a, b) => Number(a.id) - Number(b.id));
+	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
+	return toSnapshotEvent(snapshot, kept, historyCursor, turnUsages);
 }
 
 /** Whether the conversation has any record (shown or not) older than `entryId`; one indexed read. */
@@ -1013,7 +1123,7 @@ export async function entriesPage(
 	before: number | undefined,
 	limit: number,
 ): Promise<SessionEntriesPage> {
-	const { conversation } = await loadConversation(host, sessionId);
+	const { row, conversation } = await loadConversation(host, sessionId);
 	const wanted = limit + 1;
 	const collected: PiEntryRecord[] = [];
 	let cursor: Cursor | undefined = before === undefined ? undefined : { after: before, order: "descending" };
@@ -1025,8 +1135,10 @@ export async function entriesPage(
 	}
 	const pageEntries = collected.slice(0, limit);
 	const oldest = pageEntries[pageEntries.length - 1];
+	const ordered = [...pageEntries].reverse();
+	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
 	return {
-		entries: pageEntries.reverse().map(toEntryRecord),
+		entries: ordered.map((entry) => toEntryRecord(entry, turnUsages.get(Number(entry.id)))),
 		historyCursor: collected.length > limit && oldest ? encodeCursor([], Number(oldest.id)) : null,
 	};
 }

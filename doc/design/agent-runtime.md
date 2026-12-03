@@ -614,7 +614,11 @@ A session's generation statistics describe only its own main-agent calls: turns 
 produced at least one call), steps (model calls), time to first token and decode time. Timing is measured
 at the provider stream by wrapping the harness's model access, so it is recorded whether or not anyone
 is watching. Cache hit rate is computed from prompt and cache-read token counts, which cover the whole
-tree. The statistics are display-only and do not affect quotas.
+tree. The statistics are display-only and do not affect quotas. A turn's summed usage for the transcript
+badge is computed while a page or the snapshot is read, not stored: the server groups the page's
+entries into turns, reads older entries when a turn starts before the page, and stops at 512 entries
+or at the turn's start. A longer turn, a turn without reported usage and every subagent session get no
+usage; the badge is then absent.
 
 ## Provider network errors
 

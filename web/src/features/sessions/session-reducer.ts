@@ -14,6 +14,7 @@ import type {
 	TextBlock,
 	ThinkingBlock,
 	ToolCallBlock,
+	TurnUsage,
 	UsageState,
 } from "./session-events";
 
@@ -42,7 +43,7 @@ export interface SessionState {
 	/** False until the first snapshot arrived. */
 	ready: boolean;
 	/** Committed transcript messages in order; `kind` keeps the entry type (`pi.compaction` is a note row). */
-	entries: { id: string; kind: string; message: Message; data?: Json }[];
+	entries: { id: string; kind: string; message: Message; data?: Json; turnUsage?: TurnUsage }[];
 	/** The assistant message being generated. */
 	streaming: Extract<Message, { role: "assistant" }> | undefined;
 	/**
@@ -107,6 +108,7 @@ function shownEntry(entry: EntryRecord | undefined): ShownEntry | undefined {
 		kind: entry.kind,
 		message,
 		...(entry.data === undefined ? {} : { data: entry.data }),
+		...(entry.turnUsage === undefined ? {} : { turnUsage: entry.turnUsage }),
 	};
 }
 

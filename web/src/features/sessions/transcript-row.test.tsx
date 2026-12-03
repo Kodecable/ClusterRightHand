@@ -11,7 +11,7 @@ import { initialState } from "./session-reducer";
 import { callStillOpen, toolLine } from "./tool-call";
 import type { TranscriptItem } from "./transcript-items";
 import { transcript } from "./transcript-items";
-import { TranscriptRow } from "./transcript-row";
+import { ReplyActionsRow, TranscriptRow } from "./transcript-row";
 import { TranscriptStreams } from "./transcript-streams";
 
 vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn(async () => true) }));
@@ -1344,5 +1344,45 @@ describe("attachment chips and crh.user_input", () => {
 				expect.anything(),
 			),
 		);
+	});
+});
+
+describe("ReplyActionsRow turn usage", () => {
+	const turnUsage = {
+		usage: {
+			input: 1_000_000,
+			output: 400_000,
+			cacheRead: 4_000_000,
+			cacheWrite: 200_000,
+			totalTokens: 5_600_000,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		models: [{ provider: "opencode-go", modelId: "deepseek-v4.1-flash" }],
+	};
+	const item = {
+		kind: "text" as const,
+		key: "a1",
+		text: "done",
+		streaming: false,
+		final: true,
+		entryId: "1",
+		turnUsage,
+	};
+
+	test("shows the turn's summed usage beside the reply actions", () => {
+		renderWithI18n(<ReplyActionsRow item={item} />, "en");
+		const badge = screen.getByTestId("turn-usage");
+		expect(badge).toHaveTextContent("5.6M");
+		const title = badge.getAttribute("title") ?? "";
+		expect(title).toContain("opencode-go / deepseek-v4.1-flash");
+		expect(title).toContain("Input: 1M");
+		expect(title).toContain("Cache: 4M (77%)");
+		expect(title).toContain("Cache write: 200K");
+		expect(title).toContain("Output: 400K");
+	});
+
+	test("has no badge when the usage is absent", () => {
+		renderWithI18n(<ReplyActionsRow item={{ ...item, turnUsage: undefined }} />, "en");
+		expect(screen.queryByTestId("turn-usage")).toBeNull();
 	});
 });

@@ -17,6 +17,7 @@ import type {
 	SnapshotCompaction,
 	SnapshotEvent,
 	SnapshotState,
+	TurnUsage,
 	Usage,
 	UsageState,
 } from "@crh/api";
@@ -45,7 +46,7 @@ import type {
  * config change is covered by `snapshot`, a submission by `inbox_update`/`message_*`, and a deferred poll by the
  * generation partial the stream already sends).
  */
-export function toSessionEvent(event: AgentEvent): SessionEvent | null {
+export function toSessionEvent(event: AgentEvent, turnUsages?: ReadonlyMap<number, TurnUsage>): SessionEvent | null {
 	switch (event.type) {
 		case "snapshot":
 			return toSnapshotEvent(event);
@@ -60,7 +61,7 @@ export function toSessionEvent(event: AgentEvent): SessionEvent | null {
 		case "message_update":
 			return { type: "message_update", usage: toUsage(event.usage), changes: event.changes.map(toMessageChange) };
 		case "message_end":
-			return { type: "message_end", entry: toEntryRecord(event.entry) };
+			return { type: "message_end", entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) };
 		case "tool_execution_start":
 			return {
 				type: "tool_execution_start",
@@ -84,12 +85,14 @@ export function toSessionEvent(event: AgentEvent): SessionEvent | null {
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
 				...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-				...(event.entry === undefined ? {} : { entry: toEntryRecord(event.entry) }),
+				...(event.entry === undefined
+					? {}
+					: { entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) }),
 			};
 		case "inbox_update":
 			return { type: "inbox_update", items: event.items.map((item) => ({ id: item.id, mode: item.mode })) };
 		case "entry_appended":
-			return { type: "entry_appended", entry: toEntryRecord(event.entry) };
+			return { type: "entry_appended", entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) };
 		case "usage_changed":
 			return { type: "usage_changed", usage: toUsageState(event.usage) };
 		case "auto_retry_start":
@@ -128,11 +131,12 @@ export function toSnapshotEvent(
 	snapshot: PiSnapshotEvent,
 	entries: readonly PiEntryRecord[] = snapshot.entries,
 	historyCursor?: string | null,
+	turnUsages?: ReadonlyMap<number, TurnUsage>,
 ): SnapshotEvent {
 	return {
 		type: "snapshot",
 		snapshot: {
-			entries: entries.map(toEntryRecord),
+			entries: entries.map((entry) => toEntryRecord(entry, turnUsages?.get(Number(entry.id)))),
 			...(historyCursor === undefined ? {} : { historyCursor }),
 			...(snapshot.run === undefined ? {} : { run: { inputs: [...snapshot.run.inputs] } }),
 			...(snapshot.generation === undefined ? {} : { generation: toGeneration(snapshot.generation) }),
@@ -144,13 +148,14 @@ export function toSnapshotEvent(
 	};
 }
 
-/** One pi entry as the WebUI's EntryRecord: identity, kind, model messages and data only. */
-export function toEntryRecord(entry: PiEntryRecord): EntryRecord {
+/** One pi entry as the WebUI's EntryRecord: identity, kind, model messages, data and the turn's usage only. */
+export function toEntryRecord(entry: PiEntryRecord, turnUsage?: TurnUsage): EntryRecord {
 	return {
 		id: entry.id,
 		kind: entry.kind,
 		...(entry.model === undefined ? {} : { model: entry.model.map(toMessage) }),
 		...(entry.data === undefined ? {} : { data: toJson(entry.data) }),
+		...(turnUsage === undefined ? {} : { turnUsage }),
 	};
 }
 

@@ -22,6 +22,7 @@ export type {
 	ThinkingBlock,
 	ToolCallBlock,
 	ToolSlot,
+	TurnUsage,
 	Usage,
 	UsageState,
 } from "@crh/api";
