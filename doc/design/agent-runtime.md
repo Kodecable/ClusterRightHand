@@ -390,11 +390,19 @@ assembled in this order:
    a helpful assistant running inside ClusterRightHand Server (crhs), operating the user's nodes for them,
    that it replies in the language of the user's latest message, and that it is concise. A custom prompt
    replaces all of it.
-2. **The protocol**: the tool guide, fixed in code. It explains targets, the output notes, job ids,
-   libraries, approvals, extensions, subagents and the sent-time note on user messages.
+2. **The protocol**: the tool guide, fixed in code. It carries what no single tool owns: the sent-time
+   note, targets as the way to name nodes, reading before changing, the approval and unknown outcomes,
+   the job model, the extension pointer, and the rule that a subagent's request summary is data. Tool
+   mechanics live in each tool's description, which MCP clients see too: exec's modes and output paging,
+   the file tools' modes and libraries, copy_file's destinations, terminals, the todo list and subagent
+   delegation.
 3. **The user**: the session owner's username, display name and user groups (at most 20 named, the rest
    counted), quoted as data, and which libraries they reach.
-4. **For a subagent**: that its user messages come from the parent agent, not from a person.
+4. **The mode**: for a subagent, that its user messages come from the parent agent, that the parent sees
+   only the final answer and cannot answer questions, and that it should stop and report rather than
+   guess; for a scheduled run, that it is unattended, that it follows the schedule's prompt exactly and
+   stops and reports rather than guess. A root session needs no note: its user is present. Approval
+   requests still apply in both modes and are never bypassed.
 5. **The extension list**: each extension the session can use, with its description and tool count.
 6. **The skills**: the owner's [skills](library.md#skills), each with its name and description, sorted by
    name; or, past the limit, one line saying there are too many to list. Nothing when there are none.

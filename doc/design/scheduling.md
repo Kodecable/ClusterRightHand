@@ -37,8 +37,9 @@ Triggering and submitting are separate steps, so a crash between them neither lo
    schedule's next time. A duplicate trigger is rejected by the unique constraint.
 2. **Submit.** A submitter claims the pending run, stops the previous instance, and creates the session
    with its first message, the schedule's prompt. Its sent time is in the schedule's time zone
-   ([Message time](agent-runtime.md#message-time)). The session id and request id are derived from the run, so repeating the
-   submission is idempotent.
+   ([Message time](agent-runtime.md#message-time)). The session's system prompt names it as an unattended
+   scheduled run ([Session system prompt](agent-runtime.md#session-system-prompt)). The session id and
+   request id are derived from the run, so repeating the submission is idempotent.
 3. **Recovery.** At startup crhs finishes interrupted preemptions, submits leftover pending runs, and
    reconciles runs that ended while it was down. Running sessions continue through durable's recovery.
 4. **Finish.** A run is final when its session is idle and owns no unsettled job, and is `succeeded`

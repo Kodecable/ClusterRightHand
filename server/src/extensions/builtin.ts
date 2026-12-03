@@ -150,7 +150,11 @@ const API_TOOLS: readonly ExtensionTool[] = [
 		title: "Make an API request",
 		description:
 			"Call one crhs API route as the session owner, through the same route definitions, access checks and " +
-			"rules as the WebUI. Returns the status and the JSON response, or a description of a binary response.",
+			"rules as the WebUI. Returns the status and the JSON response, or a description of a binary response. " +
+			"Host metrics: GET /api/nodes/{id}/metrics?range=24h&points=24&fields=avg,max; series is optional and " +
+			"defaults to an overview (up, uptime, cpu.total, load.1, mem totals, the first filesystem, net rates); " +
+			"pass series such as cpu.total, mem.*, disk.* or net.rx_bytes_per_sec. The node id comes from list_nodes or " +
+			"node_info; reading metrics needs no approval.",
 		inputSchema: API_REQUEST_INPUT,
 		annotations: null,
 	},

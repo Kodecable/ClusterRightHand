@@ -8,6 +8,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import {
 	DEFAULT_SESSION_PROMPT,
+	SCHEDULED_NOTE,
 	SESSION_TOOL_GUIDE,
 	SUBAGENT_NOTE,
 	sessionSystemPrompt,
@@ -25,6 +26,7 @@ import { createLibraryBackend, type LibraryBackend } from "../src/library/backen
 import { beginLibraryUpload } from "../src/library/files.ts";
 import { findLibraryByRef } from "../src/library/library.ts";
 import type { Db } from "../src/storage/db.ts";
+import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { addUserGroupMember, createUserGroup } from "../src/users/user-groups.ts";
 import { openTestDb } from "./helpers/db.ts";
@@ -345,4 +347,58 @@ it("ignores AGENTS.md in a group library", async () => {
 	const prompt = systemPromptOf(captured[0] as TranscriptContext);
 	expect(prompt).not.toContain("User instructions:");
 	expect(prompt).not.toContain("Group standing instructions");
+});
+
+it("tells a scheduled run that it is unattended", async () => {
+	const owner = await member("scheduled");
+	const now = new Date().toISOString();
+	await db
+		.insertInto("schedules")
+		.values({
+			id: "scheduled-prompt",
+			org_id: await defaultOrgId(db),
+			owner_user_id: owner.userId,
+			name: "nightly",
+			prompt: "check the disks",
+			model: JSON.stringify(model()),
+			token_budget: null,
+			cron: "0 3 * * *",
+			timezone: "UTC",
+			catch_up: 0,
+			enabled: 1,
+			next_run_at: null,
+			report_account_id: null,
+			report_on: "always",
+			created_at: now,
+			updated_at: now,
+		})
+		.execute();
+	const session = await runtime.createScheduledSession(owner, {
+		id: "scheduled-prompt-run",
+		title: "nightly",
+		model: model(),
+		budgetRemaining: null,
+		scheduleId: "scheduled-prompt",
+		rulePreset: "ask",
+	});
+	const captured: TranscriptContext[] = [];
+	faux.setResponses([
+		(context) => {
+			captured.push(context);
+			return fauxAssistantMessage([fauxText("ok")]);
+		},
+	]);
+	const submissionId = await runtime.submitAsSchedule(
+		session.id,
+		"scheduled-prompt",
+		"check the disks",
+		"scheduled-prompt-1",
+		{ timeZone: "UTC" },
+	);
+	expect((await waitSubmission(runtime, session.id, submissionId)).status).toBe("done");
+	const prompt = systemPromptOf(captured[0] as TranscriptContext);
+	expect(prompt).toBe(
+		`${sessionSystemPrompt(null)}\n\n${userNote(owner.username)}\n\n${SCHEDULED_NOTE}${BUILTIN_GUIDE}`,
+	);
+	expect(prompt).not.toContain(SUBAGENT_NOTE);
 });

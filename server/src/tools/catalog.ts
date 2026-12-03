@@ -329,8 +329,9 @@ const exec = define({
 		"Run a command on one node, or on several with targets. Give cmd (run with the node's POSIX sh) or argv. " +
 		"Returns the command's output and exit status as text; long-running tasks return a job id to follow with " +
 		"job_wait. A batch runs one task per node and returns each node's output tail as text, within one budget " +
-		"shared by the batch. with_output: false returns JSON with the status and the path of the full output file " +
-		"instead, for a single task too; max_lines/max_bytes cap each node's output and need with_output: true. " +
+		"shared by the batch. When the output is truncated, the note gives its line range and the path of the full " +
+		"output on the node; read that path with read_file. with_output: false returns JSON with the status and that " +
+		"path instead, for a single task too; max_lines/max_bytes cap each node's output and need with_output: true. " +
 		"The task may first need the user's approval.",
 	input: z.object({
 		targets: targetsField,
@@ -2008,7 +2009,8 @@ const ptyOpenTool = define({
 		"Open an interactive terminal on a node and return its id. `idle_timeout` (seconds) is required: the " +
 		"terminal closes when nobody is attached, no pty_watch runs and every session that created or is " +
 		"associated with it is idle for that long. A privileged terminal is authorized once at open and may " +
-		"wait for the user's approval and signature.",
+		"wait for the user's approval and signature. Use a terminal only for work that needs a shell kept open; " +
+		"one-off commands are exec.",
 	input: z.object({
 		node: z.string().describe("A node name or id you have access to"),
 		argv: z
