@@ -361,7 +361,7 @@ export function TranscriptRow({
 					item.kind === "compaction" ||
 					item.kind === "compacting") &&
 					"pb-1",
-				highlighted && "rounded-md bg-yellow-200/40 ring-2 ring-yellow-400/70 dark:bg-yellow-500/20",
+				highlighted && "rounded-md bg-yellow-200/40 dark:bg-yellow-500/20",
 			)}
 		>
 			{item.kind === "user" && (
