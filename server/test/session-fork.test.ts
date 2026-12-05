@@ -693,7 +693,7 @@ it("refuses process entries, thinking, tool results, user entries and unknown or
 	)?.id;
 	expect(processId).toBeDefined();
 	const toolResultId = entryOfKind(entries, "pi.tool-result");
-	const userEntryId = entryOfKind(entries, "pi.user");
+	const userEntryId = entryOfKind(entries, "crh.user_input");
 	const finalId = replyEntryId(entries, "kinds answer");
 
 	for (const [entryId, label] of [

@@ -23,6 +23,7 @@ import {
 	approvalRequestForTask,
 	approvalRequestForTaskGroup,
 } from "../approvals/request.ts";
+import { sessionDecisionWaits } from "../approvals/waits.ts";
 import type { Audit } from "../audit/audit.ts";
 import { userActor } from "../audit/audit.ts";
 import { LoginLimiter } from "../auth/login-limiter.ts";
@@ -1006,6 +1007,24 @@ export class ChannelManager {
 			// The thread is the source only while its account belongs to the owner; a shared user's message
 			// counts as the WebUI, so notifications keep following the owner.
 			const owner = await sessionOwner(this.#options.db, thread.session_id);
+			const session = await this.#options.db
+				.selectFrom("sessions")
+				.select(["state", "waiting_kind"])
+				.where("id", "=", thread.session_id)
+				.executeTakeFirst();
+			const busy = session !== undefined && session.state !== "idle";
+			// A chat message cannot wait in a queue the chat does not show, so when this one cannot join the run,
+			// the chat is told instead (doc/design/agent-runtime.md "Message delivery").
+			if (busy && (owner !== user.userId || session.waiting_kind === "quota")) {
+				await adapter.sendText(target, messagesFor(locale).cannotInterject);
+				return;
+			}
+			// The waits the run reaches its next step through: they settle now, and the queued message is placed
+			// at the boundary their rejection produces (doc/design/agent-runtime.md "Message delivery").
+			const waits =
+				busy && owner === user.userId
+					? await sessionDecisionWaits(this.#options.db, this.#options.terminals, user.userId, thread.session_id)
+					: [];
 			await this.#options.runtime.submit(
 				thread.session_id,
 				user,
@@ -1021,6 +1040,27 @@ export class ChannelManager {
 						: {}),
 				},
 			);
+			for (const wait of waits) {
+				if (wait.kind === "authorization_pty") {
+					const terminals = this.#options.terminals;
+					if (terminals?.pendingAuthorizations().includes(wait.terminal)) {
+						terminals.rejectAuthorization(wait.terminal, undefined);
+					}
+					continue;
+				}
+				const decided = await this.#decideApproval(user, wait.id, "rejected", undefined, wait.kind);
+				if (!decided) continue;
+				await this.#auditChannelApproval(
+					user,
+					decided.kind,
+					wait.id,
+					"rejected",
+					row.name,
+					adapter.platform,
+					thread.id,
+				);
+				await this.#editDecided(decided.key, "rejected", user.username, undefined);
+			}
 		} catch (err) {
 			await adapter.sendText(target, messagesFor(locale).couldNotSendMessage(errorText(err)));
 		}
@@ -2421,10 +2461,11 @@ export class ChannelManager {
 		id: string,
 		decision: "approved" | "rejected",
 		reason?: string,
+		expectedKind?: WaitingKind,
 	): Promise<{ kind: WaitingKind; key: string } | undefined> {
 		// An authorization wait can only be rejected; `/approve` and an approve button never target one.
 		const kind = await this.#waitingApprovalKind(user, id, { authorizations: decision === "rejected" });
-		if (!kind) return undefined;
+		if (!kind || (expectedKind !== undefined && expectedKind !== kind)) return undefined;
 		const by = { type: "user" as const, id: user.userId, onBehalfOfUserId: user.userId };
 		if (kind === "authorization_task") {
 			// The same server function as POST /tasks/{id}/authorization/reject.

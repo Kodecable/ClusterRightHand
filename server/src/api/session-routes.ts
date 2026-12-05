@@ -11,6 +11,7 @@ import {
 	SessionExtensionsResponseSchema,
 	SessionForkBodySchema,
 	SessionIdParamSchema,
+	SessionInsertNowParamSchema,
 	SessionListQuerySchema,
 	SessionListResponseSchema,
 	SessionMessageBodySchema,
@@ -268,6 +269,23 @@ const messagesRoute = defineRoute({
 	responses: {
 		202: { description: "The accepted submission", ...json(SessionMessageResponseSchema) },
 		403: { description: "Chat access is required, or only the owner may attach files", ...json(ErrorResponseSchema) },
+	},
+});
+
+const insertNowRoute = defineRoute({
+	method: "post",
+	path: "/sessions/{id}/messages/{submissionId}/insert-now",
+	tags: TAGS,
+	summary: "Place a queued message now: the run ends and the message starts the next one (only the owner)",
+	agent: "deny", // it ends a run, like a stop
+	request: { params: SessionInsertNowParamSchema },
+	responses: {
+		202: { description: "The placed message's submission", ...json(SessionMessageResponseSchema) },
+		403: { description: "The owner only", ...json(ErrorResponseSchema) },
+		409: {
+			description: "The message is no longer queued, or the session waits for an owner decision",
+			...json(ErrorResponseSchema),
+		},
 	},
 });
 
@@ -760,6 +778,24 @@ export function sessionRoutes(db: Db, options: SessionRoutesOptions) {
 			...(resolved ? { content: attachmentContent(text, resolved.blocks), attachments: resolved.attachments } : {}),
 		});
 		return c.json({ submissionId }, 202);
+	});
+
+	/** Places a queued message now (doc/design/agent-runtime.md "Message delivery"); the run ends first. */
+	app.openapi(insertNowRoute, async (c) => {
+		const { id, submissionId } = c.req.valid("param");
+		const v = await requireSession(c, id, "owner");
+		const result = await runtime.insertNow(v.session.id, submissionId, c.get("user"));
+		if (result.status === "placed") return c.json({ submissionId: result.submissionId }, 202);
+		if (result.status === "not_queued") throw new HTTPException(409, { message: "the message is no longer queued" });
+		if (result.status === "blocked") {
+			throw new HTTPException(409, {
+				message:
+					result.kind === "quota"
+						? "the session waits for a budget decision"
+						: "the session waits for an approval or a signature",
+			});
+		}
+		throw new HTTPException(403, { message: "the owner only" });
 	});
 
 	/** `{ instructions? }`: a manual compaction; the summary is made in the background (doc/design/agent-runtime.md "Sessions"). */

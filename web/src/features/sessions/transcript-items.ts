@@ -15,8 +15,8 @@ export type NoticeItem =
 	| { type: "other" };
 
 type TranscriptItemRow =
-	| { kind: "user"; key: string; text: string; attachments?: ChatAttachment[]; at?: number }
-	| { kind: "notice"; key: string; notice: NoticeItem }
+	| { kind: "user"; key: string; text: string; attachments?: ChatAttachment[]; at?: number; continuesTurn?: true }
+	| { kind: "notice"; key: string; notice: NoticeItem; continuesTurn?: true }
 	| {
 			kind: "text";
 			key: string;
@@ -284,12 +284,19 @@ export function transcript(state: SessionState): TranscriptItem[] {
 		}
 	};
 	for (const { id, kind, message, data, turnUsage } of ordered) {
+		const continuesTurn = data !== null && typeof data === "object" && !Array.isArray(data) && data.turnStart === false;
 		if (kind === "pi.compaction" && message.role === "user") {
 			items.push({ kind: "compaction", key: id, entryId: id, text: userText(message.content) });
 		} else if (kind === "crh.notice") {
 			// A completion notice or a request wake is one display line, never a user message
 			// (doc/design/jobs.md "Completion notices").
-			items.push({ kind: "notice", key: id, entryId: id, notice: noticeItemOf(data) });
+			items.push({
+				kind: "notice",
+				key: id,
+				entryId: id,
+				notice: noticeItemOf(data),
+				...(continuesTurn ? { continuesTurn: true } : {}),
+			});
 		} else if (message.role === "user") {
 			const attachments = kind === "crh.user_input" ? attachmentsOf(data) : [];
 			items.push({
@@ -299,6 +306,7 @@ export function transcript(state: SessionState): TranscriptItem[] {
 				// A user input's content is the typed text first, then one block per attachment and the sent
 				// time the model reads (doc/design/agent-runtime.md "Message time"); only the typed text shows.
 				text: firstText(message.content),
+				...(continuesTurn ? { continuesTurn: true } : {}),
 				...(attachments.length > 0 ? { attachments } : {}),
 				...(message.timestamp === undefined ? {} : { at: message.timestamp }),
 			});

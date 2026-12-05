@@ -438,6 +438,9 @@ export const SessionIdParamSchema = z.object({ id: z.string() });
 /** Path parameters of `DELETE /api/sessions/{id}/shares/{shareId}`. */
 export const SessionShareParamSchema = z.object({ id: z.string(), shareId: z.string() });
 
+/** Path parameters of `POST /api/sessions/{id}/messages/{submissionId}/insert-now`. */
+export const SessionInsertNowParamSchema = z.object({ id: z.string(), submissionId: z.string() });
+
 /** A root session whose quota is used up and waits for its owner (doc/design/agent-runtime.md). */
 export const QuotaApprovalSchema = z
 	.object({

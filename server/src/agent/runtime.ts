@@ -53,9 +53,12 @@ import {
 	forkSession,
 	getSession,
 	hasSubagents,
+	type InsertNowResult,
+	insertNow,
 	latestEntryId,
 	outlinePage,
 	type RunReportContent,
+	recoverInterruptions,
 	reviewHistory,
 	reviewToolCall,
 	runReport,
@@ -165,6 +168,7 @@ export class AgentRuntime {
 			quotaWaits: new QuotaWaits(),
 			wakes: new HandlerWakes(),
 			noticeDelivery: new KeyedQueue("job notice delivery"),
+			submitQueue: new KeyedQueue("session submission"),
 			noticeActivity: new NoticeActivity(),
 			sessionFlags: new SessionFlags(),
 			generationTimings: new GenerationTimings(),
@@ -218,6 +222,9 @@ export class AgentRuntime {
 					// pi's coding-agent defaults (doc/design/agent-runtime.md "Defaults").
 					compaction: { reserveTokens: 16384, keepRecentTokens: 20000, ...options.compaction },
 					retry: { maxRetries: 3 },
+					// Every message queued for the current step is placed at the one boundary it reaches
+					// (doc/design/agent-runtime.md "Message delivery").
+					steeringMode: "all",
 					...(options.retentionMs !== undefined
 						? { contextRetentionMs: options.retentionMs, documentRetentionMs: options.retentionMs }
 						: {}),
@@ -379,6 +386,7 @@ export class AgentRuntime {
 		// review hooks above, so it cannot create a marked request nobody reviews.
 		runtime.#supervise();
 		await runtime.#reconcileParkedTasks(runtime.#harness);
+		await recoverInterruptions(runtime.#host);
 		runtime.#harness.resume(); // runs and tool calls the last process left unfinished
 		// Durable has resumed the runs; correct every cached session state before requests are accepted.
 		await reconcileSessionStates(runtime.#host);
@@ -497,6 +505,7 @@ export class AgentRuntime {
 				// waits of the sessions whose run is over: nothing can decide them any more.
 				try {
 					await this.#reconcileParkedTasks(this.#harness);
+					await recoverInterruptions(this.#host);
 					this.#harness.resume();
 					await reconcileSessionStates(this.#host);
 					await endOrphanWaits(this.#host);
@@ -739,6 +748,11 @@ export class AgentRuntime {
 	/** Stops the current run: queued inputs are withdrawn and running tool calls aborted. */
 	async abort(sessionId: string, by?: SessionUser, stop?: SessionStopOptions): Promise<void> {
 		return abort(this.#host, sessionId, by, stop);
+	}
+
+	/** Places a queued message now (doc/design/agent-runtime.md "Message delivery"). */
+	async insertNow(sessionId: string, submissionId: string, by: SessionUser): Promise<InsertNowResult> {
+		return insertNow(this.#host, sessionId, submissionId, by);
 	}
 
 	/**

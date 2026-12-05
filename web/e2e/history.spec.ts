@@ -37,15 +37,18 @@ test("a session with more than 100 entries loads older history at the top withou
 	});
 
 	for (let index = 2; index <= MESSAGES; index++) {
+		const before = await entryCount(crhs, sessionId);
 		const posted = await crhs.api(`/api/sessions/${sessionId}/messages`, {
 			body: { text: `message ${index}`, requestId: `r-${index}` },
 		});
 		if (posted.status !== 202) throw new Error(`message ${index}: ${posted.status} ${JSON.stringify(posted.json)}`);
+		// One message at a time: a steer placed at a turn's end starts the next run, so messages queued
+		// together are answered together (doc/design/agent-runtime.md "Message delivery"). Waiting for the
+		// answer keeps one user and one assistant entry per message.
+		await expect
+			.poll(() => entryCount(crhs, sessionId), { timeout: 60_000, intervals: [20, 50, 100] })
+			.toBeGreaterThan(before);
 	}
-	// Every queued input is answered before the session settles; the entries prove it.
-	await expect
-		.poll(() => entryCount(crhs, sessionId), { timeout: 120_000, intervals: [200, 500, 1_000] })
-		.toBeGreaterThan(100);
 	expect(await entryCount(crhs, sessionId)).toBe(MESSAGES * 2);
 
 	await page.goto(`/sessions/${sessionId}`);

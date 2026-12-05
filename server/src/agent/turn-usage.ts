@@ -15,8 +15,10 @@ import type { EntryRecord as PiEntryRecord } from "@earendil-works/pi-durable";
 export const MAX_TURN_USAGE_ENTRIES = 512;
 
 /** A user input (with or without attachments) or a job notice starts a turn; everything else belongs to it. */
-export function isTurnStart(entry: { readonly kind: string }): boolean {
-	return entry.kind === "pi.user" || entry.kind === "crh.user_input" || entry.kind === "crh.notice";
+export function isTurnStart(entry: Pick<PiEntryRecord, "kind" | "data">): boolean {
+	if (entry.kind !== "pi.user" && entry.kind !== "crh.user_input" && entry.kind !== "crh.notice") return false;
+	const { data } = entry;
+	return !(data !== null && typeof data === "object" && !Array.isArray(data) && data.turnStart === false);
 }
 
 /** The entry's last assistant message ended without tool calls, so the entry can be a turn's final reply. */

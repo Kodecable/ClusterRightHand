@@ -24,3 +24,5 @@ overrides:
   # so the DoS was hard to reach anyway. Drop this override, and move tuf-js to the newer release, once a
   # tuf-js release older than two weeks depends on a fixed minimatch.
   "@tufjs/models>minimatch": 11.0.1
+patchedDependencies:
+  '@earendil-works/pi-durable@1.4.0': patches/@earendil-works__pi-durable@1.4.0.patch

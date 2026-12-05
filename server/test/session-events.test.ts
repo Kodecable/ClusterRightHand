@@ -397,8 +397,10 @@ it("streams wire-shaped events for a faux-model run: text, a tool call and a sna
 	stopLater();
 	const latest = later.find((event) => event.type === "snapshot");
 	if (latest?.type !== "snapshot") throw new Error("no snapshot after the run");
+	// A user input is placed as a crh entry that names its client id, even without attachments
+	// (doc/design/agent-runtime.md "Message delivery").
 	expect(latest.snapshot.entries.map((entry) => entry.kind)).toEqual(
-		expect.arrayContaining(["pi.user", "pi.assistant", "pi.tool-result"]),
+		expect.arrayContaining(["crh.user_input", "pi.assistant", "pi.tool-result"]),
 	);
 	const resultEntry = latest.snapshot.entries.find((entry) => entry.kind === "pi.tool-result");
 	if (resultEntry === undefined) throw new Error("no tool-result entry");

@@ -13,6 +13,7 @@ export type {
 	JsonObject,
 	Message,
 	MessageChange,
+	PendingInput,
 	SessionEntriesPage,
 	SessionEvent,
 	SnapshotCompaction,

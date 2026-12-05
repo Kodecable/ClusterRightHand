@@ -5449,6 +5449,10 @@ msgstr "Self-upgrade"
 msgid "Send"
 msgstr "Send"
 
+#: src/features/sessions/pending-row.tsx
+msgid "Send now"
+msgstr "Send now"
+
 #: src/features/channels/chat-accounts-section.tsx
 msgid "Send the command below to the bot in a private chat. The code works once and expires in 10 minutes."
 msgstr "Send the command below to the bot in a private chat. The code works once and expires in 10 minutes."
@@ -7100,6 +7104,10 @@ msgstr "Waiting for you"
 #: src/components/task-facts.tsx
 msgid "Waiting for your signature."
 msgstr "Waiting for your signature."
+
+#: src/features/sessions/pending-row.tsx
+msgid "Waiting to send after this step"
+msgstr "Waiting to send after this step"
 
 #: src/features/system-settings/general-section.tsx
 msgid "Warn when a node's clock differs from crhs's by more than this; 0s disables the warning. Default: {defaultClockWarn}."

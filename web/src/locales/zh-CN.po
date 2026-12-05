@@ -5449,6 +5449,10 @@ msgstr "自升级"
 msgid "Send"
 msgstr "发送"
 
+#: src/features/sessions/pending-row.tsx
+msgid "Send now"
+msgstr "立即发送"
+
 #: src/features/channels/chat-accounts-section.tsx
 msgid "Send the command below to the bot in a private chat. The code works once and expires in 10 minutes."
 msgstr "在私聊中把下面的命令发送给机器人。关联码只能使用一次，10 分钟后过期。"
@@ -7100,6 +7104,10 @@ msgstr "等待你处理"
 #: src/components/task-facts.tsx
 msgid "Waiting for your signature."
 msgstr "等待你的签名。"
+
+#: src/features/sessions/pending-row.tsx
+msgid "Waiting to send after this step"
+msgstr "将在当前步骤后发送"
 
 #: src/features/system-settings/general-section.tsx
 msgid "Warn when a node's clock differs from crhs's by more than this; 0s disables the warning. Default: {defaultClockWarn}."

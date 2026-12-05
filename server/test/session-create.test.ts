@@ -79,7 +79,9 @@ it("creates the session and submits the message in one request, returning 201", 
 	expect(rows[0]).toMatchObject({ id: body.session.id, title: "First answer", title_pending: 0 });
 	const conversationId = Number(rows[0]?.conversation_id) as never;
 	const entries = await runtime.entriesPage(body.session.id, undefined, 100);
-	expect(entries.entries.map((entry) => entry.kind)).toEqual(expect.arrayContaining(["pi.user", "pi.assistant"]));
+	expect(entries.entries.map((entry) => entry.kind)).toEqual(
+		expect.arrayContaining(["crh.user_input", "pi.assistant"]),
+	);
 	const submissions = await storage.scanSubmissions({ conversationId }, 10, undefined, BACKGROUND_CONTEXT);
 	expect(submissions.items).toHaveLength(1);
 });

@@ -95,8 +95,8 @@ choice as your new default. If no model is configured, an administrator must add
 
 ### The session page
 
-- **Enter** sends, **Shift+Enter** adds a line. You can send while the agent works; the message is
-  queued.
+- **Enter** sends, **Shift+Enter** adds a line. You can send while the agent works: the message waits in
+  the transcript and is placed at its next step, unless you choose **Send now**.
 - **Stop** stops the session and all its subagents.
 - `/compact` summarizes older parts of the conversation to free context.
 - Tool calls appear as one-line rows; click one to see its arguments, output and result. When the final

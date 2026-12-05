@@ -10,6 +10,7 @@ import type {
 	JsonObject,
 	Message,
 	MessageChange,
+	PendingInput,
 	SessionEvent,
 	TextBlock,
 	ThinkingBlock,
@@ -58,6 +59,8 @@ export interface SessionState {
 	/** Entry id → its live render key, for messages that arrived through the stream. */
 	streamedKeys: Record<string, string>;
 	tools: Record<string, LiveTool>;
+	/** The owner's messages the current run has not placed yet (doc/design/agent-runtime.md "Message delivery"). */
+	pending: PendingInput[];
 	running: boolean;
 	/** Live context compactions by task id. A manual one outlives the run, so `run_end` keeps them. */
 	compactions: { taskId: string; reason: string }[];
@@ -77,6 +80,7 @@ export const initialState: SessionState = {
 	liveCount: 0,
 	streamedKeys: {},
 	tools: {},
+	pending: [],
 	running: false,
 	compactions: [],
 	queued: 0,
@@ -116,6 +120,15 @@ function addEntry(entries: SessionState["entries"], entry: EntryRecord | undefin
 	const shown = shownEntry(entry);
 	if (!shown || entries.some((e) => e.id === shown.id)) return entries;
 	return [...entries, shown];
+}
+
+/** The client id a user input's entry carries, so its pending row is replaced by the entry itself. */
+function userInputClientId(entry: EntryRecord): string | undefined {
+	if (entry.kind !== "crh.user_input") return undefined;
+	const data = entry.data;
+	if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
+	const clientId = (data as Record<string, unknown>).clientId;
+	return typeof clientId === "string" ? clientId : undefined;
 }
 
 /** The numeric commit order of an entry id; entry ids are conversation sequence numbers. */
@@ -293,7 +306,9 @@ export function reduce(state: SessionState, event: SessionEvent): SessionState {
 				tools,
 				running: snapshot.run !== undefined,
 				compactions: (snapshot.compactions ?? []).map((c) => ({ taskId: String(c.taskId), reason: c.reason })),
-				queued: snapshot.inbox.length,
+				pending: snapshot.pending ?? [],
+				// The queued messages the transcript shows are the pending rows; only the rest count in the banner.
+				queued: Math.max(0, snapshot.inbox.length - (snapshot.pending?.length ?? 0)),
 				retry: snapshot.generation?.retry?.error,
 				failure: undefined,
 				usage: snapshot.usage,
@@ -334,8 +349,15 @@ export function reduce(state: SessionState, event: SessionEvent): SessionState {
 				streamedKeys,
 			};
 		}
-		case "entry_appended":
-			return { ...state, entries: addEntry(state.entries, event.entry) };
+		case "entry_appended": {
+			// The entry a pending row was waiting for reached the transcript: the row goes.
+			const clientId = userInputClientId(event.entry);
+			return {
+				...state,
+				entries: addEntry(state.entries, event.entry),
+				pending: clientId === undefined ? state.pending : state.pending.filter((item) => item.clientId !== clientId),
+			};
+		}
 		case "tool_execution_start": {
 			if (event.parentToolCallId) return state;
 			const prev = liveTool(state, event.toolCallId, event.toolName);
@@ -372,8 +394,10 @@ export function reduce(state: SessionState, event: SessionEvent): SessionState {
 				tools: { ...state.tools, [event.toolCallId]: { ...prev, status: "done", output: "" } },
 			};
 		}
-		case "inbox_update":
-			return { ...state, queued: event.items.length };
+		case "inbox_update": {
+			const pending = event.pending ?? state.pending;
+			return { ...state, pending, queued: Math.max(0, event.items.length - pending.length) };
+		}
 		case "usage_changed":
 			return { ...state, usage: event.usage };
 		case "auto_retry_start":

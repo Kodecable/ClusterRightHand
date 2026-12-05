@@ -70,6 +70,7 @@ export function structureKey(state: SessionState): string {
 		state.running,
 		state.compactions.map((compaction) => compaction.taskId).join(","),
 		state.queued,
+		state.pending.map((item) => item.clientId).join(","),
 		state.retry ?? "",
 		state.failure ?? "",
 		state.historyCursor ?? "",

@@ -981,6 +981,97 @@ describe("channels", () => {
 		await fake.waitFor("deleteMessage", () => fake.callsOf("deleteMessage").length > deletesBefore);
 	});
 
+	it("rejects only the current tree's waits when a chat message interrupts it", async () => {
+		const userId = 8301;
+		await link(userId);
+		const thread = await chatSession(userId);
+		const account = await db
+			.selectFrom("channel_accounts")
+			.select("id")
+			.where("platform_user_id", "=", String(userId))
+			.executeTakeFirstOrThrow();
+		await patchUserSettings(db, aliceId, { defaultChannelAccountId: account.id });
+		const tokenId = await insertApiToken("interrupt-other", aliceId);
+		const unrelatedId = "call-message-other";
+		await insertOrphanTask(unrelatedId, tokenId);
+		channels.presence.forget(aliceId);
+		await channels.refreshAllWaits();
+		await fake.waitForSent((call) => plainText(call).includes(`/reject ${unrelatedId} reason`));
+
+		const currentId = "call-message-wins";
+		const { promise: held, resolve: release } = Promise.withResolvers<ReturnType<typeof fauxAssistantMessage>>();
+		const { promise: started, resolve: start } = Promise.withResolvers<void>();
+		const alice = { sessionId: "test", userId: aliceId, username: "alice", kind: "member" as const };
+		try {
+			faux.setResponses([
+				() => {
+					start();
+					return held;
+				},
+				fauxAssistantMessage("on it"),
+			]);
+			await runtime.submit(thread.sessionId, alice, "start", "message-wins-start");
+			await started;
+			const queued = await runtime.submit(thread.sessionId, alice, "queued first", "message-wins-queued");
+			// The runtime endpoint sees this wait even before a card is sent or the session row is refreshed.
+			await insertApprovalTask(thread.sessionId, currentId);
+			const insert = await call(app, `/api/sessions/${thread.sessionId}/messages/${queued}/insert-now`, {
+				method: "POST",
+				cookie: aliceCookie,
+				body: {},
+			});
+			expect(insert.status).toBe(409);
+			expect(await insert.json()).toMatchObject({ error: expect.stringContaining("approval or a signature") });
+
+			fake.text(userId, "forget that");
+			await until(
+				async () =>
+					(await db.selectFrom("tasks").select("state").where("id", "=", currentId).executeTakeFirst())?.state ===
+					"rejected",
+			);
+			const rejected = await db.selectFrom("tasks").select("approval").where("id", "=", currentId).executeTakeFirst();
+			expect(JSON.parse(rejected?.approval ?? "{}").decision?.reason).toBeUndefined();
+			const unrelated = await db.selectFrom("tasks").select("state").where("id", "=", unrelatedId).executeTakeFirst();
+			expect(unrelated?.state).toBe("awaiting_approval");
+
+			release(fauxAssistantMessage([fauxToolCall("list_nodes", {})], { stopReason: "toolUse" }));
+			await fake.waitForSent((call) => plainText(call).includes("on it"));
+			await runtime.waitForIdle();
+			const { entries } = await runtime.entriesPage(thread.sessionId, undefined, 50);
+			const inputs = entries.filter((entry) => entry.kind === "crh.user_input");
+			expect(inputs).toHaveLength(4);
+			expect(inputs.at(-1)?.data).toMatchObject({ turnStart: false });
+		} finally {
+			release(fauxAssistantMessage("released"));
+			await db.updateTable("tasks").set({ state: "rejected" }).where("id", "=", unrelatedId).execute();
+			await patchUserSettings(db, aliceId, { defaultChannelAccountId: null });
+		}
+	});
+
+	it("refuses a chat message while the session waits for a budget decision", async () => {
+		const userId = 8302;
+		await link(userId);
+		const thread = await chatSession(userId);
+		await db
+			.updateTable("sessions")
+			.set({ state: "awaiting", waiting_kind: "quota" })
+			.where("id", "=", thread.sessionId)
+			.execute();
+		const before = await db
+			.selectFrom("sessions")
+			.select("last_submission_id")
+			.where("id", "=", thread.sessionId)
+			.executeTakeFirst();
+		fake.text(userId, "are you there?");
+		await fake.waitForSent((call) => plainText(call).includes("cannot join it"));
+		const after = await db
+			.selectFrom("sessions")
+			.select("last_submission_id")
+			.where("id", "=", thread.sessionId)
+			.executeTakeFirst();
+		expect(after?.last_submission_id).toBe(before?.last_submission_id ?? null);
+	});
+
 	it("ends the approval card before sending the signature card of the same task", async () => {
 		const userId = 8041;
 		await link(userId);

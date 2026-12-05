@@ -13,6 +13,7 @@ import type { SessionUser } from "../auth/sessions.ts";
 import { UserError } from "../util/errors.ts";
 import { replaceInvalidText } from "../util/text.ts";
 import { syncSessionExtensions } from "./extension.ts";
+import { interruptionReserved } from "./insert-now.ts";
 import { exhaustedLevel } from "./quota.ts";
 import type { RuntimeHost } from "./runtime-core.ts";
 import { loadConversation } from "./runtime-core.ts";
@@ -245,6 +246,32 @@ async function submitInput(
 		userAuthored?: boolean;
 	} = {},
 ): Promise<string> {
+	// Serialized with an interruption of the same session, which reserves the inbox while it stops the run
+	// (doc/design/agent-runtime.md "Message delivery").
+	return host.submitQueue.run(sessionId, () =>
+		submitInputLocked(host, sessionId, text, requestId, actor, timeZone, checkQuota, options),
+	);
+}
+
+async function submitInputLocked(
+	host: RuntimeHost,
+	sessionId: string,
+	text: string,
+	requestId: string,
+	actor: { type: string; id: string },
+	timeZone: SentTimeZone,
+	checkQuota = true,
+	options: {
+		content?: { type: "text"; text: string }[];
+		attachments?: ChatAttachment[];
+		lastUsedFrom?: string | null;
+		/** A user typed this message (WebUI or chat), not a schedule or an internal wake. */
+		userAuthored?: boolean;
+	} = {},
+): Promise<string> {
+	if (await interruptionReserved(host, sessionId)) {
+		throw new UserError("the session is resuming an interrupted run");
+	}
 	const { row, conversation } = await loadConversation(host, sessionId);
 	if (row.status !== "active") throw new UserError("the session is archived");
 	// The next request selects its extensions from the rows read now (doc/design/extensions.md "Extensions").
@@ -259,19 +286,30 @@ async function submitInput(
 			);
 		}
 	}
-	// With attachments the input is a crh entry whose data the transcript reads; without them it is a plain
-	// pi.user entry (doc/design/library.md "Chat attachments"). Either way the typed text is the first text
-	// block and the sent time the last (doc/design/agent-runtime.md "Message time").
+	// The typed text is the first block and the sent time the last (doc/design/agent-runtime.md "Message time").
 	const content = withSentTime(cleanInput(options.content ?? text), new Date(), timeZone);
-	const draft =
-		options.attachments !== undefined && options.attachments.length > 0
-			? {
-					type: "input" as const,
-					content,
-					entry: { kind: "crh.user_input", data: { attachments: options.attachments } },
-					requestId,
-				}
-			: { type: "input" as const, content, requestId };
+	// Every user input is placed as a crh entry whose data the transcript reads: its attachments, and the client id
+	// its pending row is replaced by once a boundary places it (doc/design/agent-runtime.md "Message delivery").
+	const data = {
+		clientId: requestId,
+		...(options.attachments !== undefined && options.attachments.length > 0
+			? { attachments: options.attachments }
+			: {}),
+	};
+	// The owner's own message in a root session is placed at the next step boundary; a shared user's message and a
+	// subagent's follow up after the run answers (doc/design/agent-runtime.md "Message delivery").
+	const steer =
+		options.userAuthored === true &&
+		actor.type === "user" &&
+		actor.id === row.owner_user_id &&
+		row.parent_session_id === null;
+	const draft = {
+		type: "input" as const,
+		content,
+		entry: { kind: "crh.user_input", data, trackRunStart: true },
+		requestId,
+		whenBusy: steer ? ("steer" as const) : ("followUp" as const),
+	};
 	// Record where the message came from before durable can start the run: a fast first answer must not be
 	// mistaken for a scheduled run's text, which is not pushed (doc/design/channels.md "Notifications").
 	if (options.lastUsedFrom !== undefined) {

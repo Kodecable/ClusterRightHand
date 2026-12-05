@@ -192,13 +192,19 @@ describe("chat attachments", () => {
 		expect(content[4]?.text).not.toContain("copy it to a node");
 	});
 
-	it("keeps a plain pi.user entry without attachments", async () => {
+	it("places a plain message as a crh entry that names its client id", async () => {
 		const { res, session } = await create({});
 		expect(res.status).toBe(201);
 		if (!session) throw new Error("no session");
 		const list = await entries(session.id);
-		expect(list.some((entry) => entry.kind === "pi.user")).toBe(true);
-		expect(list.some((entry) => entry.kind === "crh.user_input")).toBe(false);
+		// Every user input names its client id, so the transcript replaces its pending row with the entry
+		// (doc/design/agent-runtime.md "Message delivery"). Without attachments it carries nothing else.
+		const input = list.find((entry) => entry.kind === "crh.user_input");
+		expect(input).toBeDefined();
+		const data = input?.data as { clientId?: unknown; attachments?: unknown } | undefined;
+		expect(typeof data?.clientId).toBe("string");
+		expect(data?.attachments).toBeUndefined();
+		expect(list.some((entry) => entry.kind === "pi.user")).toBe(false);
 	});
 
 	it("refuses attachments from a session shared for chat", async () => {
@@ -237,6 +243,12 @@ describe("chat attachments", () => {
 		const second = await call(app, `/api/sessions/${session.id}/messages`, { cookie: alice, body });
 		expect(second.status).toBe(202);
 		const list = await entries(session.id);
-		expect(list.filter((entry) => entry.kind === "crh.user_input")).toHaveLength(1);
+		// The retried send lands once: one of the session's user inputs carries the attachment, not two.
+		const withAttachments = list.filter((entry) => {
+			if (entry.kind !== "crh.user_input") return false;
+			const data = entry.data as { attachments?: unknown } | undefined;
+			return data?.attachments !== undefined;
+		});
+		expect(withAttachments).toHaveLength(1);
 	});
 });

@@ -79,7 +79,7 @@ export function buildTranscriptTurns(items: readonly TranscriptItem[], sessionAc
 	for (const item of items) {
 		// A notice starts the turn it woke, so it neither lands after the previous turn's final answer nor
 		// unfolds that turn. It is not a user message: the group has no user row (doc/design/jobs.md "Display").
-		if (item.kind === "user" || item.kind === "notice") {
+		if ((item.kind === "user" || item.kind === "notice") && !item.continuesTurn) {
 			groups.push({ user: item.kind === "user" ? item : undefined, body: item.kind === "notice" ? [item] : [] });
 			continue;
 		}
@@ -107,9 +107,9 @@ export function buildTranscriptTurns(items: readonly TranscriptItem[], sessionAc
 			group.user?.at !== undefined && final?.at !== undefined && final.durationMs !== undefined
 				? Math.max(0, final.at + final.durationMs - group.user.at)
 				: undefined;
-		// A turn a notice woke stays open: the notice line is the turn's first row and is never folded away.
-		const hasNotice = group.body.some((item) => item.kind === "notice");
-		const foldable = ended && final !== undefined && process.length > 0 && durationMs !== undefined && !hasNotice;
+		// Keep input placed during a turn and its notice lines visible in commit order.
+		const hasInput = group.body.some((item) => item.kind === "notice" || item.kind === "user");
+		const foldable = ended && final !== undefined && process.length > 0 && durationMs !== undefined && !hasInput;
 		const errors = index === groups.length - 1 ? trailingErrors(group.body) : 0;
 		const retryAttempt = sessionActive && errors > 0 ? errors + 1 : undefined;
 		return {

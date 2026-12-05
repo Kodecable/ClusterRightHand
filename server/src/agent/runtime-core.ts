@@ -190,6 +190,11 @@ export interface RuntimeHost {
 	readonly wakes: HandlerWakes;
 	/** Serializes a session's notice delivery with the afterTool read, so two settles cannot both place a wake. */
 	readonly noticeDelivery: KeyedQueue;
+	/**
+	 * Serializes a session's submissions with its interruptions while the old run is stopping and the inbox is reserved (doc/design/agent-runtime.md
+	 * "Message delivery").
+	 */
+	readonly submitQueue: KeyedQueue;
 	/** Completion-notice deliveries in flight, so a scheduled run waits for them (doc/design/jobs.md "Scheduled runs"). */
 	readonly noticeActivity: NoticeActivity;
 	/** Stops and title generations in flight (memory only). */

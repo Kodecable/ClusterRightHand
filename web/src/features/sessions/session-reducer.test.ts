@@ -17,6 +17,12 @@ const userEntry = (id: string, text: string): EntryRecord => ({
 	kind: "pi.user",
 	model: [{ role: "user", content: text }],
 });
+const inputEntry = (id: string, text: string, clientId: string): EntryRecord => ({
+	id,
+	kind: "crh.user_input",
+	model: [{ role: "user", content: text }],
+	data: { clientId },
+});
 const assistantEntry = (id: string, content: unknown[], stopReason = "stop"): EntryRecord => ({
 	id,
 	kind: "pi.assistant",
@@ -598,6 +604,38 @@ describe("live compactions", () => {
 		expect(s.compactions).toEqual([]);
 		expect(isCompacting(s)).toBe(false);
 		expect(transcript(s).some((item) => item.kind === "compacting")).toBe(false);
+	});
+
+	test("pending inputs replace on every inbox update and count outside the queued banner", () => {
+		const one = { submissionId: "7", clientId: "req-1", text: "one", attachmentCount: 0 };
+		const two = { submissionId: "8", clientId: "req-2", text: "two", attachmentCount: 1 };
+		let s = reduceAll(initialState, [
+			{
+				type: "snapshot",
+				snapshot: {
+					entries: [],
+					tools: [],
+					inbox: [
+						{ id: 7, mode: "steer" },
+						{ id: 8, mode: "steer" },
+						{ id: 9, mode: "followUp" },
+					],
+					pending: [one, two],
+				},
+			},
+		]);
+		expect(s.pending).toEqual([one, two]);
+		// The two pending rows are in the transcript; only the follow-up counts in the banner.
+		expect(s.queued).toBe(1);
+		s = reduceAll(s, [{ type: "inbox_update", items: [{ id: 9, mode: "followUp" }], pending: [] }]);
+		expect(s.pending).toEqual([]);
+		expect(s.queued).toBe(1);
+		s = reduceAll(s, [
+			{ type: "inbox_update", items: [{ id: 7, mode: "steer" }], pending: [one] },
+			{ type: "entry_appended", entry: inputEntry("7", "one", "req-1") },
+		]);
+		// The entry names the client id, so its row goes even before the next update.
+		expect(s.pending).toEqual([]);
 	});
 
 	test("run_end keeps a manual compaction, which outlives the run", () => {

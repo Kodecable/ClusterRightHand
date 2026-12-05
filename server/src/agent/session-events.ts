@@ -13,6 +13,7 @@ import type {
 	JsonObject,
 	Message,
 	MessageChange,
+	PendingInput,
 	SessionEvent,
 	SnapshotCompaction,
 	SnapshotEvent,
@@ -46,10 +47,14 @@ import type {
  * config change is covered by `snapshot`, a submission by `inbox_update`/`message_*`, and a deferred poll by the
  * generation partial the stream already sends).
  */
-export function toSessionEvent(event: AgentEvent, turnUsages?: ReadonlyMap<number, TurnUsage>): SessionEvent | null {
+export function toSessionEvent(
+	event: AgentEvent,
+	turnUsages?: ReadonlyMap<number, TurnUsage>,
+	pending?: PendingInput[],
+): SessionEvent | null {
 	switch (event.type) {
 		case "snapshot":
-			return toSnapshotEvent(event);
+			return toSnapshotEvent(event, undefined, undefined, undefined, pending);
 		case "run_start":
 		case "run_end":
 			return { type: event.type, inputs: [...event.inputs] };
@@ -90,7 +95,11 @@ export function toSessionEvent(event: AgentEvent, turnUsages?: ReadonlyMap<numbe
 					: { entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) }),
 			};
 		case "inbox_update":
-			return { type: "inbox_update", items: event.items.map((item) => ({ id: item.id, mode: item.mode })) };
+			return {
+				type: "inbox_update",
+				items: event.items.map((item) => ({ id: item.id, mode: item.mode })),
+				...(pending === undefined ? {} : { pending }),
+			};
 		case "entry_appended":
 			return { type: "entry_appended", entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) };
 		case "usage_changed":
@@ -132,6 +141,7 @@ export function toSnapshotEvent(
 	entries: readonly PiEntryRecord[] = snapshot.entries,
 	historyCursor?: string | null,
 	turnUsages?: ReadonlyMap<number, TurnUsage>,
+	pending?: PendingInput[],
 ): SnapshotEvent {
 	return {
 		type: "snapshot",
@@ -142,6 +152,7 @@ export function toSnapshotEvent(
 			...(snapshot.generation === undefined ? {} : { generation: toGeneration(snapshot.generation) }),
 			tools: snapshot.tools.map(toToolSlot),
 			inbox: snapshot.inbox.map((item) => ({ id: item.id, mode: item.mode })),
+			...(pending === undefined ? {} : { pending }),
 			usage: toUsageState(snapshot.usage),
 			compactions: snapshot.compactions.map(toSnapshotCompaction),
 		},

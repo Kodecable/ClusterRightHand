@@ -17,8 +17,8 @@ import {
 	approvalRequestForTask,
 	approvalRequestForTaskGroup,
 } from "../approvals/request.ts";
+import { approvalRequestRows, signatureRequestRows } from "../approvals/waits.ts";
 import { type Audit, userActor } from "../audit/audit.ts";
-import { pendingReviewIn } from "../cluster/approval.ts";
 import type { ApprovalDecision, Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
 import {
@@ -393,69 +393,6 @@ export function approvalRoutes(
 	});
 
 	return app;
-}
-
-/** Only requests whose handler is the user; requests routed to an agent are decided in that session. */
-async function approvalRequestRows(db: Db, userId: string) {
-	const tasks = await db
-		.selectFrom("tasks")
-		.select(["id", "approval"])
-		.where("state", "=", "awaiting_approval")
-		.where("handler_type", "=", "user")
-		.where("on_behalf_of_user_id", "=", userId)
-		.orderBy("created_at")
-		.execute();
-	const taskGroups = await db
-		.selectFrom("task_groups")
-		.select(["id", "approval"])
-		.where("state", "=", "awaiting_approval")
-		.where("handler_type", "=", "user")
-		.where("on_behalf_of_user_id", "=", userId)
-		.orderBy("created_at")
-		.execute();
-	// A request Auto Review is still judging is not a user-facing approval yet (doc/design/access-control.md "Auto Review").
-	return {
-		tasks: tasks.filter((row) => !pendingReviewIn(row.approval)),
-		taskGroups: taskGroups.filter((row) => !pendingReviewIn(row.approval)),
-	};
-}
-
-/**
- * Tasks and task groups that passed their rules but still wait for this user's authorization. Both
- * entry points share this one list: the approvals page shows them in their own section and the header
- * count adds them up (doc/design/privilege.md). A task that belongs to a task group is authorized
- * through the task group, so only the task group is listed: one decision, one entry.
- */
-async function signatureRequestRows(db: Db, userId: string) {
-	const tasks = await db
-		.selectFrom("tasks")
-		.select(["id", "authorization"])
-		.where("state", "=", "awaiting_authorization")
-		.where("on_behalf_of_user_id", "=", userId)
-		.where("task_group_id", "is", null)
-		.orderBy("created_at")
-		.execute();
-	// A group whose members are partly running keeps the state `running`; it still waits while one member
-	// is in `awaiting_authorization` (doc/design/execution.md "Task groups").
-	const taskGroups = await db
-		.selectFrom("task_groups")
-		.select("id")
-		.where("on_behalf_of_user_id", "=", userId)
-		.where((eb) =>
-			eb.or([
-				eb("state", "=", "awaiting_authorization"),
-				eb.exists(
-					eb
-						.selectFrom("tasks")
-						.select("tasks.id")
-						.whereRef("tasks.task_group_id", "=", "task_groups.id")
-						.where("tasks.state", "=", "awaiting_authorization"),
-				),
-			]),
-		)
-		.orderBy("created_at")
-		.execute();
-	return { tasks, taskGroups };
 }
 
 async function taskViews(cluster: Cluster, rows: { id: string }[]) {

@@ -136,6 +136,22 @@ export interface SnapshotCompaction {
 	retry?: { at: number; error: string };
 }
 
+/**
+ * A message the owner sent during a run, waiting for the run's next step boundary to place it
+ * (doc/design/agent-runtime.md "Message delivery"). The transcript shows it until `entry_appended` carries the
+ * entry it is placed as, which names the same `clientId`.
+ */
+export interface PendingInput {
+	/** The submission a boundary places; the insert-now request names it. */
+	submissionId: string;
+	/** The sending message's request id, carried by the entry it is placed as, so the row is replaced. */
+	clientId: string;
+	/** The typed text, without the attachment notes and the sent time the model reads. */
+	text: string;
+	/** How many files the message carries. */
+	attachmentCount: number;
+}
+
 /** The state a `snapshot` event carries. */
 export interface SnapshotState {
 	/** The newest page of displayable entries (doc/design/webui.md "Session event stream and history"). */
@@ -146,6 +162,8 @@ export interface SnapshotState {
 	generation?: { attempt: number; message?: Message; retry?: { at: number; error: string } };
 	tools: ToolSlot[];
 	inbox: { id: number; mode: string }[];
+	/** The queued steers the transcript shows (doc/design/agent-runtime.md "Message delivery"). */
+	pending?: PendingInput[];
 	usage?: UsageState;
 	/** Live compactions (a manual one can outlive its run). */
 	compactions?: readonly SnapshotCompaction[];
@@ -184,7 +202,7 @@ export type SessionEvent =
 			parentToolCallId?: string;
 			entry?: EntryRecord;
 	  }
-	| { type: "inbox_update"; items: { id: number; mode: string }[] }
+	| { type: "inbox_update"; items: { id: number; mode: string }[]; pending?: PendingInput[] }
 	| { type: "entry_appended"; entry: EntryRecord }
 	| { type: "usage_changed"; usage: UsageState }
 	| { type: "auto_retry_start"; attempt: number; at: number; errorMessage: string }

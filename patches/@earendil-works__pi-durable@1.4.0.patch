@@ -1,0 +1,144 @@
+diff --git a/dist/harness/inbox.d.ts b/dist/harness/inbox.d.ts
+index 553a1655c75da4bc08e7051c41375aef701882a9..1ffa6af540a39e42b3d7b6a51d212c2974351868 100644
+--- a/dist/harness/inbox.d.ts
++++ b/dist/harness/inbox.d.ts
+@@ -49,8 +49,8 @@ export declare function prepareBoundary(tx: Tx, conversationId: ConversationId,
+  */
+ export declare function applyBoundary(tx: Tx, boundary: Boundary, at: "postTools" | "final", now: number): Promise<BoundaryResult>;
+ /** Append the entry an input is placed as: `entry`'s kind and data, or `pi.user`, with the user message of `content`. */
+-export declare function appendInput(tx: Tx, conversationId: ConversationId, content: UserInput, entry: InputEntry | undefined, now: number): Promise<EntryRecord>;
+-/** The kind and data of an input's entry as strict JSON, without other fields an untyped caller might pass. */
++export declare function appendInput(tx: Tx, conversationId: ConversationId, content: UserInput, entry: InputEntry | undefined, now: number, turnStart?: boolean): Promise<EntryRecord>;
++/** The supported fields of an input's entry as strict JSON, without other fields an untyped caller might pass. */
+ export declare function pickInputEntry({ kind, data }: InputEntry): JsonRepresentation<InputEntry>;
+ /**
+  * Whether a write is display-only: it has no `model`, `head`, or `edits` (present counts, even if empty), so it changes
+diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
+index 5ef33aa67d8435deecfb92dcbae0a987e8332976..28d969adf4183c5db7e94bd5f2b8dba20cd35f31 100644
+--- a/dist/harness/inbox.js
++++ b/dist/harness/inbox.js
+@@ -60,7 +60,7 @@ export async function applyBoundary(tx, boundary, at, now) {
+     const placed = [];
+     for (const index of users) {
+         const item = items[index];
+-        const entry = await appendInput(tx, conversationId, item.content, item.entry, now);
++        const entry = await appendInput(tx, conversationId, item.content, item.entry, now, final && placed.length === 0);
+         tx.placeSubmission(item.id, entry.id);
+         placed.push(item.id);
+     }
+@@ -70,15 +70,19 @@ export async function applyBoundary(tx, boundary, at, now) {
+     return { users: placed, reset };
+ }
+ /** Append the entry an input is placed as: `entry`'s kind and data, or `pi.user`, with the user message of `content`. */
+-export function appendInput(tx, conversationId, content, entry, now) {
++export function appendInput(tx, conversationId, content, entry, now, turnStart = true) {
+     const message = { role: "user", content, timestamp: now };
+     if (entry === undefined)
+         return tx.appendEntry(UserEntry, conversationId, { model: [message] });
+-    return tx.appendEntry(conversationId, { ...pickInputEntry(entry), model: [message] });
++    const { kind, data, trackRunStart } = pickInputEntry(entry);
++    const marked = trackRunStart && (data === undefined || (data !== null && typeof data === "object" && !Array.isArray(data)))
++        ? { ...data, turnStart }
++        : data;
++    return tx.appendEntry(conversationId, { kind, ...(marked === undefined ? {} : { data: marked }), model: [message] });
+ }
+-/** The kind and data of an input's entry as strict JSON, without other fields an untyped caller might pass. */
+-export function pickInputEntry({ kind, data }) {
+-    const picked = data === undefined ? { kind } : { kind, data };
++/** The supported fields of an input's entry as strict JSON, without other fields an untyped caller might pass. */
++export function pickInputEntry({ kind, data, trackRunStart }) {
++    const picked = { kind, data, ...(trackRunStart === true ? { trackRunStart } : {}) };
+     return copyJson(picked, { omitUndefinedProperties: true });
+ }
+ /**
+diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
+index 192a9cce35ad4729009d2e3f75f475c8dffa16c8..9aec568a8935d2883eb2f56819a47c4b6d1f555e 100644
+--- a/dist/harness/types.d.ts
++++ b/dist/harness/types.d.ts
+@@ -19,6 +19,8 @@ export type UserInput = UserMessage["content"];
+ export type InputEntry = {
+     readonly kind: string;
+     readonly data?: JsonValue;
++    /** With object data, stamp data.turnStart at placement using the actual run boundary. */
++    readonly trackRunStart?: true;
+ };
+ /** Host submission: user input that may start a run, or a passive entry write. */
+ export type SubmissionDraft = {
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 43fd49438bb471b889e4d3c96726c34cc3c7e73c..0a29985eefd9155128181c3b180802542a660648 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -5,9 +5,9 @@ export { AgentDoc, configure, DEFAULT_COMPACTION_POLICY, DEFAULT_PROGRESS_POLICY
+ export { type CompactionCheckpoint, type CompactionInput, CompactionTask, type SummaryRequest, } from "./harness/compaction.ts";
+ export { defineExtension, defineTool, hook, section, wrapSection, wrapTool } from "./harness/define.ts";
+ export { type AgentEvent, type AgentEventStream, type MessageChange, type SnapshotEvent, type ToolEventCall, watchEvents, } from "./harness/events.ts";
+-export { type GenerationCheckpoint, type GenerationInput, type GenerationResult, GenerationTask, } from "./harness/generation.ts";
++export { type GenerationCheckpoint, type GenerationInput, type GenerationResult, GenerationTask, startRun, } from "./harness/generation.ts";
+ export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.ts";
+-export { InboxDoc, type InboxItem, type InboxState } from "./harness/inbox.ts";
++export { appendInput, InboxDoc, type InboxItem, type InboxState } from "./harness/inbox.ts";
+ export { type CompactionFailure, type CompactionStatus, LiveDoc, type LiveState, type NestedToolSlot, type NestedToolSummary, type ToolSlot, } from "./harness/live.ts";
+ export { ProviderDoc, type ProviderState } from "./harness/provider.ts";
+ export { createRegistry } from "./harness/registry.ts";
+diff --git a/dist/index.js b/dist/index.js
+index f4a4de2fa903473cabc29942e0e44e5a032f415a..d5e1ff1ac6b934a9930a6ef18849672427936c2b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -5,9 +5,9 @@ export { AgentDoc, configure, DEFAULT_COMPACTION_POLICY, DEFAULT_PROGRESS_POLICY
+ export { CompactionTask, } from "./harness/compaction.js";
+ export { defineExtension, defineTool, hook, section, wrapSection, wrapTool } from "./harness/define.js";
+ export { watchEvents, } from "./harness/events.js";
+-export { GenerationTask, } from "./harness/generation.js";
++export { GenerationTask, startRun, } from "./harness/generation.js";
+ export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.js";
+-export { InboxDoc } from "./harness/inbox.js";
++export { appendInput, InboxDoc } from "./harness/inbox.js";
+ export { LiveDoc, } from "./harness/live.js";
+ export { ProviderDoc } from "./harness/provider.js";
+ export { createRegistry } from "./harness/registry.js";
+diff --git a/dist/session/transaction.d.ts b/dist/session/transaction.d.ts
+index 02e3b2c3c3b4908badfdf0993a0b4f9435192dc9..b75193b4b786b5ba393318bca96df150223a1275 100644
+--- a/dist/session/transaction.d.ts
++++ b/dist/session/transaction.d.ts
+@@ -54,6 +54,7 @@ export declare class Transaction implements Tx {
+     entry(id: EntryId): Promise<EntryRecord | undefined>;
+     entry<D extends JsonValue>(token: Entry<D>, id: EntryId): Promise<TypedEntry<D> | undefined>;
+     task(id: TaskId): Promise<AnyTaskRecord | undefined>;
++    requestTaskAbort(id: TaskId): Promise<boolean>;
+     scanConversations(query: ConversationQuery, limit: number, cursor?: Cursor): Promise<import("../types.ts").Page<ConversationRecord, Readonly<Record<string, JsonValue>>>>;
+     scanEntries(query: EntryQuery, limit: number, cursor?: Cursor): Promise<import("../types.ts").Page<EntryRecord, Readonly<Record<string, JsonValue>>>>;
+     latestHeadMarker(conversationId: ConversationId): Promise<(EntryRecord & {
+diff --git a/dist/session/transaction.js b/dist/session/transaction.js
+index 77fe3013c2e376b29ec7f42ee84055d3f155a673..bc1b2edddf096178d95ced761525b1f1c591bbd1 100644
+--- a/dist/session/transaction.js
++++ b/dist/session/transaction.js
+@@ -260,6 +260,16 @@ export class Transaction {
+         this.#submissionChanges.push({ id, change: { status: "placed", entry } });
+     }
+     /** Internal: replace one task record completely. Tasks change their own state through their runtime. */
++    async requestTaskAbort(id) {
++        const task = await this.task(id);
++        if (task === undefined || task.state.status === "terminal")
++            return false;
++        if (!task.abortRequested || task.abortReason !== undefined) {
++            const { abortReason: _previousReason, ...record } = task;
++            this.setTask({ ...record, abortRequested: true });
++        }
++        return true;
++    }
+     setTask(value) {
+         this.#assertOpen();
+         this.#hasTableWrite = true;
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 746fd257ea8bd36fa0968b0ef6a61a98d656b31b..06d35f268075d3c27f1a51b54469482ef1dbe4c3 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -863,6 +863,8 @@ export interface Tx {
+      * placement. Use `Conversation.submit()` or a conversation handle unless the caller implements admission itself.
+      */
+     createSubmission(create: SubmissionCreate): Promise<SubmissionRecord>;
++    /** Mark a live task for abort in this transaction. Its scheduler processes the mark after commit. */
++    requestTaskAbort(id: TaskId): Promise<boolean>;
+     /**
+      * Settle a queued or placed submission; only a placed input can be answered, and a settled submission stays
+      * unchanged. Resolved against this transaction's latest record of the submission, so it works after table writes.

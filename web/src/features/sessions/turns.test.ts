@@ -43,6 +43,18 @@ describe("buildTranscriptTurns", () => {
 		expect(turn?.final?.key).toBe("a1");
 	});
 
+	test("keeps an input added during the run in the same turn and visible", () => {
+		const followOn: TranscriptItem = { kind: "user", key: "steer", text: "add this", continuesTurn: true };
+		const turns = buildTranscriptTurns(
+			[user("original", 1_000), tool("tool", "list_nodes"), followOn, text("final", true, 2_000, 100)],
+			false,
+		);
+		expect(turns).toHaveLength(1);
+		expect(turns[0]?.process.map((item) => item.key)).toEqual(["tool", "steer"]);
+		expect(turns[0]?.final?.key).toBe("final");
+		expect(turns[0]?.foldable).toBe(false);
+	});
+
 	test("leaves the last turn open while the session is active", () => {
 		const [turn] = buildTranscriptTurns([user("u1", 1_000), thinking("t1"), text("a1", true, 2_000, 5_000)], true);
 		expect(turn?.foldable).toBe(false);

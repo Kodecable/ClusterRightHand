@@ -468,6 +468,8 @@ export interface BotMessages {
 	/** A file the user's library single-file limit refuses; the limit is already formatted. */
 	fileTooLarge: (limit: string) => string;
 	couldNotSendMessage: (problem: string) => string;
+	/** The session is running and this sender's message cannot join it at its next step. */
+	cannotInterject: string;
 	noDefaultModel: string;
 	couldNotStartSession: (problem: string) => string;
 	previousArchived: string;
@@ -571,6 +573,8 @@ const en: BotMessages = {
 	couldNotSaveFile: (problem) => `Could not save the file:\n${codeBlock(problem)}`,
 	fileTooLarge: (limit) => `The file is larger than your library's limit of ${limit}.`,
 	couldNotSendMessage: (problem) => `Could not send the message:\n${codeBlock(problem)}`,
+	cannotInterject:
+		"The session is running and this message cannot join it. Wait for it to finish, or send it from the WebUI.",
 	noDefaultModel: "No model is configured; ask an administrator to add one.",
 	couldNotStartSession: (problem) => `Could not start a session:\n${codeBlock(problem)}`,
 	previousArchived: "The previous session is archived.",
@@ -715,6 +719,7 @@ const zhCN: BotMessages = {
 	couldNotSaveFile: (problem) => `无法保存文件：\n${codeBlock(problem)}`,
 	fileTooLarge: (limit) => `文件超过了你的库的单文件上限（${limit}）。`,
 	couldNotSendMessage: (problem) => `无法发送消息：\n${codeBlock(problem)}`,
+	cannotInterject: "会话正在运行，这条消息无法加入。请等它结束后再发送，或从 WebUI 发送。",
 	noDefaultModel: "尚未配置模型；请联系管理员添加。",
 	couldNotStartSession: (problem) => `无法开始会话：\n${codeBlock(problem)}`,
 	previousArchived: "上一个会话已归档。",

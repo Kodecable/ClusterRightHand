@@ -321,6 +321,18 @@ chain and any token quota. Sharing does not change whose identity it acts under.
 - **Events.** The WebUI follows a session through a stream of committed events; system messages are
   not sent. Older history is paged separately.
 
+### Message delivery
+
+| Sender, surface | Session state | What happens |
+| --- | --- | --- |
+| The owner, WebUI or chat | running | Placed at the next step boundary, with every other message queued for it, in order; the transcript shows it until then, and its row has a **Send now** action |
+| The owner, chat | waiting for an approval or a signature | Admitted first, then the waits are rejected without a reason, so the boundary their rejection produces places it |
+| The owner, WebUI | waiting for an approval, a signature or a budget | No action: the decision dock holds the composer |
+| The owner, chat | waiting for a budget decision | Refused with a reply: the chat cannot hold the message |
+| A shared user, or any sender in a subagent session | running | Follows up after the turn; no pending row and no action |
+
+Only the owner's message in a root session steers; every other message is a follow-up. **Send now** reserves the waiting inputs before ending the run. The selected submission starts the next run with the queue behind it. A restart resumes a reserved interruption.
+
 ### Forking
 
 The owner can fork a session at the final assistant reply of an ended turn. The result is a new,

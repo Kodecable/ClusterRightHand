@@ -5,10 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState } from "@/components/error-state";
 import { PageSkeleton } from "@/components/skeletons";
-import { approvalKeys } from "@/features/approvals/api";
+import { approvalKeys, useApprovals } from "@/features/approvals/api";
 import { sessionUiState } from "@/lib/status";
 import {
 	useForkSession,
+	useInsertNow,
 	useMarkSessionRead,
 	useSession,
 	useSessionHistoryPage,
@@ -17,7 +18,7 @@ import {
 } from "./api";
 import { BackgroundBar } from "./background-bar";
 import { SessionBanner } from "./session-banner";
-import { SessionFooter } from "./session-decisions";
+import { SessionFooter, sessionDecisions } from "./session-decisions";
 import { SessionHeader } from "./session-header";
 import { isCompacting, type LiveTool } from "./session-reducer";
 import { Transcript, type TranscriptFocusRequest } from "./transcript";
@@ -51,6 +52,14 @@ export function SessionPage() {
 	const rootId = useSessionRootId(session.data);
 	const tree = useSessionTreeSync(sessionId, rootId);
 	const events = useSessionEvents(sessionId);
+	const approvals = useApprovals();
+	const insertNow = useInsertNow(sessionId);
+	// A pending row is placed now only while the decision dock does not hold the composer: a waiting decision
+	// keeps the run where it is (doc/design/agent-runtime.md "Message delivery").
+	const decisions = useMemo(
+		() => sessionDecisions(approvals.data, rootId ?? sessionId),
+		[approvals.data, rootId, sessionId],
+	);
 	const [wantsOlder, setWantsOlder] = useState(false);
 	const history = useSessionHistoryPage(sessionId, events.state.historyCursor, wantsOlder);
 	const items = useMemo(() => transcript(events.state), [events.state]);
@@ -266,6 +275,10 @@ export function SessionPage() {
 					canFork={view.capabilities.configure}
 					forkPending={forkSession.isPending}
 					onFork={forkAt}
+					pending={events.state.pending}
+					canInsertNow={view.capabilities.configure && decisions.length === 0}
+					inserting={insertNow.isPending}
+					onInsertNow={(submissionId) => insertNow.mutate(submissionId)}
 					empty={<Trans>No messages yet. Start the conversation below.</Trans>}
 				/>
 			) : (

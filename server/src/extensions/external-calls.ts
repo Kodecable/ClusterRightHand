@@ -153,13 +153,14 @@ export async function getExternalCall(db: Db, id: string): Promise<ExternalCallR
  * The calls waiting for this user's decision, oldest first. A call Auto Review is still judging is hidden:
  * it is not a user-facing approval yet (doc/design/access-control.md "Auto Review").
  */
-export async function pendingExternalCallRows(db: Db, userId: string): Promise<ExternalCallRow[]> {
+export async function pendingExternalCallRows(db: Db, userId: string, rootId?: string): Promise<ExternalCallRow[]> {
 	const rows = await db
 		.selectFrom("external_calls")
 		.selectAll()
 		.where("state", "=", "awaiting_approval")
 		.where("handler_type", "=", "user")
 		.where("on_behalf_of_user_id", "=", userId)
+		.$if(rootId !== undefined, (query) => query.where("root_session_id", "=", rootId as string))
 		.orderBy("created_at")
 		.execute();
 	return rows.filter((row) => !isPendingReview(externalCallApproval(row)?.review));

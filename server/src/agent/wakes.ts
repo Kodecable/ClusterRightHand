@@ -6,6 +6,7 @@ import type { JobRow } from "../jobs/types.ts";
 import { parentOf, type SessionRow } from "../sessions/session-chain.ts";
 import { DEFAULT_MAX_CONSECUTIVE_WAKES } from "../settings/settings.ts";
 import { syncSessionExtensions } from "./extension.ts";
+import { interruptionReserved } from "./insert-now.ts";
 import { awaitingQuotaSessions } from "./quota.ts";
 import { conversationOf, type RuntimeHost } from "./runtime-core.ts";
 import type { NoticeData } from "./runtime-host/handler-wakes.ts";
@@ -99,23 +100,26 @@ async function submitNotice(
 	content: string,
 	data: NoticeData,
 ): Promise<void> {
-	const row = await host.db.selectFrom("sessions").selectAll().where("id", "=", handlerId).executeTakeFirst();
-	if (!row) return;
-	const conversation = await conversationOf(host, row);
-	if (!conversation) return;
-	// The wake starts the handler's next request, so its MCP server selection is recomputed first.
-	await syncSessionExtensions(host, row);
-	// The entry kind is outside `pi.`, so durable places the input as this application entry while its model
-	// message stays the input's user message (doc/design/jobs.md "Completion notices").
-	const draft = {
-		type: "input" as const,
-		content,
-		requestId,
-		entry: { kind: "crh.notice", data },
-		...(data.type === "jobs" ? { whenBusy: "followUp" as const } : {}),
-	} as unknown as InputSubmissionDraft;
-	const submission = await conversation.submit(draft, host.context);
-	await recordInput(host, handlerId, submission);
+	await host.submitQueue.run(handlerId, async () => {
+		if (await interruptionReserved(host, handlerId)) throw new Error("the session is resuming an interrupted run");
+		const row = await host.db.selectFrom("sessions").selectAll().where("id", "=", handlerId).executeTakeFirst();
+		if (!row) return;
+		const conversation = await conversationOf(host, row);
+		if (!conversation) return;
+		// The wake starts the handler's next request, so its MCP server selection is recomputed first.
+		await syncSessionExtensions(host, row);
+		// The entry kind is outside `pi.`, so durable places the input as this application entry while its model
+		// message stays the input's user message (doc/design/jobs.md "Completion notices").
+		const draft = {
+			type: "input" as const,
+			content,
+			requestId,
+			entry: { kind: "crh.notice", data, trackRunStart: true },
+			...(data.type === "jobs" ? { whenBusy: "followUp" as const } : {}),
+		} as unknown as InputSubmissionDraft;
+		const submission = await conversation.submit(draft, host.context);
+		await recordInput(host, handlerId, submission);
+	});
 }
 
 /** Watches a running handler once; `waitForIdle` resolves when its own run ends, not by polling. */

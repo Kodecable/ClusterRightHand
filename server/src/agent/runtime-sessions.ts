@@ -13,6 +13,7 @@ import {
 	type ToolTaskInput,
 	watchEvents,
 } from "@earendil-works/pi-durable";
+import { sessionDecisionWaits } from "../approvals/waits.ts";
 import { userActor } from "../audit/audit.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { extensionNamesForUser, parseDisabledExtensionNames } from "../extensions/store.ts";
@@ -28,15 +29,17 @@ import { encodeCursor } from "../util/cursor.ts";
 import { isUniqueViolation, UserError } from "../util/errors.ts";
 import { newId } from "../util/id.ts";
 import { sessionExtensionViews } from "./extension.ts";
+import { cancelInterruption, finishInterruption, outstandingInterruptions, reserveInterruption } from "./insert-now.ts";
 import { type ModelRef, modelRefView, thinkingLevelOf } from "./models.ts";
-import { setQuota } from "./quota.ts";
+import { pendingInputs } from "./pending-inputs.ts";
+import { exhaustedLevel, setQuota } from "./quota.ts";
 import { type ReviewHistoryEntry, type ReviewToolCallRecord, reviewHistoryEntries } from "./review-history.ts";
 import type { RuntimeHost, SessionEvent, SessionInfo, SessionView } from "./runtime-core.ts";
 import { conversationOf, loadConversation, loadSession } from "./runtime-core.ts";
 import { endSessionWork, refreshState } from "./runtime-state.ts";
 import { submit } from "./runtime-submissions.ts";
 import { toEntryRecord, toSessionEvent, toSnapshotEvent } from "./session-events.ts";
-import { markSessionsIdle } from "./session-state.ts";
+import { markSessionsIdle, setSessionState } from "./session-state.ts";
 import { isFinalAssistantEntry, isTurnStart, MAX_TURN_USAGE_ENTRIES, turnUsageOfEntries } from "./turn-usage.ts";
 
 /**
@@ -842,7 +845,20 @@ export async function abort(
 	by?: SessionUser,
 	stop: SessionStopOptions = {},
 ): Promise<void> {
-	const { conversation } = await loadConversation(host, sessionId);
+	await host.submitQueue.run(sessionId, async () => {
+		const { conversation } = await loadConversation(host, sessionId);
+		await cancelInterruption(host, sessionId);
+		await stopSession(host, sessionId, conversation, by, stop);
+	});
+}
+
+async function stopSession(
+	host: RuntimeHost,
+	sessionId: string,
+	conversation: Conversation,
+	by: SessionUser | undefined,
+	stop: SessionStopOptions,
+): Promise<void> {
 	const sessions = [sessionId, ...(await sessionDescendants(host.db, sessionId))];
 	// A stopped message produces no timing; its attempt must not be read by a later run.
 	clearTimings(host, sessions);
@@ -908,6 +924,73 @@ export async function abort(
 	}
 }
 
+export type InsertNowResult =
+	| { status: "placed"; submissionId: string }
+	| { status: "not_queued" }
+	| { status: "blocked"; kind: "quota" | "decision" }
+	| { status: "not_owner" };
+
+export async function insertNow(
+	host: RuntimeHost,
+	sessionId: string,
+	submissionId: string,
+	by: SessionUser,
+): Promise<InsertNowResult> {
+	return host.submitQueue.run(sessionId, async () => {
+		const { row, conversation } = await loadConversation(host, sessionId);
+		if (row.status !== "active") throw new UserError("the session is archived");
+		if (row.owner_user_id !== by.userId) return { status: "not_owner" };
+		if (row.parent_session_id !== null) return { status: "not_queued" };
+		if (row.waiting_kind === "quota" || (await exhaustedLevel(host.db, sessionId))) {
+			return { status: "blocked", kind: "quota" };
+		}
+		if ((await sessionDecisionWaits(host.db, host.options.terminals, by.userId, sessionId)).length > 0) {
+			return { status: "blocked", kind: "decision" };
+		}
+		try {
+			if (!(await reserveInterruption(host, conversation, sessionId, submissionId))) return { status: "not_queued" };
+			await resumeInterruption(host, sessionId, conversation, by);
+		} finally {
+			host.sessionFlags.endStop(sessionId);
+		}
+		return { status: "placed", submissionId };
+	});
+}
+
+async function resumeInterruption(
+	host: RuntimeHost,
+	sessionId: string,
+	conversation: Conversation,
+	by?: SessionUser,
+): Promise<void> {
+	await stopSession(host, sessionId, conversation, by, { source: "web" });
+	// The latest submission is still pending. Restore the row before scheduling the new run so that a fast
+	// answer's completion watcher can settle it normally, including on a Harness reopened after failure.
+	await setSessionState(host.db, sessionId, "running", null);
+	host.signals.clear(sessionId);
+	await finishInterruption(host, conversation, sessionId);
+	host.sessionList.publishSession(sessionId);
+	host.stateChanged?.(sessionId);
+}
+
+export async function recoverInterruptions(host: RuntimeHost): Promise<void> {
+	for (const sessionId of await outstandingInterruptions(host)) {
+		await host.submitQueue.run(sessionId, async () => {
+			const row = await host.db.selectFrom("sessions").selectAll().where("id", "=", sessionId).executeTakeFirst();
+			if (!row) {
+				await cancelInterruption(host, sessionId);
+				return;
+			}
+			const conversation = await conversationOf(host, row);
+			if (row.status !== "active" || !conversation) {
+				await cancelInterruption(host, sessionId);
+				return;
+			}
+			await resumeInterruption(host, sessionId, conversation);
+		});
+	}
+}
+
 /**
  * Streams the session's events: `onEvents` first gets a snapshot event, then batches as commits land.
  * Returns a function that stops the stream.
@@ -951,9 +1034,14 @@ export async function watch(
 		}
 		stream.start(async (events) => {
 			const turnUsages = await liveTurnUsages(host, conversation, row, events);
+			// The inbox's text and entry are not in the event: a batch that changes it carries the transcript's
+			// pending inputs read from the conversation's view (doc/design/agent-runtime.md "Message delivery").
+			const pending = events.some((event) => event.type === "inbox_update")
+				? await pendingInputs(host, conversation)
+				: undefined;
 			const converted = events
 				.filter(isShownEvent)
-				.map((event) => toSessionEvent(event, turnUsages))
+				.map((event) => toSessionEvent(event, turnUsages, pending))
 				.filter((event): event is SessionEvent => event !== null);
 			if (converted.length > 0) await onEvents(converted);
 		});
@@ -1097,7 +1185,7 @@ async function snapshotEvent(
 	}
 	const ordered = [...kept].sort((a, b) => Number(a.id) - Number(b.id));
 	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
-	return toSnapshotEvent(snapshot, kept, historyCursor, turnUsages);
+	return toSnapshotEvent(snapshot, kept, historyCursor, turnUsages, await pendingInputs(host, conversation));
 }
 
 /** Whether the conversation has any record (shown or not) older than `entryId`; one indexed read. */

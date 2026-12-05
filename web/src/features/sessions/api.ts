@@ -539,6 +539,23 @@ export function useAbortSession(id: string) {
 	});
 }
 
+/**
+ * Places a queued message now (doc/design/agent-runtime.md "Message delivery"): the run ends, and this message
+ * starts the next one with the rest of the queue behind it.
+ */
+export function useInsertNow(id: string) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: (submissionId: string) =>
+			http.post<{ submissionId: string }>(`/sessions/${enc(id)}/messages/${enc(submissionId)}/insert-now`),
+		onSuccess: () => {
+			void queryClient.invalidateQueries({ queryKey: sessionKeys.detail(id) });
+			// The run ended, as a stop would: the approvals its tree waited for are decided with it.
+			invalidatePendingDecisions(queryClient);
+		},
+	});
+}
+
 export interface QuotaDecision {
 	decision: "approve" | "deny";
 	tokens?: number;

@@ -4,6 +4,8 @@ import { type UIEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef,
 import { Virtualizer, type VirtualizerHandle } from "virtua";
 import { Button } from "@/components/ui/button";
 import { TurnDeliveries } from "./deliveries";
+import { PendingRow } from "./pending-row";
+import type { PendingInput } from "./session-events";
 import type { DeliveryDetails } from "./tool-details";
 import type { TranscriptItem } from "./transcript-items";
 import { ReplyActionsRow, RetryingRow, RunningRow, TranscriptRow, TurnSummaryRow } from "./transcript-row";
@@ -52,6 +54,7 @@ type TranscriptDisplayRow =
 			open: boolean;
 	  }
 	| { kind: "retrying"; key: string; attempt: number }
+	| { kind: "pending"; key: string; item: PendingInput }
 	| { kind: "deliveries"; key: string; deliveries: DeliveryDetails[] }
 	| {
 			kind: "reply-actions";
@@ -89,6 +92,10 @@ export function Transcript({
 	canFork = false,
 	forkPending = false,
 	onFork,
+	pending = [],
+	canInsertNow = false,
+	inserting = false,
+	onInsertNow,
 }: {
 	items: TranscriptItem[];
 	streams: TranscriptStreams;
@@ -119,6 +126,13 @@ export function Transcript({
 	/** A fork request is in flight; the action is disabled until it settles. */
 	forkPending?: boolean;
 	onFork?: (entryId: number) => void;
+	/** The owner's messages the run has not placed yet (doc/design/agent-runtime.md "Message delivery"). */
+	pending?: PendingInput[];
+	/** Whether a pending row may be placed now: false while the decision dock holds the composer. */
+	canInsertNow?: boolean;
+	/** An insert-now request is in flight; every pending row's action is disabled until it settles. */
+	inserting?: boolean;
+	onInsertNow?: (submissionId: string) => void;
 }) {
 	const { t } = useLingui();
 	const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -486,8 +500,11 @@ export function Transcript({
 			if (item.kind === "compacting")
 				display.push({ kind: "item", key: item.key, item, finalReply: false, forkable: false });
 		}
+		// The messages waiting for the run's next step come last, after the live stream they will follow
+		// (doc/design/agent-runtime.md "Message delivery").
+		for (const item of pending) display.push({ kind: "pending", key: `pending:${item.clientId}`, item });
 		return display;
-	}, [openTurns, turns, items]);
+	}, [openTurns, turns, items, pending]);
 	const toggleTurn = useCallback((key: string) => {
 		setOpenTurns((previous) => {
 			const next = new Set(previous);
@@ -650,6 +667,13 @@ export function Transcript({
 				<TurnDeliveries deliveries={row.deliveries} />
 			) : row.kind === "reply-actions" ? (
 				<ReplyActionsRow item={row.item} canFork={canFork && row.forkable} forkPending={forkPending} onFork={onFork} />
+			) : row.kind === "pending" ? (
+				<PendingRow
+					item={row.item}
+					canInsert={canInsertNow}
+					inserting={inserting}
+					{...(onInsertNow === undefined ? {} : { onInsert: onInsertNow })}
+				/>
 			) : (
 				<TranscriptRow
 					item={row.item}
