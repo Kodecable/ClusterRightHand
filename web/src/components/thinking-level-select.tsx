@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 export interface ThinkingLevelSelectProps {
 	/** The current model, for its custom display names; built-in models show the raw level ids. */
 	model: AvailableModel | undefined;
-	/** Only the current model's supported levels, `off` included. */
+	/** Only the current model's supported levels. */
 	levels: ThinkingLevel[];
 	value: ThinkingLevel;
 	onChange: (level: ThinkingLevel) => void;
@@ -45,7 +45,9 @@ export function ThinkingLevelSelect({
 		<Select
 			value={value}
 			onValueChange={(next) => {
-				if (typeof next === "string") onChange(next as ThinkingLevel);
+				if (typeof next === "string" && next !== value && levels.includes(next as ThinkingLevel)) {
+					onChange(next as ThinkingLevel);
+				}
 			}}
 			disabled={disabled}
 		>

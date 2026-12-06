@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/storage/db.ts";
 import { migrateToLatest, runMigrations } from "../src/storage/migrate.ts";
 import * as m0004 from "../src/storage/migrations/0004_session_title_length.ts";
+import { backfillExplicitThinkingLevels } from "../src/storage/migrations/0005_session_goals_and_thinking_levels.ts";
 import { type Backend, describeBackends, openTestDb, withDdlLockOn } from "./helpers/db.ts";
 
 // Opening a schema runs the migrator or creates tables under the shared DDL lock; in the full parallel
@@ -427,6 +428,61 @@ describeBackends("session title length repair", (backend) => {
 		expect(titles.get("padded")).toBe("x".repeat(59));
 		expect(titles.get("exact")).toBe("x".repeat(60));
 		expect(titles.get("none")).toBeNull();
+	});
+});
+
+describeBackends("explicit thinking level migration", (backend) => {
+	it("preserves off in legacy model references and leaves other levels intact", async () => {
+		const db = await openTestDb(backend);
+		try {
+			const { id: org } = await db.selectFrom("orgs").select("id").executeTakeFirstOrThrow();
+			const timestamp = "2026-01-01T00:00:00Z";
+			const model = { provider: "p", modelId: "m" };
+			const legacy = JSON.stringify(model);
+			const explicit = JSON.stringify({ ...model, thinkingLevel: "high" });
+			const draft = { model, rulePreset: "ask", disabledExtensions: ["example"] };
+			await sql`insert into users (id, org_id, username, display_name, kind, status, created_at)
+				values ('u1', ${org}, 'u1', 'U1', 'member', 'active', ${timestamp})`.execute(db);
+			await sql`insert into sessions (id, org_id, owner_user_id, conversation_id, model, status, created_at, updated_at, root_session_id)
+				values ('s1', ${org}, 'u1', 'c1', ${legacy}, 'active', ${timestamp}, ${timestamp}, 's1')`.execute(db);
+			await sql`insert into schedules (id, org_id, owner_user_id, name, prompt, model, cron, timezone, catch_up, enabled, created_at, updated_at)
+				values ('schedule1', ${org}, 'u1', 'schedule', 'prompt', ${legacy}, '0 9 * * *', 'UTC', 0, 0, ${timestamp}, ${timestamp})`.execute(
+				db,
+			);
+			await sql`insert into user_settings (user_id, default_model, updated_at)
+				values ('u1', ${legacy}, ${timestamp}), ('unreadable', 'invalid', ${timestamp})`.execute(db);
+			await sql`insert into model_presets (org_id, kind, model, updated_at)
+				values (${org}, 'title', ${legacy}, ${timestamp}), (${org}, 'review', ${explicit}, ${timestamp})`.execute(db);
+			await sql`insert into channel_threads (id, channel_id, platform, chat_id, draft, current, created_at, updated_at)
+				values ('t1', 'channel', 'test', 'chat', ${JSON.stringify(draft)}, 1, ${timestamp}, ${timestamp})`.execute(db);
+
+			await backfillExplicitThinkingLevels(db as unknown as Kysely<unknown>);
+
+			const stored = { ...model, thinkingLevel: "off" };
+			const session = await db.selectFrom("sessions").select("model").where("id", "=", "s1").executeTakeFirstOrThrow();
+			const schedule = await db
+				.selectFrom("schedules")
+				.select("model")
+				.where("id", "=", "schedule1")
+				.executeTakeFirstOrThrow();
+			const settings = await db.selectFrom("user_settings").selectAll().orderBy("user_id").execute();
+			const presets = await db.selectFrom("model_presets").select(["kind", "model"]).orderBy("kind").execute();
+			const thread = await db
+				.selectFrom("channel_threads")
+				.select("draft")
+				.where("id", "=", "t1")
+				.executeTakeFirstOrThrow();
+			expect(JSON.parse(session.model)).toEqual(stored);
+			expect(JSON.parse(schedule.model)).toEqual(stored);
+			expect(settings.map((row) => row.default_model)).toEqual([JSON.stringify(stored), "invalid"]);
+			expect(presets).toEqual([
+				{ kind: "review", model: explicit },
+				{ kind: "title", model: JSON.stringify(stored) },
+			]);
+			expect(JSON.parse(thread.draft ?? "null")).toEqual({ ...draft, model: stored });
+		} finally {
+			await db.destroy();
+		}
 	});
 });
 

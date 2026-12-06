@@ -10,7 +10,7 @@ import { Composer } from "./composer";
 
 interface Call {
 	url: string;
-	body: { text?: string; requestId?: string; instructions?: string };
+	body: Record<string, unknown>;
 }
 
 interface Reply {
@@ -329,9 +329,12 @@ describe("Composer", () => {
 			within(listbox)
 				.getAllByRole("option")
 				.map((option) => option.id),
-		).toHaveLength(2);
+		).toHaveLength(5);
 		expect(within(listbox).getByTestId("slash-option-compact")).toHaveTextContent("/compact");
 		expect(within(listbox).getByTestId("slash-option-goal")).toHaveTextContent("/goal");
+		expect(within(listbox).getByTestId("slash-option-model")).toHaveTextContent("/model");
+		expect(within(listbox).getByTestId("slash-option-effort")).toHaveTextContent("/effort");
+		expect(within(listbox).getByTestId("slash-option-permission")).toHaveTextContent("/permission");
 		expect(input()).toHaveAttribute("aria-expanded", "true");
 		expect(input()).toHaveAttribute("aria-controls", listbox.id);
 
@@ -814,5 +817,112 @@ describe("ComposerFooter", () => {
 
 		fireEvent.change(input(), { target: { value: "" } });
 		expect(screen.getByTestId("abort-session")).toBeInTheDocument();
+	});
+
+	test("/model, /effort, and /permission complete arguments and PATCH without sending a message", async () => {
+		const calls = mockFetch(
+			[],
+			[
+				{
+					provider: "faux",
+					providerName: "Faux",
+					modelId: "faux-1",
+					name: "Faux One",
+					contextWindow: 4096,
+					thinkingLevels: ["off", "low", "high"],
+					thinkingLabels: { off: "Off", low: "Quick", high: "Deep" },
+					input: ["text"],
+				},
+				{
+					provider: "faux",
+					providerName: "Faux",
+					modelId: "faux-2",
+					name: "Faux Two",
+					contextWindow: 4096,
+					thinkingLevels: ["off", "medium"],
+					input: ["text"],
+				},
+			],
+		);
+		renderComposer();
+		await waitFor(() => expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux One"));
+
+		// /effort completes only display names ("Deep", not "high"), and accepts built-in fallback too.
+		fireEvent.change(input(), { target: { value: "/effort " } });
+		const effortList = screen.getByRole("listbox");
+		expect(within(effortList).getByTestId("slash-arg-Deep")).toHaveTextContent("Deep");
+		expect(within(effortList).queryByTestId("slash-arg-high")).not.toBeInTheDocument();
+
+		fireEvent.change(input(), { target: { value: "/effort deep" } });
+		fireEvent.keyDown(input(), { key: "Tab" });
+		expect(input().value).toBe("/effort Deep");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(input().value).toBe(""));
+		expect(calls.filter((c) => c.url === "/api/sessions/s1")).toHaveLength(1);
+		expect(calls.find((c) => c.url === "/api/sessions/s1")?.body).toEqual({
+			model: { provider: "faux", modelId: "faux-1", thinkingLevel: "high" },
+		});
+		expect(calls.filter((c) => c.url.endsWith("/messages"))).toHaveLength(0);
+
+		// /model uses full provider/modelId and sets the model's default thinking level.
+		fireEvent.change(input(), { target: { value: "/model faux/faux-2" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(input().value).toBe(""));
+		expect(calls.filter((c) => c.url === "/api/sessions/s1").at(-1)?.body).toEqual({
+			model: { provider: "faux", modelId: "faux-2", thinkingLevel: "medium" },
+		});
+
+		// /permission maps auto -> auto_review without sending a message.
+		fireEvent.change(input(), { target: { value: "/permission auto" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(input().value).toBe(""));
+		expect(calls.filter((c) => c.url === "/api/sessions/s1").at(-1)?.body).toEqual({ rulePreset: "auto_review" });
+		expect(calls.filter((c) => c.url.endsWith("/messages"))).toHaveLength(0);
+	});
+
+	describe("Enter with overlapping model suggestions", () => {
+		const foo: AvailableModel = {
+			provider: "p",
+			providerName: "P",
+			modelId: "foo",
+			name: "Foo",
+			contextWindow: 4096,
+			thinkingLevels: ["off", "high"],
+			input: ["text"],
+		};
+		const preview: AvailableModel = { ...foo, modelId: "foo-preview", name: "Foo Preview", thinkingLevels: ["off"] };
+
+		test("submits a full model ID ahead of the initial suggestion", async () => {
+			const calls = mockFetch([], [preview, foo]);
+			renderComposer();
+			fireEvent.change(input(), { target: { value: "/model p/foo" } });
+			const initialOption = await screen.findByTestId("slash-arg-p/foo-preview");
+			expect(initialOption).toHaveAttribute("aria-selected", "true");
+
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(input().value).toBe(""));
+			expect(calls.find((call) => call.url === "/api/sessions/s1")?.body).toEqual({
+				model: { provider: "p", modelId: "foo", thinkingLevel: "high" },
+			});
+		});
+
+		test("completes the suggestion selected with the arrow keys before submitting", async () => {
+			const calls = mockFetch([], [foo, preview]);
+			renderComposer();
+			fireEvent.change(input(), { target: { value: "/model p/foo" } });
+			const previewOption = await screen.findByTestId("slash-arg-p/foo-preview");
+
+			fireEvent.keyDown(input(), { key: "ArrowDown" });
+			expect(previewOption).toHaveAttribute("aria-selected", "true");
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(input().value).toBe("/model p/foo-preview");
+			expect(calls.some((call) => call.url === "/api/sessions/s1")).toBe(false);
+
+			fireEvent.keyDown(input(), { key: "Enter" });
+			await waitFor(() => expect(input().value).toBe(""));
+			expect(calls.find((call) => call.url === "/api/sessions/s1")?.body).toEqual({
+				model: { provider: "p", modelId: "foo-preview", thinkingLevel: "off" },
+			});
+		});
 	});
 });

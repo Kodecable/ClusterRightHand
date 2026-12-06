@@ -4,6 +4,7 @@
 import type {
 	CustomApi,
 	CustomModel,
+	ModelRef,
 	SessionIdConfig,
 	ThinkingBodyConfig,
 	ThinkingConfig,
@@ -17,19 +18,13 @@ import { UserError } from "../util/errors.ts";
 export type {
 	CustomApi,
 	CustomModel,
+	ModelRef,
 	SessionIdConfig,
 	ThinkingBodyConfig,
 	ThinkingConfig,
 	ThinkingFormatConfig,
 	ThinkingLevelLabels,
 };
-
-/** What a session runs on. */
-export interface ModelRef {
-	provider: string;
-	modelId: string;
-	thinkingLevel?: ModelThinkingLevel;
-}
 
 /** pi-ai's thinking levels, from "off" to "max" (doc/design/agent-runtime.md "Thinking levels"). */
 export const THINKING_LEVELS: readonly ModelThinkingLevel[] = [
@@ -53,16 +48,6 @@ export function levelDisplayName(labels: ThinkingLevelLabels | undefined, level:
 	return label === undefined ? level : label;
 }
 
-/** The level a ref runs at: an absent level is `off` (doc/design/agent-runtime.md "Thinking levels"). */
-export function thinkingLevelOf(ref: ModelRef): ModelThinkingLevel {
-	return ref.thinkingLevel ?? "off";
-}
-
-/** The API shape of a ref: the effective level is always present, `off` when none was stored. */
-export function modelRefView(ref: ModelRef): ModelRef & { thinkingLevel: ModelThinkingLevel } {
-	return { provider: ref.provider, modelId: ref.modelId, thinkingLevel: thinkingLevelOf(ref) };
-}
-
 /** Parses `{ provider, modelId, thinkingLevel? }` from user input; throws UserError. */
 export function parseModelRef(raw: unknown): ModelRef {
 	const o = raw as Record<string, unknown> | null;
@@ -75,7 +60,7 @@ export function parseModelRef(raw: unknown): ModelRef {
 	return {
 		provider: o.provider,
 		modelId: o.modelId,
-		...(o.thinkingLevel ? { thinkingLevel: o.thinkingLevel as ModelThinkingLevel } : {}),
+		...(o.thinkingLevel === undefined ? {} : { thinkingLevel: o.thinkingLevel as ModelThinkingLevel }),
 	};
 }
 

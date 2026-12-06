@@ -1058,7 +1058,7 @@ export function clusterExtension(
 								Type.Union(
 									THINKING_LEVELS.map((level) => Type.Literal(level)),
 									{
-										description: "Thinking level; omit to keep the parent's level, clamped to the model",
+										description: "Thinking level. Omit to use this model's default, or set off to disable thinking.",
 									},
 								),
 							),

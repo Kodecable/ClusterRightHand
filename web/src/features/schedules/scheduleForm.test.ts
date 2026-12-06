@@ -11,8 +11,7 @@ import {
 const form = (overrides: Partial<ScheduleFormState> = {}): ScheduleFormState => ({
 	name: "nightly check",
 	prompt: "Check the nodes",
-	model: { provider: "faux", modelId: "faux-model" },
-	thinkingLevel: "off",
+	model: { provider: "faux", modelId: "faux-model", thinkingLevel: "off" },
 	rulePreset: "ask",
 	tokenBudget: "",
 	cron: "*/5 * * * *",
@@ -30,7 +29,7 @@ describe("parseScheduleForm", () => {
 			input: {
 				name: "nightly check",
 				prompt: "Check the nodes",
-				model: { provider: "faux", modelId: "faux-model" },
+				model: { provider: "faux", modelId: "faux-model", thinkingLevel: "off" },
 				rulePreset: "ask",
 				tokenBudget: null,
 				cron: "*/5 * * * *",
@@ -44,8 +43,10 @@ describe("parseScheduleForm", () => {
 		expect(parseScheduleForm(form({ name: "  trim me  " }))).toMatchObject({ input: { name: "trim me" } });
 	});
 
-	test("keeps an explicit thinking level and omits off", () => {
-		expect(parseScheduleForm(form({ thinkingLevel: "high" }))).toEqual({
+	test("keeps the chosen thinking level in the model reference", () => {
+		expect(
+			parseScheduleForm(form({ model: { provider: "faux", modelId: "faux-model", thinkingLevel: "high" } })),
+		).toEqual({
 			input: {
 				name: "nightly check",
 				prompt: "Check the nodes",
@@ -58,9 +59,6 @@ describe("parseScheduleForm", () => {
 				enabled: true,
 				report: null,
 			},
-		});
-		expect(parseScheduleForm(form({ thinkingLevel: "off" }))).toMatchObject({
-			input: { model: { provider: "faux", modelId: "faux-model" } },
 		});
 	});
 

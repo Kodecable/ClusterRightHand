@@ -1,5 +1,11 @@
-import type { ModelRef, RulePreset, ThinkingLevel } from "@crh/api";
-import { resolveNewSessionDefaults } from "@crh/api";
+import {
+	defaultThinkingLevel,
+	type ModelRef,
+	type ResolvedModelRef,
+	type RulePreset,
+	resolveNewSessionDefaults,
+} from "@crh/api";
+import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -13,7 +19,7 @@ import { useModels, useSessionModelPreset } from "@/features/settings/api";
 import { useSaveUserSettings, useUserSettings } from "@/hooks/use-user-settings";
 import { errorMessage } from "@/lib/api/client";
 import { useAuth } from "@/lib/session";
-import { supportedThinkingLevels, withThinkingLevel } from "@/lib/thinking-level";
+import { defaultModelThinkingLevel, supportedThinkingLevels, withThinkingLevel } from "@/lib/thinking-level";
 import { insertSessionIntoListCaches, useAvailableExtensions, useCreateSession } from "./api";
 import { AttachmentChips, AttachmentMenu, AttachmentPickerDialog, useComposerAttachments } from "./attachments";
 import { ComposerFooter, type ComposerFooterState } from "./composer-footer";
@@ -25,8 +31,10 @@ import {
 	useTextareaAutosize,
 } from "./composer-input";
 import { ExtensionsButton, ExtensionsDialog } from "./extensions-dialog";
-import { parseSlashCommand } from "./slash-commands";
+import { executeFrontendSlashCommand, isFrontendSlashCommand, parseSlashCommand } from "./slash-commands";
 import { useSlashCompletion } from "./slash-completion";
+
+const COMMAND_NOT_SENT_HINT = msg`/{name}: {description} (not sent as a message)`;
 
 /** The draft's textarea grows up to half of the window. */
 const halfWindowHeight = (): number => Math.floor(window.innerHeight / 2);
@@ -40,7 +48,7 @@ const sameModel = (a: ModelRef | undefined, b: ModelRef): boolean =>
  * session and submits the message in one request, then replaces the route with the new session's page.
  */
 export function NewSessionPage() {
-	const { t } = useLingui();
+	const { t, i18n } = useLingui();
 	const navigate = useNavigate();
 	const auth = useAuth();
 	const queryClient = useQueryClient();
@@ -51,8 +59,7 @@ export function NewSessionPage() {
 	const create = useCreateSession();
 	const availableExtensions = useAvailableExtensions();
 	const available = useMemo(() => models.data ?? [], [models.data]);
-	const [model, setModel] = useState<ModelRef | undefined>();
-	const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>("off");
+	const [model, setModel] = useState<ResolvedModelRef>();
 	const [rulePreset, setRulePreset] = useState<RulePreset>("ask");
 	const [budgetRemaining, setBudgetRemaining] = useState<number | null>(null);
 	// The draft's own off switches (doc/design/extensions.md "Extensions"): a new session has all available
@@ -75,16 +82,13 @@ export function NewSessionPage() {
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	// The draft starts from the settings once, not again whenever a settings change arrives.
 	const initialised = useRef(false);
-	// A model change also resets the thinking level, and the level picker may report that reset as a
-	// change of its own; skip the duplicate save so one action is one request.
-	const lastSavedModel = useRef<string | undefined>(undefined);
-
 	const chosen = useMemo(() => {
-		if (model !== undefined && available.some((candidate) => sameModel(model, candidate))) return model;
-		const first = available[0];
-		return first === undefined ? undefined : { provider: first.provider, modelId: first.modelId };
+		if (model === undefined || !available.some((candidate) => sameModel(model, candidate))) {
+			return resolveNewSessionDefaults(available, null, null).model;
+		}
+		const levels = supportedThinkingLevels(available, model);
+		return levels.includes(model.thinkingLevel) ? model : withThinkingLevel(model, defaultThinkingLevel(levels));
 	}, [model, available]);
-	const levels = useMemo(() => supportedThinkingLevels(available, chosen), [available, chosen]);
 
 	// Opening the page applies the user's defaults; a failed settings request just leaves the first model.
 	useEffect(() => {
@@ -93,16 +97,8 @@ export function NewSessionPage() {
 		initialised.current = true;
 		const resolved = resolveNewSessionDefaults(available, settings.data ?? null, sessionPreset.data ?? null);
 		setModel(resolved.model);
-		setThinkingLevel(resolved.thinkingLevel);
 		setRulePreset(settings.data?.defaultRulePreset ?? "ask");
 	}, [available, models.data, settings.data, settings.isPending, sessionPreset.data, sessionPreset.isPending]);
-
-	// A model change may not support the current level. The list always includes `off`; falling back to it
-	// keeps the draft valid.
-	useEffect(() => {
-		if (levels.includes(thinkingLevel)) return;
-		setThinkingLevel(levels.includes("off") ? "off" : (levels[0] ?? "off"));
-	}, [levels, thinkingLevel]);
 
 	useTextareaAutosize(textareaRef, text, halfWindowHeight);
 
@@ -111,8 +107,9 @@ export function NewSessionPage() {
 	// sent; the hint says why rather than silently posting it as a message.
 	const compactUnavailable = parsedCommand?.command.name === "compact";
 	const goalUnavailable = parsedCommand?.command.name === "goal";
+	const frontendCommand = parsedCommand !== undefined && isFrontendSlashCommand(parsedCommand.command.name);
 	const canSend =
-		chosen !== undefined &&
+		(chosen !== undefined || frontendCommand) &&
 		text.trim() !== "" &&
 		!create.isPending &&
 		!compactUnavailable &&
@@ -129,6 +126,27 @@ export function NewSessionPage() {
 			setSendError(t`Open a session before setting a goal.`);
 			return;
 		}
+		if (parsedCommand !== undefined && isFrontendSlashCommand(parsedCommand.command.name)) {
+			setSendError(undefined);
+			const result = await executeFrontendSlashCommand({
+				name: parsedCommand.command.name,
+				args: parsedCommand.args,
+				canConfigure: true,
+				canChangePermission: true,
+				models: available,
+				currentModel: chosen,
+				onModelChange: footer.onModelChange,
+				onThinkingLevelChange: footer.onThinkingLevelChange,
+				onRulePresetChange: footer.onRulePresetChange,
+				i18n,
+			});
+			if (!result.ok) {
+				setSendError(result.message);
+				return;
+			}
+			setText("");
+			return;
+		}
 		if (!canSend || chosen === undefined) return;
 		setSendError(undefined);
 		try {
@@ -136,7 +154,7 @@ export function NewSessionPage() {
 				requestId,
 				message: composerMessage(text),
 				...(attachments.sendable.length > 0 ? { attachments: attachments.sendable } : {}),
-				model: withThinkingLevel(chosen, thinkingLevel),
+				model: chosen,
 				rulePreset,
 				budgetRemaining,
 				...(offExtensions.length > 0 ? { disabledExtensions: offExtensions } : {}),
@@ -161,18 +179,20 @@ export function NewSessionPage() {
 		onSubmit: () => void submit(),
 		skillOwnerId: auth.user?.id,
 		showCommands: false,
+		showConfigCommands: true,
+		showPermission: true,
+		models: available,
+		currentModel: chosen,
 	});
 
-	const saveDefaultModel = (next: ModelRef) => {
-		const key = JSON.stringify(next);
-		if (lastSavedModel.current === key) return;
-		lastSavedModel.current = key;
+	const saveDefaultModel = (next: ResolvedModelRef) => {
+		setModel(next);
 		saveSettings.mutate({ defaultModel: next });
 	};
 
 	const footer: ComposerFooterState = {
 		model: chosen,
-		thinkingLevel,
+		thinkingLevel: chosen?.thinkingLevel ?? "off",
 		rulePreset,
 		budgetRemaining,
 		budgetUsedTokens: 0,
@@ -181,14 +201,9 @@ export function NewSessionPage() {
 		ruleCount: 0,
 		pending: false,
 		onModelChange: (next) => {
-			setModel(next);
-			// A level the new model does not support is not part of the request; start from off as the
-			// session footer does when a model is picked.
-			setThinkingLevel("off");
-			saveDefaultModel(withThinkingLevel(next, "off"));
+			saveDefaultModel(withThinkingLevel(next, defaultModelThinkingLevel(available, next)));
 		},
 		onThinkingLevelChange: (level) => {
-			setThinkingLevel(level);
 			if (chosen !== undefined) saveDefaultModel(withThinkingLevel(chosen, level));
 		},
 		onRulePresetChange: (next) => {
@@ -267,6 +282,17 @@ export function NewSessionPage() {
 					className="min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 shadow-none focus-visible:ring-0 dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent"
 				/>
 				{completion.menu}
+				{frontendCommand && parsedCommand !== undefined && (
+					<p className="px-3 pb-1 text-xs text-muted-foreground" data-testid="slash-hint">
+						{i18n._({
+							...COMMAND_NOT_SENT_HINT,
+							values: {
+								name: parsedCommand.command.name,
+								description: i18n._(parsedCommand.command.description),
+							},
+						})}
+					</p>
+				)}
 				{compactUnavailable && (
 					<p className="px-3 pb-1 text-xs text-warn" data-testid="slash-hint">
 						<Trans>Compaction is not available before the session exists.</Trans>

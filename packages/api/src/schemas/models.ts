@@ -7,12 +7,14 @@ import { z } from "zod";
 /** pi-ai's thinking levels (doc/design/agent-runtime.md "Thinking levels"). */
 export const ThinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
-/** A model choice; an absent thinking level means `off`. */
+/** A model choice; an absent thinking level uses the model's default. */
 export const ModelRefSchema = z
 	.object({
 		provider: z.string(),
 		modelId: z.string(),
-		thinkingLevel: ThinkingLevelSchema.optional(),
+		thinkingLevel: ThinkingLevelSchema.optional().describe(
+			"Omit to use the model's default. Use `off` to disable thinking.",
+		),
 	})
 	.meta({ id: "ModelRef" });
 
@@ -93,7 +95,9 @@ export const AvailableModelSchema = z
 		modelId: z.string(),
 		name: z.string(),
 		contextWindow: z.number(),
-		thinkingLevels: z.array(ThinkingLevelSchema).describe("The levels this model supports, `off` included."),
+		thinkingLevels: z
+			.array(ThinkingLevelSchema)
+			.describe("The thinking levels this model supports, ordered from lowest to highest."),
 		thinkingLabels: ThinkingLevelLabelsSchema.optional().describe(
 			"Custom models only: the display name of every offered level.",
 		),

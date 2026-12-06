@@ -12,7 +12,7 @@ import {
 	ScheduleRunsResponseSchema,
 } from "@crh/api/schemas";
 import type { Context } from "hono";
-import { type ModelConfig, type ModelRef, modelRefView, parseModelRef, thinkingLevelOf } from "../agent/models.ts";
+import { type ModelConfig, parseModelRef } from "../agent/models.ts";
 import { userActor } from "../audit/audit.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
@@ -152,7 +152,7 @@ export function scheduleRoutes(db: Db, options: ScheduleRoutesOptions) {
 			ownerUserId: schedule.ownerUserId,
 			name: schedule.name,
 			prompt: schedule.prompt,
-			model: modelRefView(schedule.model),
+			model: options.models.modelRefView(schedule.model),
 			rulePreset: rules?.rulePreset ?? null,
 			rules: rules?.rules ?? [],
 			refs: await ruleRefs(db, schedule.orgId, rules?.rules ?? []),
@@ -199,7 +199,6 @@ export function scheduleRoutes(db: Db, options: ScheduleRoutesOptions) {
 	app.openapi(createRoute, async (c) => {
 		const user = c.get("user");
 		const body = c.req.valid("json");
-		// Creating has no previous model: no level means off, an explicit level must be supported.
 		const model = options.models.resolveRef(parseModelRef(body.model));
 		const rulePreset = parseRulePreset(body.rulePreset ?? "ask");
 		const schedule = await createSchedule(
@@ -237,11 +236,7 @@ export function scheduleRoutes(db: Db, options: ScheduleRoutesOptions) {
 		const user = c.get("user");
 		const schedule = await own(c, c.req.valid("param").id);
 		const body = c.req.valid("json");
-		// A model change without a level keeps the schedule's level, clamped to the new model.
-		const model: ModelRef | undefined =
-			body.model === undefined
-				? undefined
-				: options.models.resolveRef(parseModelRef(body.model), thinkingLevelOf(schedule.model));
+		const model = body.model === undefined ? undefined : options.models.resolveRef(parseModelRef(body.model));
 		const rulePreset = body.rulePreset === undefined ? undefined : parseRulePreset(body.rulePreset);
 		const updated = await updateSchedule(
 			db,

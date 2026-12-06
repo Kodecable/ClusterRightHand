@@ -1,4 +1,10 @@
-import type { AvailableModel, ModelPreset, ModelRef, ThinkingLevel } from "@crh/api";
+import {
+	type AvailableModel,
+	defaultThinkingLevel,
+	type ModelPreset,
+	type ModelRef,
+	type ThinkingLevel,
+} from "@crh/api";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -58,19 +64,19 @@ function ModelPresetCard({ preset, models }: { preset: ModelPreset; models: Avai
 	const { t } = useLingui();
 	const save = useSaveModelPreset();
 	const [model, setModel] = useState<ModelRef | null>(preset.model);
-	const [level, setLevel] = useState<ThinkingLevel>(preset.model?.thinkingLevel ?? "off");
+	const [level, setLevel] = useState<ThinkingLevel | undefined>(preset.model?.thinkingLevel);
 	const [prompt, setPrompt] = useState(preset.systemPrompt ?? "");
 
 	// A save refreshes the query; take the stored values back (another tab may have changed them too).
 	useEffect(() => {
 		setModel(preset.model);
-		setLevel(preset.model?.thinkingLevel ?? "off");
+		setLevel(preset.model?.thinkingLevel);
 		setPrompt(preset.systemPrompt ?? "");
 	}, [preset]);
 
 	const currentModel = availableModel(models, model ?? undefined);
 	const levels = supportedThinkingLevels(models, model ?? undefined);
-	const currentLevel = levels.includes(level) ? level : (levels[0] ?? "off");
+	const currentLevel = level !== undefined && levels.includes(level) ? level : defaultThinkingLevel(levels);
 	const title =
 		preset.kind === "session" ? t`Session` : preset.kind === "review" ? t`Auto review` : t`Title generation`;
 
@@ -82,7 +88,7 @@ function ModelPresetCard({ preset, models }: { preset: ModelPreset; models: Avai
 		const next = parseModelKey(key);
 		setModel(next);
 		const nextLevels = supportedThinkingLevels(models, next);
-		if (!nextLevels.includes(level)) setLevel(nextLevels[0] ?? "off");
+		setLevel(defaultThinkingLevel(nextLevels));
 	};
 
 	const submit = () => {
@@ -91,7 +97,7 @@ function ModelPresetCard({ preset, models }: { preset: ModelPreset; models: Avai
 			save.mutate({ kind: preset.kind, input: { systemPrompt } });
 			return;
 		}
-		const inputModel = preset.kind === "review" && model !== null ? withThinkingLevel(model, currentLevel) : model;
+		const inputModel = model === null ? null : withThinkingLevel(model, currentLevel);
 		save.mutate({ kind: preset.kind, input: { model: inputModel, systemPrompt } });
 	};
 
@@ -151,7 +157,7 @@ function ModelPresetCard({ preset, models }: { preset: ModelPreset; models: Avai
 				</div>
 			)}
 
-			{preset.kind === "review" && model !== null && (
+			{preset.kind !== "session" && model !== null && (
 				<div className="grid gap-1.5">
 					<Label htmlFor={`model-preset-${preset.kind}-thinking`}>{t`Thinking level`}</Label>
 					<ThinkingLevelSelect

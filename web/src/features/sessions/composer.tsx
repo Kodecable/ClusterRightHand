@@ -5,8 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorText } from "@/components/error-state";
 import { Textarea } from "@/components/ui/textarea";
+import { useModels } from "@/features/settings/api";
 import { useAuth } from "@/lib/session";
-import { useAbortSession, useCompactSession, useSendMessage, useSessionGoalCommand } from "./api";
+import { defaultModelThinkingLevel, withThinkingLevel } from "@/lib/thinking-level";
+import { useAbortSession, useCompactSession, usePatchSession, useSendMessage, useSessionGoalCommand } from "./api";
 import { AttachmentChips, AttachmentMenu, AttachmentPickerDialog, useComposerAttachments } from "./attachments";
 import { SessionComposerFooter } from "./composer-footer";
 import {
@@ -17,7 +19,7 @@ import {
 	useTextareaAutosize,
 } from "./composer-input";
 import { ComposerMeta } from "./composer-meta";
-import { parseSlashCommand } from "./slash-commands";
+import { executeFrontendSlashCommand, isFrontendSlashCommand, parseSlashCommand } from "./slash-commands";
 import { useSlashCompletion } from "./slash-completion";
 
 const COMMAND_NOT_SENT_HINT = msg`/{name}: {description} (not sent as a message)`;
@@ -54,8 +56,12 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 	const compact = useCompactSession(session.id);
 	const abort = useAbortSession(session.id);
 	const goal = useSessionGoalCommand(session.id);
-	const pending = send.isPending || compact.isPending || goal.isPending;
+	const patch = usePatchSession(session.id);
+	const models = useModels();
+	const availableModels = models.data ?? [];
+	const pending = send.isPending || compact.isPending || goal.isPending || patch.isPending;
 	const canSetGoal = session.capabilities.configure && session.parentSessionId === null && session.scheduleId == null;
+	const canChangePermission = session.capabilities.configure && session.parentSessionId === null;
 	const auth = useAuth();
 	// Only the session's owner may attach files; the server refuses anyone else too.
 	const canAttach = auth.user !== null && auth.user.id === session.ownerUserId;
@@ -98,7 +104,7 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 
 	const parsedCommand = parseSlashCommand(text);
 
-	const submit = () => {
+	const submit = async () => {
 		const message = composerMessage(text);
 		if (message === "" || pending) return;
 		// A command asks the server to act instead of sending a message; only an
@@ -107,6 +113,44 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 		if (command !== undefined) {
 			// The failed send's error must not mask this command's own.
 			send.reset();
+			if (isFrontendSlashCommand(command.command.name)) {
+				compact.reset();
+				goal.reset();
+				patch.reset();
+				try {
+					const result = await executeFrontendSlashCommand({
+						name: command.command.name,
+						args: command.args,
+						canConfigure: session.capabilities.configure,
+						canChangePermission,
+						models: availableModels,
+						currentModel: session.model,
+						onModelChange: async (model) => {
+							await patch.mutateAsync({
+								model: withThinkingLevel(model, defaultModelThinkingLevel(availableModels, model)),
+							});
+						},
+						onThinkingLevelChange: async (thinkingLevel) => {
+							await patch.mutateAsync({
+								model: { provider: session.model.provider, modelId: session.model.modelId, thinkingLevel },
+							});
+						},
+						onRulePresetChange: async (rulePreset) => {
+							await patch.mutateAsync({ rulePreset });
+						},
+						i18n,
+					});
+					if (!result.ok) {
+						toast.error(result.message);
+						return;
+					}
+					setText("");
+					setRequestId(undefined);
+				} catch {
+					// `patch.error` is rendered below the input.
+				}
+				return;
+			}
 			if (command.command.name === "goal") {
 				if (!canSetGoal) {
 					toast.error(t`Only the owner of a regular root session can set its goal.`);
@@ -177,10 +221,14 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 			setText(draft);
 			setRequestId(undefined);
 		},
-		onSubmit: submit,
+		onSubmit: () => void submit(),
 		skillOwnerId: session.capabilities.chat && canAttach ? auth.user?.id : undefined,
 		showCommands: true,
 		showGoal: canSetGoal,
+		showConfigCommands: session.capabilities.configure,
+		showPermission: canChangePermission,
+		models: availableModels,
+		currentModel: session.model,
 	});
 
 	const stop = () => {
@@ -200,12 +248,12 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 		);
 	}
 
-	const error = send.error ?? compact.error ?? goal.error;
+	const error = send.error ?? compact.error ?? goal.error ?? patch.error;
 
 	return (
 		<ComposerShell
 			inputId="composer-input"
-			onSubmit={submit}
+			onSubmit={() => void submit()}
 			after={<ComposerMeta session={session} />}
 			onDropFiles={canAttach ? attachments.addFiles : undefined}
 		>
@@ -220,7 +268,7 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 				placeholder={t`Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context.`}
 				disabled={pending}
 				{...completion.inputProps}
-				onKeyDown={(event) => handleComposerKey(event, submit, completion.onKeyDown)}
+				onKeyDown={(event) => handleComposerKey(event, () => void submit(), completion.onKeyDown)}
 				onPaste={(event) => {
 					if (!canAttach) return;
 					const files = [...event.clipboardData.files];

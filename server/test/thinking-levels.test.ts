@@ -295,7 +295,7 @@ describe("thinking levels end to end", () => {
 		expect(view.session.model.thinkingLevel).toBe("high");
 	});
 
-	it("keeps the level across model changes and clamps it to the new model", async () => {
+	it("stores off explicitly and uses the selected model's default when the level is omitted", async () => {
 		const patch = (model: Record<string, unknown>) =>
 			request(`/api/sessions/${sessionId}`, { method: "PATCH", body: { model } });
 		const level = async () =>
@@ -307,14 +307,17 @@ describe("thinking levels end to end", () => {
 		const stored = async () =>
 			(await db.selectFrom("sessions").select("model").where("id", "=", sessionId).executeTakeFirst())?.model;
 
-		// high -> a model with only off: clamped to off, stored without a level.
+		// The only level on this model is off.
 		expect((await patch({ provider: PLAIN, modelId: MODEL_ID })).status).toBe(200);
 		expect(await level()).toBe("off");
-		expect(JSON.parse((await stored()) ?? "{}")).toEqual({ provider: PLAIN, modelId: MODEL_ID });
+		expect(JSON.parse((await stored()) ?? "{}")).toEqual({ provider: PLAIN, modelId: MODEL_ID, thinkingLevel: "off" });
 
-		// Back without a level: the previous level is off, so it stays off.
+		// The reasoning model uses its own default after the switch.
 		expect((await patch({ provider: THINK, modelId: MODEL_ID })).status).toBe(200);
+		expect(await level()).toBe("medium");
+		expect((await patch({ provider: THINK, modelId: MODEL_ID, thinkingLevel: "off" })).status).toBe(200);
 		expect(await level()).toBe("off");
+		expect(JSON.parse((await stored()) ?? "{}")).toEqual({ provider: THINK, modelId: MODEL_ID, thinkingLevel: "off" });
 
 		// An explicit level is used.
 		expect((await patch({ provider: THINK, modelId: MODEL_ID, thinkingLevel: "high" })).status).toBe(200);
@@ -343,7 +346,7 @@ describe("thinking levels end to end", () => {
 
 		await request(`/api/sessions/${sessionId}`, {
 			method: "PATCH",
-			body: { model: { provider: PLAIN, modelId: MODEL_ID } },
+			body: { model: { provider: THINK, modelId: MODEL_ID, thinkingLevel: "off" } },
 		});
 		const afterPatch = stub.requests.length;
 		expect(
@@ -353,9 +356,23 @@ describe("thinking levels end to end", () => {
 				})
 			).status,
 		).toBe(202);
-		const plain = await waitFor("the off request", () => stub.requests[afterPatch], 10_000);
-		expect(plain).not.toHaveProperty("reasoning_effort");
+		const off = await waitFor("the off request", () => stub.requests[afterPatch], 10_000);
+		expect(off).not.toHaveProperty("reasoning_effort");
 		await runtime.waitForIdle();
+	});
+
+	it("persists resolved defaults and explicit off in user settings", async () => {
+		const model = { provider: THINK, modelId: MODEL_ID };
+		const patch = (defaultModel: Record<string, string>) =>
+			request("/api/me/settings", { method: "PATCH", body: { defaultModel } });
+		const defaulted = await patch(model);
+		expect(defaulted.status).toBe(200);
+		expect(await defaulted.json()).toMatchObject({ settings: { defaultModel: { ...model, thinkingLevel: "medium" } } });
+		const off = await patch({ ...model, thinkingLevel: "off" });
+		expect(off.status).toBe(200);
+		expect(await (await request("/api/me/settings")).json()).toMatchObject({
+			settings: { defaultModel: { ...model, thinkingLevel: "off" } },
+		});
 	});
 
 	it("rejects a subagent model with an unsupported level", async () => {
@@ -395,12 +412,12 @@ describe("thinking levels end to end", () => {
 		scheduleId = schedule.id;
 		expect(schedule.model).toEqual({ provider: THINK, modelId: MODEL_ID, thinkingLevel: "high" });
 
-		const clamped = await request(`/api/schedules/${scheduleId}`, {
+		const plain = await request(`/api/schedules/${scheduleId}`, {
 			method: "PATCH",
 			body: { model: { provider: PLAIN, modelId: MODEL_ID } },
 		});
-		expect(clamped.status).toBe(200);
-		expect(((await clamped.json()) as { schedule: { model: { thinkingLevel: string } } }).schedule.model).toEqual({
+		expect(plain.status).toBe(200);
+		expect(((await plain.json()) as { schedule: { model: { thinkingLevel: string } } }).schedule.model).toEqual({
 			provider: PLAIN,
 			modelId: MODEL_ID,
 			thinkingLevel: "off",
@@ -414,7 +431,7 @@ describe("thinking levels end to end", () => {
 		expect(((await back.json()) as { schedule: { model: { thinkingLevel: string } } }).schedule.model).toEqual({
 			provider: THINK,
 			modelId: MODEL_ID,
-			thinkingLevel: "off",
+			thinkingLevel: "medium",
 		});
 
 		const badPatch = await request(`/api/schedules/${scheduleId}`, {

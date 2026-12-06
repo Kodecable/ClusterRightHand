@@ -128,9 +128,12 @@ audited like any other provider edit.
 ### Thinking levels
 
 Levels are pi-ai's: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. A model's available
-levels come from pi-ai; for custom models the stored configuration is first mapped onto pi-ai's fields.
-An explicitly requested level must be available. When only the model changes, the previous level is
-moved to the nearest available one. A level's display name is never translated: a custom model's own
+levels come from pi-ai. For custom models the stored configuration is first mapped onto pi-ai's fields.
+An explicitly requested level, including `off`, must be available. A model reference without a level
+uses the middle supported level among those above `off`, preferring the higher level when there are
+two in the middle. A model with only `off` defaults to `off`. Resolved configurations store the
+effective level. A subagent with no model selection inherits its parent's model and level. A level's
+display name is never translated: a custom model's own
 display name when it defines one, otherwise the raw level id (`high`). The WebUI, the user settings and
 the chat commands all show that name.
 
@@ -498,6 +501,8 @@ The input is the latest user message and final answer, text only. A manual title
 generated title is written only if the session still wants one, in the same statement that checks it.
 Clearing the title stops generation for good. A failure only leaves the session untitled until the next
 run ends. Subagents are titled with the start of their task and scheduled runs with the schedule's name.
+The title preset uses its configured thinking level. When no title model is configured, title generation
+uses the session's model at its lowest supported level.
 
 A title is one line of valid text, at most 60 characters counted in Unicode code points rather than
 UTF-16 units (`SESSION_TITLE_MAX_CHARS` in `packages/api`). Every path that gives a session a title —

@@ -12,7 +12,13 @@ import { formatTokens } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { quotaDetailText, quotaStatus } from "@/lib/quota";
 import { rulePresetIcon, rulePresetLabel } from "@/lib/rule-preset";
-import { availableModel, supportedThinkingLevels, thinkingLevelName } from "@/lib/thinking-level";
+import {
+	availableModel,
+	defaultModelThinkingLevel,
+	supportedThinkingLevels,
+	thinkingLevelName,
+	withThinkingLevel,
+} from "@/lib/thinking-level";
 import { cn } from "@/lib/utils";
 import { usePatchSession } from "./api";
 import { BudgetDialog } from "./budget-dialog";
@@ -138,9 +144,10 @@ export function SessionComposerFooter({
 	stopPending: boolean;
 }) {
 	const patch = usePatchSession(session.id);
+	const models = useModels();
 	const state: ComposerFooterState = {
 		model: session.model,
-		thinkingLevel: session.model.thinkingLevel ?? "off",
+		thinkingLevel: session.model.thinkingLevel ?? defaultModelThinkingLevel(models.data ?? [], session.model),
 		rulePreset: (session.rules?.rulePreset ?? "ask") as RulePreset,
 		budgetRemaining: session.budgetRemaining,
 		budgetUsedTokens: session.budgetUsedTokens,
@@ -148,7 +155,8 @@ export function SessionComposerFooter({
 		isRoot: session.parentSessionId === null,
 		ruleCount: session.rules?.rules.length ?? 0,
 		pending: patch.isPending,
-		onModelChange: (model) => patch.mutate({ model }),
+		onModelChange: (model) =>
+			patch.mutate({ model: withThinkingLevel(model, defaultModelThinkingLevel(models.data ?? [], model)) }),
 		onThinkingLevelChange: (thinkingLevel) =>
 			patch.mutate({
 				model: { provider: session.model.provider, modelId: session.model.modelId, thinkingLevel },

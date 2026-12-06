@@ -927,10 +927,10 @@ id, then replaces the draft in the browser history, so Back does not return to i
 
 Opening the draft applies the user's defaults: the default model, then the session model preset, then
 the first offered model; a default model a provider no longer offers falls through to the next step. The
-thinking level comes from that model and the rule preset from the user's setting, falling back to `off`
-and Ask. Every change of the model, thinking level or rule preset on the draft immediately PATCHes the
-corresponding user setting, so the next draft opens with it. The last-used model is not stored in
-localStorage.
+draft uses the saved thinking level when the chosen model supports it, or that model's default level.
+The rule preset comes from the user's settings and defaults to Ask. Changes to the model, thinking
+level or rule preset immediately PATCH the corresponding user setting for the next draft. The
+last-used model is not stored in localStorage.
 
 The draft also loads the extensions the caller may start a session with, in the same shape and
 resolution as a session's `extensions`, every entry on. Its extensions button sits in the transcript's

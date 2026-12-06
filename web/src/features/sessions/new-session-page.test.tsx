@@ -244,17 +244,17 @@ describe("NewSessionPage", () => {
 		await waitFor(() => expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux One"));
 	});
 
-	test("clamps the thinking level to off when the model changes", async () => {
+	test("resets the thinking level to the model's default when the model changes", async () => {
 		await renderDraft();
 		const user = userEvent.setup();
-		await waitFor(() => expect(screen.getByTestId("composer-thinking")).toHaveTextContent("off"));
-		await user.click(screen.getByTestId("composer-thinking"));
-		await user.click(await screen.findByRole("option", { name: "high" }));
 		await waitFor(() => expect(screen.getByTestId("composer-thinking")).toHaveTextContent("high"));
+		await user.click(screen.getByTestId("composer-thinking"));
+		await user.click(await screen.findByRole("option", { name: "off" }));
+		await waitFor(() => expect(screen.getByTestId("composer-thinking")).toHaveTextContent("off"));
 
 		await user.click(screen.getByTestId("composer-model"));
 		await user.click(await screen.findByRole("option", { name: "Faux Two" }));
-		await waitFor(() => expect(screen.getByTestId("composer-thinking")).toHaveTextContent("off"));
+		await waitFor(() => expect(screen.getByTestId("composer-thinking")).toHaveTextContent("low"));
 	});
 
 	test("saves every default changed on the draft", async () => {
@@ -265,16 +265,16 @@ describe("NewSessionPage", () => {
 		expect(patches).toHaveLength(0);
 
 		await user.click(screen.getByTestId("composer-thinking"));
-		await user.click(await screen.findByRole("option", { name: "high" }));
+		await user.click(await screen.findByRole("option", { name: "off" }));
 		await waitFor(() => expect(patches).toHaveLength(1));
 		expect(patches[0]?.body).toEqual({
-			defaultModel: { provider: "faux", modelId: "faux-1", thinkingLevel: "high" },
+			defaultModel: { provider: "faux", modelId: "faux-1", thinkingLevel: "off" },
 		});
 
 		await user.click(screen.getByTestId("composer-model"));
 		await user.click(await screen.findByRole("option", { name: "Faux Two" }));
 		await waitFor(() => expect(patches).toHaveLength(2));
-		expect(patches[1]?.body).toEqual({ defaultModel: { provider: "faux", modelId: "faux-2" } });
+		expect(patches[1]?.body).toEqual({ defaultModel: { provider: "faux", modelId: "faux-2", thinkingLevel: "low" } });
 
 		await user.click(screen.getByTestId("composer-rules"));
 		await user.click(await screen.findByRole("option", { name: "Yolo" }));
@@ -390,6 +390,31 @@ describe("NewSessionPage", () => {
 		await waitFor(() =>
 			expect(screen.getByTestId("new-session-error")).toHaveTextContent("not available before the session exists"),
 		);
+		expect(posts).toHaveLength(0);
+	});
+
+	test("supports /model, /effort, and /permission on the draft without creating a session", async () => {
+		const posts: Post[] = [];
+		const patches: Post[] = [];
+		await renderDraft({ posts, patches });
+		await waitFor(() => expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux One"));
+		const input = screen.getByTestId("new-session-input") as HTMLTextAreaElement;
+
+		fireEvent.change(input, { target: { value: "/model faux/faux-2" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(input.value).toBe(""));
+		expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux Two");
+		expect(screen.getByTestId("composer-thinking")).toHaveTextContent("low");
+
+		fireEvent.change(input, { target: { value: "/effort off" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(input.value).toBe(""));
+		expect(screen.getByTestId("composer-thinking")).toHaveTextContent("off");
+
+		fireEvent.change(input, { target: { value: "/permission yolo" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(input.value).toBe(""));
+		expect(screen.getByTestId("composer-rules")).toHaveTextContent("Yolo");
 		expect(posts).toHaveLength(0);
 	});
 });

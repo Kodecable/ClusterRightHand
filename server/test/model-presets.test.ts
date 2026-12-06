@@ -178,9 +178,9 @@ it("stores a session prompt without a model and title models at their level", as
 	expect(session).toMatchObject({ kind: "session", model: null, systemPrompt: "Speak plainly." });
 	expect(session.defaultPrompt).toContain("ClusterRightHand Server (crhs)");
 
-	// An explicit level is stored; an absent one resolves to off and is omitted.
+	// An absent level resolves to the model's default. An explicit level is stored as given.
 	const title = ((await (await put("title", { model: ref() })).json()) as { preset: ModelPresetView }).preset;
-	expect(title.model).toEqual({ provider: faux.provider.id, modelId: "reviewer" });
+	expect(title.model).toEqual({ provider: faux.provider.id, modelId: "reviewer", thinkingLevel: "medium" });
 	const raised = (
 		(await (await put("title", { model: { ...ref(), thinkingLevel: "low" } })).json()) as {
 			preset: ModelPresetView;

@@ -2,7 +2,7 @@
 // model-validate.ts, stored providers in model-providers.ts and the pi-ai adapters in custom-provider.ts; this module
 // re-exports what the rest of the server uses.
 
-import type { AvailableModel } from "@crh/api";
+import { type AvailableModel, defaultThinkingLevel, type ResolvedModelRef } from "@crh/api";
 import type {
 	Api,
 	AssistantMessage,
@@ -49,7 +49,6 @@ export {
 	levelDisplayName,
 	levelIsHidden,
 	type ModelRef,
-	modelRefView,
 	parseModelRef,
 	type SessionIdConfig,
 	THINKING_FORMATS,
@@ -58,7 +57,6 @@ export {
 	type ThinkingConfig,
 	type ThinkingFormatConfig,
 	type ThinkingLevelLabels,
-	thinkingLevelOf,
 } from "./model-types.ts";
 export { builtinProviderIds, type ModelProviderFields } from "./model-validate.ts";
 
@@ -230,36 +228,34 @@ export class ModelConfig {
 		});
 	}
 
-	assertAvailable(ref: ModelRef): void {
-		if (!this.#models.getModel(ref.provider, ref.modelId)) {
-			throw new UserError(`model ${ref.provider}/${ref.modelId} is not configured`);
-		}
+	/** Exposes the saved level even if the provider was removed after the reference was stored. */
+	modelRefView(ref: ModelRef): ModelRef {
+		if (ref.thinkingLevel !== undefined) return ref;
+		const model = this.#models.getModel(ref.provider, ref.modelId);
+		return model === undefined
+			? ref
+			: { ...ref, thinkingLevel: defaultThinkingLevel(getSupportedThinkingLevels(model)) };
 	}
 
 	/**
-	 * Resolves a model reference to the level it runs at (doc/design/agent-runtime.md "Thinking levels"): an explicit level must be
-	 * supported by the model, otherwise a model change keeps the previous level, clamped to the nearest supported
-	 * one. The returned ref omits `off`, the stored convention; callers use `thinkingLevelOf` for the durable config.
+	 * Resolves an incoming reference to a concrete level. Explicit levels must be supported.
+	 * An inherited level, when supplied by the caller, is clamped to the model's supported levels.
 	 */
-	resolveRef(ref: ModelRef, previousLevel?: ModelThinkingLevel): ModelRef {
+	resolveRef(ref: ModelRef, inheritedLevel?: ModelThinkingLevel): ResolvedModelRef {
 		const model = this.#models.getModel(ref.provider, ref.modelId);
 		if (!model) throw new UserError(`model ${ref.provider}/${ref.modelId} is not configured`);
-		let level: ModelThinkingLevel;
-		if (ref.thinkingLevel !== undefined) {
-			const supported = getSupportedThinkingLevels(model);
-			if (!supported.includes(ref.thinkingLevel)) {
-				throw new UserError(
-					`thinking level ${ref.thinkingLevel} is not supported by ${ref.provider}/${ref.modelId}; supported: ${supported.join(", ")}`,
-				);
-			}
-			level = ref.thinkingLevel;
-		} else {
-			level = clampThinkingLevel(model, previousLevel ?? "off");
+		const supported = getSupportedThinkingLevels(model);
+		if (ref.thinkingLevel !== undefined && !supported.includes(ref.thinkingLevel)) {
+			throw new UserError(
+				`thinking level ${ref.thinkingLevel} is not supported by ${ref.provider}/${ref.modelId}; supported: ${supported.join(", ")}`,
+			);
 		}
 		return {
 			provider: ref.provider,
 			modelId: ref.modelId,
-			...(level === "off" ? {} : { thinkingLevel: level }),
+			thinkingLevel:
+				ref.thinkingLevel ??
+				(inheritedLevel === undefined ? defaultThinkingLevel(supported) : clampThinkingLevel(model, inheritedLevel)),
 		};
 	}
 }

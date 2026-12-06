@@ -54,7 +54,7 @@ import {
 import { type ChannelAdapter, type ChannelHandlers, type ChannelTarget, FileTooLargeError } from "./model.ts";
 import { WebUiPresence } from "./presence.ts";
 import { SatoriChannel } from "./satori.ts";
-import { ChannelSessionSettings, withThinkingLevel } from "./session-settings.ts";
+import { ChannelSessionSettings } from "./session-settings.ts";
 import {
 	accountByPlatform,
 	accountsForUser,
@@ -885,7 +885,7 @@ export class ChannelManager {
 		}
 		try {
 			const session = await this.#options.runtime.createSession(user, {
-				model: withThinkingLevel(defaults.model, defaults.thinkingLevel),
+				model: defaults.model,
 				rulePreset: defaults.rulePreset,
 			});
 			const thread = await bindThread(this.#options.db, {
@@ -917,8 +917,7 @@ export class ChannelManager {
 		let model = draft.model;
 		try {
 			const ref = { provider: model.provider, modelId: model.modelId };
-			this.#options.models.assertAvailable(ref);
-			// A level the model no longer supports is clamped, as a WebUI model change would be.
+			// Keep the draft's chosen level when it is still available.
 			model = this.#options.models.resolveRef(ref, model.thinkingLevel);
 		} catch {
 			// The draft's model is gone: fall back to the defaults the WebUI would open with.
@@ -927,7 +926,7 @@ export class ChannelManager {
 				await adapter.sendText(target, m.noDefaultModel);
 				return undefined;
 			}
-			model = withThinkingLevel(defaults.model, defaults.thinkingLevel);
+			model = defaults.model;
 		}
 		const availableExtensions = (await extensionsForUser(this.#options.db, user.userId)).map((row) => row.name);
 		const disabledExtensions = draft.disabledExtensions.filter((name) => availableExtensions.includes(name));
@@ -1217,7 +1216,7 @@ export class ChannelManager {
 			return;
 		}
 		const draft: ChannelDraft = {
-			model: withThinkingLevel(defaults.model, defaults.thinkingLevel),
+			model: defaults.model,
 			rulePreset: defaults.rulePreset,
 			disabledExtensions: [],
 		};
@@ -1234,7 +1233,7 @@ export class ChannelManager {
 			target,
 			m.draftStarted(
 				this.#sessionSettings.modelName(draft.model),
-				this.#sessionSettings.thinkingLevelName(draft.model, draft.model.thinkingLevel ?? "off"),
+				this.#sessionSettings.thinkingLevelName(defaults.model, defaults.model.thinkingLevel),
 				this.#sessionSettings.rulePresetName(draft.rulePreset),
 			),
 		);

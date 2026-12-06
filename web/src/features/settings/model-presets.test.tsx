@@ -192,7 +192,7 @@ describe("ModelPresetsSection", () => {
 		expect(save?.body).not.toHaveProperty("model");
 	});
 
-	test("title can use the session's model (null) or a chosen model without a thinking level", async () => {
+	test("title can use the session's model or save an explicit level on a chosen model", async () => {
 		const { calls } = mockApi();
 		const user = userEvent.setup();
 		const { title } = await renderSection();
@@ -205,12 +205,16 @@ describe("ModelPresetsSection", () => {
 		let save = calls.find((call) => call.method === "PUT");
 		expect(save?.body).toEqual({ model: null, systemPrompt: null });
 
-		// A chosen title model carries no thinking level: the server fixes the lowest one.
 		calls.length = 0;
 		await choose(user, title, "Model", "Faux One");
+		expect(within(title).getByLabelText("Thinking level")).toHaveTextContent("Deep");
+		await choose(user, title, "Thinking level", "Off");
 		await user.click(within(title).getByTestId("save-model-preset-title"));
 		await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
 		save = calls.find((call) => call.method === "PUT");
-		expect(save?.body).toEqual({ model: { provider: "faux", modelId: "one" }, systemPrompt: null });
+		expect(save?.body).toEqual({
+			model: { provider: "faux", modelId: "one", thinkingLevel: "off" },
+			systemPrompt: null,
+		});
 	});
 });

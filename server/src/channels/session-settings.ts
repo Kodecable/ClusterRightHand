@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import type { AvailableModel, ModelRef, RulePreset, ThinkingLevel, UserSettingsUpdate } from "@crh/api";
+import {
+	type AvailableModel,
+	defaultThinkingLevel,
+	type ModelRef,
+	type ResolvedModelRef,
+	type RulePreset,
+	type ThinkingLevel,
+	type UserSettingsUpdate,
+} from "@crh/api";
 import type { ModelConfig } from "../agent/models.ts";
 import type { AgentRuntime, SessionView as AgentSessionView } from "../agent/runtime.ts";
 import type { Audit } from "../audit/audit.ts";
@@ -35,15 +43,6 @@ const RULE_PRESET_CHOICES: readonly { value: RulePreset; label: string }[] = [
 ];
 
 const sameModel = (a: ModelRef, b: ModelRef): boolean => a.provider === b.provider && a.modelId === b.modelId;
-
-/** A ModelRef with an explicit level; `off` is omitted, matching the stored shape. */
-export function withThinkingLevel(model: ModelRef, level: ThinkingLevel): ModelRef {
-	return {
-		provider: model.provider,
-		modelId: model.modelId,
-		...(level === "off" ? {} : { thinkingLevel: level }),
-	};
-}
 
 /** A short, stable digest of a list a button's page showed, so a press after the list changed acts on nothing. */
 function listHash(parts: readonly string[]): string {
@@ -186,21 +185,20 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		target: ChannelTarget,
 	): Promise<boolean> {
+		let model: ResolvedModelRef;
 		try {
+			model = this.#options.models.resolveRef(ref);
 			if (state.state === "draft") {
-				await updateThreadDraft(this.#options.db, state.thread.id, { ...state.draft, model: ref });
-				await this.#writeUserDefaults(user, { defaultModel: ref }, row, adapter, state.thread);
+				await updateThreadDraft(this.#options.db, state.thread.id, { ...state.draft, model });
+				await this.#writeUserDefaults(user, { defaultModel: model }, row, adapter, state.thread);
 			} else {
-				await this.#options.runtime.configure(state.session.id, { model: ref });
+				await this.#options.runtime.configure(state.session.id, { model });
 			}
 		} catch (err) {
 			await adapter.sendText(target, m.couldNotChange(errorText(err)));
 			return false;
 		}
-		await this.#auditSettingsChange(user, row, adapter, state.thread, ref, {
-			model: ref,
-			...(state.state === "session" ? { draft: false } : { draft: true }),
-		});
+		await this.#auditSettingsChange(user, row, adapter, state.thread, model, { model, draft: state.state === "draft" });
 		return true;
 	}
 
@@ -351,7 +349,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		tag: string,
 	): { text: string; buttons: import("./model.ts").ChannelButton[][] } {
-		const current = model.thinkingLevel ?? "off";
+		const current = model.thinkingLevel ?? defaultThinkingLevel(levels);
 		const hash = modelRefHash(model);
 		const buttons: import("./model.ts").ChannelButton[][] = levels.map((level) => [
 			{
@@ -380,14 +378,14 @@ export class ChannelSessionSettings {
 		target: ChannelTarget,
 	): Promise<boolean> {
 		const model = state.state === "draft" ? state.draft.model : state.session.model;
-		const next = withThinkingLevel(model, level);
+		const next = { ...model, thinkingLevel: level };
 		try {
 			if (state.state === "draft") {
 				await updateThreadDraft(this.#options.db, state.thread.id, { ...state.draft, model: next });
 				await this.#writeUserDefaults(user, { defaultModel: next }, row, adapter, state.thread);
 			} else {
 				await this.#options.runtime.configure(state.session.id, {
-					model: { provider: model.provider, modelId: model.modelId, thinkingLevel: level },
+					model: next,
 				});
 			}
 		} catch (err) {

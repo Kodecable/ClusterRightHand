@@ -29,8 +29,11 @@ import type {
 /** pi-ai's thinking levels (doc/design/agent-runtime.md "Thinking levels"). */
 export type ThinkingLevel = z.infer<typeof ThinkingLevelSchema>;
 
-/** A model choice; an absent thinking level means `off`. */
+/** A model choice; an absent thinking level uses the model's default. */
 export type ModelRef = z.infer<typeof ModelRefSchema>;
+
+/** A model choice with its effective thinking level. */
+export type ResolvedModelRef = ModelRef & { thinkingLevel: ThinkingLevel };
 
 /** One entry of `GET /api/models`. */
 export type AvailableModel = z.infer<typeof AvailableModelSchema>;

@@ -1,5 +1,6 @@
+import { defaultThinkingLevel } from "@crh/api";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { SubmissionId } from "@earendil-works/pi-durable";
 import { writeSessionTitle } from "../sessions/titles.ts";
 import { streamSimpleWithTimeouts } from "./llm-timeout.ts";
@@ -96,12 +97,15 @@ export function sanitizeTitle(answer: string): string | undefined {
 }
 
 /**
- * The thinking level a title call runs at: `off` when the model supports it, else the model's lowest supported
- * level. A forced level needs room for its reasoning, so its `maxTokens` is larger than the direct answer's.
+ * A title preset supplies its own level. When using the session's model, titles run at the lowest
+ * supported level. A reasoning title needs more output tokens than a direct answer.
  */
-export function titleThinking(model: Model<Api>): { level: ModelThinkingLevel; maxTokens: number } {
+export function titleThinking(
+	model: Model<Api>,
+	presetLevel?: ModelThinkingLevel,
+): { level: ModelThinkingLevel; maxTokens: number } {
 	const supported = getSupportedThinkingLevels(model);
-	const level = supported.includes("off") ? "off" : (supported[0] ?? "off");
+	const level = presetLevel === undefined ? (supported[0] ?? "off") : clampThinkingLevel(model, presetLevel);
 	return { level, maxTokens: level === "off" ? 256 : 2048 };
 }
 
@@ -212,7 +216,11 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 			timestamp: Date.now(),
 		},
 	];
-	const { level, maxTokens } = titleThinking(resolved);
+	const presetLevel =
+		preset.model === null
+			? undefined
+			: (preset.model.thinkingLevel ?? defaultThinkingLevel(getSupportedThinkingLevels(resolved)));
+	const { level, maxTokens } = titleThinking(resolved, presetLevel);
 	// The stream is driven event by event so a provider that stalls after its headers cannot hold the
 	// title forever; a failure leaves the session pending for the next run (doc/design/agent-runtime.md
 	// "Title generation").

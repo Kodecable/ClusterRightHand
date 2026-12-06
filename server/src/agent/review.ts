@@ -1,5 +1,6 @@
+import { defaultThinkingLevel } from "@crh/api";
 import type { Api, Model, TextContent, ThinkingContent, Tool, ToolCall, ToolChoice } from "@earendil-works/pi-ai";
-import { clampThinkingLevel } from "@earendil-works/pi-ai/models";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { Type } from "typebox";
 import type { Audit } from "../audit/audit.ts";
 import { type ApprovalSubject, autoReviewDecision, reviewAudit } from "../cluster/approval.ts";
@@ -26,7 +27,7 @@ import type { Terminal } from "../terminals/types.ts";
 import { SingleFlight } from "../util/single-flight.ts";
 import { LlmTimeoutError, streamSimpleWithTimeouts } from "./llm-timeout.ts";
 import type { ModelPresets } from "./model-presets.ts";
-import { type ModelConfig, type ModelRef, thinkingLevelOf } from "./models.ts";
+import type { ModelConfig, ModelRef } from "./models.ts";
 import { chargeCall } from "./quota.ts";
 import {
 	jsonBlock,
@@ -387,7 +388,7 @@ export class Reviewer {
 		this.#audit = audit;
 	}
 
-	/** The model for one root: the configured review model, else a session root's own model. */
+	/** The configured review model, or the root's model at the review-specific low level. */
 	async #modelFor(root: RuleRef): Promise<ModelRef | null> {
 		const preset = this.#presets.get("review");
 		if (preset.model) return preset.model;
@@ -395,9 +396,8 @@ export class Reviewer {
 		if (root.type === "session") {
 			// A scheduled run's root is an ordinary session whose model was copied from the schedule.
 			const row = await this.#db.selectFrom("sessions").select("model").where("id", "=", root.id).executeTakeFirst();
-			ref = row ? (JSON.parse(row.model) as ModelRef) : null;
+			if (row) ref = { ...(JSON.parse(row.model) as ModelRef), thinkingLevel: "low" };
 		}
-		// Following the root keeps its own model and thinking level.
 		return ref;
 	}
 
@@ -438,11 +438,10 @@ export class Reviewer {
 					return { outcome: OPERATION_TOO_LARGE, tokens: { budget: 0, usage: 0, context: 0 } };
 				}
 			}
-			// A configured review preset keeps its own model and thinking level. Falling back to the root's
-			// model must not inherit that model's conversation-thinking level: a review is a cheap judgment,
-			// so it runs at `low`, clamped to the nearest level the model supports.
-			const preset = this.#presets.get("review");
-			const level = preset.model ? thinkingLevelOf(model) : clampThinkingLevel(resolved, "low");
+			const level =
+				model.thinkingLevel === undefined
+					? defaultThinkingLevel(getSupportedThinkingLevels(resolved))
+					: clampThinkingLevel(resolved, model.thinkingLevel);
 			const answer = await streamSimpleWithTimeouts(
 				(streamSignal) =>
 					this.#models.streamSimple(resolved, request, {

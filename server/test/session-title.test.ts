@@ -117,6 +117,12 @@ describe("titleThinking", () => {
 		} as unknown as Model<never>;
 		expect(titleThinking(thinkingOnly)).toEqual({ level: "low" as ModelThinkingLevel, maxTokens: 2048 });
 	});
+
+	it("uses the title preset's configured level, including explicit off", () => {
+		const reasoning = { reasoning: true } as unknown as Model<never>;
+		expect(titleThinking(reasoning, "high")).toEqual({ level: "high", maxTokens: 2048 });
+		expect(titleThinking(reasoning, "off")).toEqual({ level: "off", maxTokens: 256 });
+	});
 });
 
 it("generates after the first run and not again after", async () => {

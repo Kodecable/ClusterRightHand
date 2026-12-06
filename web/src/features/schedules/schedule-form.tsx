@@ -16,7 +16,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useChannelAccounts } from "@/features/channels/api";
 import { useDebouncedValue } from "@/hooks/use-debounced";
 import { formatDateTimeNumeric } from "@/lib/format";
-import { availableModel, supportedThinkingLevels } from "@/lib/thinking-level";
+import {
+	availableModel,
+	defaultModelThinkingLevel,
+	supportedThinkingLevels,
+	withThinkingLevel,
+} from "@/lib/thinking-level";
 import { useSchedulePreview } from "./api";
 import {
 	defaultTimezone,
@@ -58,7 +63,6 @@ export function scheduleFormStateOf(schedule?: {
 		name: schedule?.name ?? "",
 		prompt: schedule?.prompt ?? "",
 		model: schedule?.model,
-		thinkingLevel: schedule?.model.thinkingLevel ?? "off",
 		rulePreset: schedule?.rulePreset ?? "ask",
 		tokenBudget:
 			schedule?.tokenBudget === null || schedule?.tokenBudget === undefined ? "" : String(schedule.tokenBudget),
@@ -82,7 +86,6 @@ function buildSchema(i18n: I18n) {
 			name: z.string(),
 			prompt: z.string(),
 			model: z.custom<ModelRef | undefined>(),
-			thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
 			rulePreset: z.enum(["ask", "auto_review", "yolo"]),
 			tokenBudget: z.string(),
 			cron: z.string(),
@@ -134,7 +137,16 @@ export function ScheduleForm({
 
 	const form = useForm<ScheduleFormState>({
 		resolver: zodResolver(schema),
-		defaultValues: initial,
+		defaultValues: {
+			...initial,
+			model:
+				initial.model === undefined
+					? undefined
+					: withThinkingLevel(
+							initial.model,
+							initial.model.thinkingLevel ?? defaultModelThinkingLevel(models, initial.model),
+						),
+		},
 	});
 	const model = useWatch({ control: form.control, name: "model" });
 	const chosenModel = availableModel(models, model);
@@ -180,27 +192,21 @@ export function ScheduleForm({
 								id={id("model")}
 								models={models}
 								value={field.value}
-								onChange={(next) => {
-									field.onChange(next);
-									form.setValue("thinkingLevel", "off");
-								}}
+								onChange={(next) => field.onChange(withThinkingLevel(next, defaultModelThinkingLevel(models, next)))}
 							/>
 						)}
 					/>
 				</FieldShell>
 				<FieldShell id={id("thinkingLevel")} label={t`Thinking level`}>
-					<Controller
-						control={form.control}
-						name="thinkingLevel"
-						render={({ field }) => (
-							<ThinkingLevelSelect
-								id={id("thinkingLevel")}
-								model={chosenModel}
-								levels={thinkingLevels}
-								value={field.value}
-								onChange={field.onChange}
-							/>
-						)}
+					<ThinkingLevelSelect
+						id={id("thinkingLevel")}
+						model={chosenModel}
+						levels={thinkingLevels}
+						value={model?.thinkingLevel ?? defaultModelThinkingLevel(models, model)}
+						disabled={model === undefined}
+						onChange={(level) => {
+							if (model !== undefined) form.setValue("model", withThinkingLevel(model, level), { shouldDirty: true });
+						}}
 					/>
 				</FieldShell>
 				<FieldShell id={id("rulePreset")} label={t`Rule preset`} error={fieldError("rulePreset")}>

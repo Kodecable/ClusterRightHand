@@ -1,4 +1,4 @@
-import type { ChatAttachment } from "@crh/api";
+import type { ChatAttachment, ResolvedModelRef } from "@crh/api";
 import type { Conversation, EntryId } from "@earendil-works/pi-durable";
 import { sessionDecisionWaits } from "../approvals/waits.ts";
 import { userActor } from "../audit/audit.ts";
@@ -16,7 +16,7 @@ import { isUniqueViolation, UserError } from "../util/errors.ts";
 import { newId } from "../util/id.ts";
 import { sessionExtensionViews } from "./extension.ts";
 import { cancelInterruption, finishInterruption, outstandingInterruptions, reserveInterruption } from "./insert-now.ts";
-import { type ModelRef, modelRefView, thinkingLevelOf } from "./models.ts";
+import type { ModelRef } from "./models.ts";
 import { exhaustedLevel, setQuota } from "./quota.ts";
 import type { RuntimeHost, SessionInfo, SessionView } from "./runtime-core.ts";
 import { conversationOf, loadConversation } from "./runtime-core.ts";
@@ -73,7 +73,7 @@ export async function createSession(
 			ownership: { kind: "ownerless" },
 			agent: {
 				model: { provider: model.provider, modelId: model.modelId },
-				thinkingLevel: thinkingLevelOf(model),
+				thinkingLevel: model.thinkingLevel,
 				extensions: host.extensionsFor(extensionNames),
 				...(input.instructions ? { instructions: input.instructions } : {}),
 			},
@@ -279,7 +279,7 @@ export async function forkSession(
 			ownership: { kind: "ownerless" },
 			agent: {
 				model: { provider: model.provider, modelId: model.modelId },
-				thinkingLevel: thinkingLevelOf(model),
+				thinkingLevel: model.thinkingLevel,
 				extensions: host.extensionsFor(enabledExtensions),
 				instructions,
 			},
@@ -462,7 +462,7 @@ export async function createScheduledSession(
 			ownership: { kind: "ownerless" },
 			agent: {
 				model: { provider: model.provider, modelId: model.modelId },
-				thinkingLevel: thinkingLevelOf(model),
+				thinkingLevel: model.thinkingLevel,
 				extensions: host.extensionsFor(extensionNames),
 			},
 		},
@@ -543,7 +543,7 @@ async function sessionView(host: RuntimeHost, row: SessionRow): Promise<SessionV
 				? null
 				: { sessionId: row.forked_from_session_id, entryId: Number(row.forked_from_entry_id) },
 		scheduleId: row.schedule_id,
-		model: modelRefView(JSON.parse(row.model) as ModelRef),
+		model: host.models.modelRefView(JSON.parse(row.model) as ModelRef),
 		status: row.status,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
@@ -613,12 +613,8 @@ export async function configure(
 			}
 		}
 	}
-	let model: ModelRef | undefined;
-	if (change.model) {
-		// A model change without a level keeps the session's level, clamped to the new model.
-		const stored = JSON.parse(row.model) as ModelRef;
-		model = host.models.resolveRef(change.model, thinkingLevelOf(stored));
-	}
+	const model: ResolvedModelRef | undefined =
+		change.model === undefined ? undefined : host.models.resolveRef(change.model);
 	const previousPreset =
 		change.rulePreset === undefined
 			? undefined
@@ -657,7 +653,7 @@ export async function configure(
 			await conversation.configure(
 				{
 					model: { provider: model.provider, modelId: model.modelId },
-					thinkingLevel: thinkingLevelOf(model),
+					thinkingLevel: model.thinkingLevel,
 				},
 				host.context,
 			);

@@ -112,26 +112,26 @@ describe("ScheduleForm", () => {
 		renderForm(onSubmit);
 		const user = userEvent.setup();
 		const thinking = screen.getByLabelText("Thinking level");
-		expect(thinking).toHaveTextContent("off");
+		expect(thinking).toHaveTextContent("high");
 		await user.click(thinking);
-		await user.click(await screen.findByRole("option", { name: "high" }));
-		await waitFor(() => expect(screen.getByLabelText("Thinking level")).toHaveTextContent("high"));
+		await user.click(await screen.findByRole("option", { name: "off" }));
+		await waitFor(() => expect(screen.getByLabelText("Thinking level")).toHaveTextContent("off"));
 		await user.type(screen.getByLabelText("Name"), "Nightly check");
 		await user.click(screen.getByRole("button", { name: "Save schedule" }));
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
 		expect(onSubmit.mock.calls[0]?.[0]?.model).toEqual({
 			provider: "faux",
 			modelId: "faux-1",
-			thinkingLevel: "high",
+			thinkingLevel: "off",
 		});
 
-		// A new model resets the level to off; the body then has no level.
+		// The plain model only offers off, which is sent explicitly.
 		await user.click(screen.getByLabelText("Model"));
 		await user.click(await screen.findByRole("option", { name: "Faux Plain" }));
 		await waitFor(() => expect(screen.getByLabelText("Thinking level")).toHaveTextContent("off"));
 		await user.click(screen.getByRole("button", { name: "Save schedule" }));
 		await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
-		expect(onSubmit.mock.calls[1]?.[0]?.model).toEqual({ provider: "faux", modelId: "faux-2" });
+		expect(onSubmit.mock.calls[1]?.[0]?.model).toEqual({ provider: "faux", modelId: "faux-2", thinkingLevel: "off" });
 	});
 
 	test("warns for Ask and Yolo, and says nothing for Auto Review", () => {

@@ -1,4 +1,4 @@
-import type { ModelRef, RulePreset, ThinkingLevel } from "@crh/api";
+import { defaultThinkingLevel, type ModelRef, type RulePreset, type ThinkingLevel } from "@crh/api";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ModelSelect } from "@/components/model-select";
 import { RulePresetSelect } from "@/components/rule-preset-select";
@@ -12,7 +12,12 @@ import { ChatAccountsSection } from "@/features/channels/chat-accounts-section";
 import { useModels } from "@/features/settings/api";
 import { useSaveUserSettings, useUserSettings } from "@/hooks/use-user-settings";
 import { useLocale } from "@/lib/i18n";
-import { availableModel, supportedThinkingLevels, withThinkingLevel } from "@/lib/thinking-level";
+import {
+	availableModel,
+	defaultModelThinkingLevel,
+	supportedThinkingLevels,
+	withThinkingLevel,
+} from "@/lib/thinking-level";
 
 /**
  * The signed-in user's settings (doc/design/webui.md "Settings dialog"): the language, the defaults for new
@@ -29,10 +34,11 @@ export function UserSettingsDialog({ open, onOpenChange }: { open: boolean; onOp
 	const defaultModel = settings.data?.defaultModel ?? null;
 	const defaultAvailableModel = availableModel(available, defaultModel ?? undefined);
 	const thinkingLevels = supportedThinkingLevels(available, defaultModel ?? undefined);
+	const savedThinkingLevel = defaultModel?.thinkingLevel;
 	const thinkingLevel: ThinkingLevel =
-		defaultModel?.thinkingLevel !== undefined && thinkingLevels.includes(defaultModel.thinkingLevel)
-			? defaultModel.thinkingLevel
-			: "off";
+		savedThinkingLevel !== undefined && thinkingLevels.includes(savedThinkingLevel)
+			? savedThinkingLevel
+			: defaultThinkingLevel(thinkingLevels);
 
 	const changeLocale = (next: "en" | "zh-CN") => {
 		if (next === locale && settings.data?.locale === next) return;
@@ -45,8 +51,7 @@ export function UserSettingsDialog({ open, onOpenChange }: { open: boolean; onOp
 	};
 
 	const changeModel = (model: ModelRef) => {
-		// A level the new model does not support is not part of the default; start from off.
-		save.mutate({ defaultModel: withThinkingLevel(model, "off") });
+		save.mutate({ defaultModel: withThinkingLevel(model, defaultModelThinkingLevel(available, model)) });
 	};
 
 	const changeThinkingLevel = (level: ThinkingLevel) => {

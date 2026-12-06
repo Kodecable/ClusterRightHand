@@ -346,7 +346,7 @@ it("fires a due schedule once, creates the run's session and advances next_run_a
 	expect((await getSchedule(db, schedule.id))?.nextRunAt).toBe("2026-01-05T09:05:00.000Z");
 	const sessions = await db.selectFrom("sessions").selectAll().where("schedule_id", "=", schedule.id).execute();
 	expect(sessions.map((s) => s.id)).toEqual([run.sessionId]);
-	expect(JSON.parse(sessions[0]?.model ?? "{}")).toEqual(model());
+	expect(JSON.parse(sessions[0]?.model ?? "{}")).toEqual({ ...model(), thinkingLevel: "off" });
 	// The run's session is an ordinary root whose rule set is a copy of the schedule's template.
 	const rules = await db
 		.selectFrom("rule_sets")

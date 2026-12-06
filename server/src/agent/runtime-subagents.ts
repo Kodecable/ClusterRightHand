@@ -21,7 +21,7 @@ import { writeSessionTitle } from "../sessions/titles.ts";
 import { NotFoundError, UserError } from "../util/errors.ts";
 import { derivedId } from "../util/id.ts";
 import { subagentRequestsBlock, syncSessionExtensions } from "./extension.ts";
-import { type ModelRef, thinkingLevelOf } from "./models.ts";
+import type { ModelRef } from "./models.ts";
 import type { AgentRequestView, RuntimeHost } from "./runtime-core.ts";
 import { conversationOf, loadConversation, loadSession } from "./runtime-core.ts";
 import { nextRequests, pendingAgentRequests } from "./runtime-requests.ts";
@@ -181,11 +181,15 @@ export async function createSubagent(
 		}
 		return { id: childId, created: false };
 	}
-	// The parent may pick the child's model (like its rules and quota); without one the child inherits the
-	// parent's, keeping its thinking level clamped to the child's model.
+	// Omit the model to inherit the parent's choice. A supplied model uses its own default when no level is given.
 	const parentModel = JSON.parse(parent.model) as ModelRef;
-	const requested = input.model ?? { provider: parentModel.provider, modelId: parentModel.modelId };
-	const model = host.models.resolveRef(requested, thinkingLevelOf(parentModel));
+	const model =
+		input.model === undefined
+			? host.models.resolveRef(
+					{ provider: parentModel.provider, modelId: parentModel.modelId },
+					parentModel.thinkingLevel,
+				)
+			: host.models.resolveRef(input.model);
 	const parentConversation = await conversationOf(host, parent);
 	if (!parentConversation) throw new NotFoundError("the parent's conversation is missing");
 	// Create the ownerless conversation and the link to it in one commit; a rerun after a crash finds the link
@@ -207,7 +211,7 @@ export async function createSubagent(
 	await conversation.configure(
 		{
 			model: { provider: model.provider, modelId: model.modelId },
-			thinkingLevel: thinkingLevelOf(model),
+			thinkingLevel: model.thinkingLevel,
 			extensions: host.extensionsFor(extensionNames),
 		},
 		host.context,

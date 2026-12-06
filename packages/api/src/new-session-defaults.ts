@@ -1,17 +1,25 @@
-import type { AvailableModel, ModelRef, ThinkingLevel } from "./models.ts";
+import type { AvailableModel, ModelRef, ResolvedModelRef, ThinkingLevel } from "./models.ts";
 import type { UserSettings } from "./user-settings.ts";
 
 export interface ResolvedNewSessionDefaults {
-	model: ModelRef | undefined;
-	thinkingLevel: ThinkingLevel;
+	model: ResolvedModelRef | undefined;
 }
 
 const sameModel = (a: ModelRef, b: ModelRef): boolean => a.provider === b.provider && a.modelId === b.modelId;
 
 /**
+ * The default thinking level for a model: the middle (higher on even counts) level among those other
+ * than `off`, or `off` when only `off` (or nothing) is offered.
+ */
+export function defaultThinkingLevel(levels: readonly ThinkingLevel[]): ThinkingLevel {
+	const nonOff = levels.filter((level) => level !== "off");
+	return nonOff[Math.floor(nonOff.length / 2)] ?? "off";
+}
+
+/**
  * A new session's defaults (doc/design/webui.md "New session"): the user's default model, then the
  * session model preset, then the first offered model. A default a provider no longer offers falls
- * through; the thinking level comes with that model and is dropped when the model changed its levels.
+ * through. A missing or unsupported level falls back to the chosen model's default level.
  *
  * Shared by the WebUI's new-session page and the chat channels' draft, so the two entry points cannot
  * disagree about the priority or the fallback.
@@ -21,20 +29,26 @@ export function resolveNewSessionDefaults(
 	settings: UserSettings | null,
 	sessionModel: ModelRef | null,
 ): ResolvedNewSessionDefaults {
-	const offered = (candidate: ModelRef | null | undefined): AvailableModel | undefined =>
-		candidate === null || candidate === undefined ? undefined : available.find((model) => sameModel(model, candidate));
 	for (const candidate of [settings?.defaultModel, sessionModel]) {
-		const found = offered(candidate);
-		if (found === undefined || candidate === null || candidate === undefined) continue;
+		if (candidate == null) continue;
+		const found = available.find((model) => sameModel(model, candidate));
+		if (found === undefined) continue;
+		const savedLevel = candidate.thinkingLevel;
 		const level =
-			candidate.thinkingLevel !== undefined && found.thinkingLevels.includes(candidate.thinkingLevel)
-				? candidate.thinkingLevel
-				: "off";
-		return { model: { provider: found.provider, modelId: found.modelId }, thinkingLevel: level };
+			savedLevel !== undefined && found.thinkingLevels.includes(savedLevel)
+				? savedLevel
+				: defaultThinkingLevel(found.thinkingLevels);
+		return { model: { provider: found.provider, modelId: found.modelId, thinkingLevel: level } };
 	}
 	const first = available[0];
 	return {
-		model: first === undefined ? undefined : { provider: first.provider, modelId: first.modelId },
-		thinkingLevel: "off",
+		model:
+			first === undefined
+				? undefined
+				: {
+						provider: first.provider,
+						modelId: first.modelId,
+						thinkingLevel: defaultThinkingLevel(first.thinkingLevels),
+					},
 	};
 }
