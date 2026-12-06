@@ -4,7 +4,7 @@ import { type ConversationId, type Cursor, MemoryStorage, type Storage } from "@
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { ModelConfig } from "../src/agent/models.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
-import { OUTLINE_SCAN_BUDGET, outlineTurn } from "../src/agent/runtime-sessions.ts";
+import { OUTLINE_SCAN_BUDGET, outlineTurn } from "../src/agent/runtime-history.ts";
 import { Audit } from "../src/audit/audit.ts";
 import type { SessionUser } from "../src/auth/sessions.ts";
 import { Cluster } from "../src/cluster/cluster.ts";

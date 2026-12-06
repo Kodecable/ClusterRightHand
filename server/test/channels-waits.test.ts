@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { waitingAuthorizationGroupIds } from "../src/channels/manager.ts";
+import { waitingAuthorizationGroupIds } from "../src/channels/approvals.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { describeBackends, openTestDb } from "./helpers/db.ts";

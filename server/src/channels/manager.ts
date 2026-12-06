@@ -1,53 +1,32 @@
-import { createHash, randomInt } from "node:crypto";
+import { randomInt } from "node:crypto";
 import type {
-	AvailableModel,
 	ChannelAccountView,
 	ChannelPublicView,
 	ChannelStatus,
 	ChannelView,
-	ModelRef,
 	ResolvedNewSessionDefaults,
 	RulePreset,
-	ThinkingLevel,
 	UserSettingsLocale,
-	UserSettingsUpdate,
 } from "@crh/api";
-import { quotaStatus, resolveNewSessionDefaults } from "@crh/api";
+import { resolveNewSessionDefaults } from "@crh/api";
 import type { ModelConfig } from "../agent/models.ts";
-import { decideQuota, type QuotaScheduler } from "../agent/quota-decision.ts";
-import type { AgentRuntime, SessionView as AgentSessionView } from "../agent/runtime.ts";
+import type { QuotaScheduler } from "../agent/quota-decision.ts";
+import type { AgentRuntime } from "../agent/runtime.ts";
 import { TREE_STATE } from "../agent/session-list.ts";
-import {
-	approvalRequestForExternalCall,
-	approvalRequestForPty,
-	approvalRequestForTask,
-	approvalRequestForTaskGroup,
-} from "../approvals/request.ts";
 import { sessionDecisionWaits } from "../approvals/waits.ts";
 import type { Audit } from "../audit/audit.ts";
 import { userActor } from "../audit/audit.ts";
 import { LoginLimiter } from "../auth/login-limiter.ts";
 import type { SessionUser } from "../auth/sessions.ts";
-import { approvalPhaseOf } from "../cluster/approval.ts";
-import { AUTHORIZATION_DECLINED } from "../cluster/authorization/reject.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
-import {
-	decideExternalCall,
-	externalCallApproval,
-	externalCallApprovalAudit,
-	externalCallViews,
-	getExternalCall,
-	onExternalCallWaitChanged,
-	reevaluateExternalCalls,
-} from "../extensions/external-calls.ts";
-import { extensionsForUser, parseDisabledExtensionNames } from "../extensions/store.ts";
+import { onExternalCallWaitChanged } from "../extensions/external-calls.ts";
+import { extensionsForUser } from "../extensions/store.ts";
 import type { MasterKey } from "../keys/master-key.ts";
 import type { LibraryBackend } from "../library/backend.ts";
 import { beginLibraryUpload } from "../library/files.ts";
 import { findUserLibrary, libraryRef } from "../library/library.ts";
 import { validateLibraryPath } from "../library/paths.ts";
-import { parseTaskAuthorization } from "../privilege/task-authorization.ts";
 import type { ScheduleReportInput } from "../scheduler/scheduler.ts";
 import { attachmentContent, resolveAttachments } from "../sessions/attachments.ts";
 import { rootSessionIdOf } from "../sessions/session-chain.ts";
@@ -55,32 +34,26 @@ import type { SettingsStore } from "../settings/settings.ts";
 import { DEFAULT_ATTACHMENT_INLINE_TEXT_BYTES, DEFAULT_ATTACHMENT_INLINE_TOTAL_BYTES } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import type { TerminalService } from "../terminals/registry.ts";
-import { getUserSettings, patchUserSettingsWithBefore, userSettingsAuditChange } from "../users/settings.ts";
+import { getUserSettings } from "../users/settings.ts";
 import { errorText, NotFoundError, UserError } from "../util/errors.ts";
 import { newId } from "../util/id.ts";
 import { KeyedQueue } from "../util/keyed-queue.ts";
-import { KeyedReconciler } from "../util/keyed-reconciler.ts";
 import { SingleFlight } from "../util/single-flight.ts";
-import { type CardFormat, type ChatCard, renderCard, renderCardLine } from "./card.ts";
+import { ChannelApprovals } from "./approvals.ts";
+import { clip, numberedItem, parseCommand, parseListArgs } from "./command-helpers.ts";
 import {
 	type BotMessages,
 	botLocale,
 	displaySessionTitle,
-	escapeMarkdown,
 	formatBytes,
 	formatReportTime,
 	localeFromLanguageCode,
 	messagesFor,
 } from "./messages.ts";
-import {
-	type ChannelAdapter,
-	type ChannelHandlers,
-	type ChannelTarget,
-	FileTooLargeError,
-	type SentMessage,
-} from "./model.ts";
+import { type ChannelAdapter, type ChannelHandlers, type ChannelTarget, FileTooLargeError } from "./model.ts";
 import { WebUiPresence } from "./presence.ts";
 import { SatoriChannel } from "./satori.ts";
+import { ChannelSessionSettings, withThinkingLevel } from "./session-settings.ts";
 import {
 	accountByPlatform,
 	accountsForUser,
@@ -116,7 +89,6 @@ import {
 	threadsForSession,
 	unlinkAccount,
 	unlinkUserAccounts,
-	updateThreadDraft,
 } from "./store.ts";
 import { TelegramChannel } from "./telegram.ts";
 
@@ -168,36 +140,6 @@ interface AdapterEntry {
 	adapter: ChannelAdapter;
 }
 
-interface TrackedMessage {
-	key: string;
-	/** The root session, or null for an approval without one (an API token's or a user's direct request). */
-	rootSessionId: string | null;
-	adapterName: string;
-	target: ChannelTarget;
-	messageId: string;
-	/** The card the message shows, so a final edit can replace only its hints. */
-	card: ChatCard;
-	/** The rows of buttons the message was sent with, kept so a refreshed card keeps them. */
-	buttons: readonly (readonly import("./model.ts").ChannelButton[])[];
-	/** A line the manager appended after the card (the session link); kept when the card is edited. */
-	suffix: string;
-	/** The language the message was written in; its ending is written in the same one. */
-	locale: UserSettingsLocale;
-	/**
-	 * What the card asks for: an approval decision, or an authorization (signature) of an approved
-	 * task. Each ends on its own: an approval card when the decision is made, a signature card when the
-	 * task stops waiting for its authorization (doc/design/channels.md "Approvals").
-	 */
-	kind: TrackedKind;
-	/**
-	 * A signature card's tasks: those that waited for their authorization while the card was up. Its
-	 * ending reads only these, so a group member that ran before the wait does not decide it.
-	 */
-	members: readonly string[];
-}
-
-type TrackedKind = "approval" | "signature";
-
 interface Route {
 	adapterName: string;
 	adapter: ChannelAdapter;
@@ -245,100 +187,9 @@ const DEFAULT_PROGRESS_INTERVAL_MS = 1_500;
 const DEFAULT_WAIT_SYNC_INTERVAL_MS = 15_000;
 /** A draft expires after 30 s without an update; it is re-sent well before that. */
 const DRAFT_KEEPALIVE_MS = 20_000;
-const CLIP_CHARS = 500;
 const SESSION_PAGE_SIZE = 5;
-const MODEL_PAGE_SIZE = 5;
-const EXTENSION_PAGE_SIZE = 5;
 /** Unlinked senders are answered once; the set is bounded so a busy bot cannot grow it without limit. */
 const UNLINKED_REPLY_LIMIT = 1000;
-/** Approval messages tracked for a final edit; a root that never changes state again must not grow it forever. */
-const TRACKED_MESSAGES_LIMIT = 1000;
-
-/** The rule presets with the WebUI's product names (doc/design/webui.md "Composer"); the raw values stay internal. */
-const RULE_PRESET_CHOICES: readonly { value: RulePreset; label: string }[] = [
-	{ value: "ask", label: "Ask" },
-	{ value: "auto_review", label: "Auto Review" },
-	{ value: "yolo", label: "Yolo" },
-];
-
-const sameModel = (a: ModelRef, b: ModelRef): boolean => a.provider === b.provider && a.modelId === b.modelId;
-
-/** A ModelRef with an explicit level; `off` is omitted, matching the stored shape. */
-function withThinkingLevel(model: ModelRef, level: ThinkingLevel): ModelRef {
-	return {
-		provider: model.provider,
-		modelId: model.modelId,
-		...(level === "off" ? {} : { thinkingLevel: level }),
-	};
-}
-
-/** A short, stable digest of a list a button's page showed, so a press after the list changed acts on nothing. */
-function listHash(parts: readonly string[]): string {
-	return createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 8);
-}
-
-function modelListHash(available: readonly AvailableModel[]): string {
-	return listHash(available.map((model) => `${model.provider}/${model.modelId}`));
-}
-
-function modelRefHash(model: ModelRef): string {
-	return listHash([`${model.provider}/${model.modelId}`]);
-}
-
-/** A short digest of the session or draft a settings button was shown for, so a press after `/sessions` does nothing. */
-function targetTag(state: Extract<ChatTarget, { state: "draft" | "session" }>): string {
-	return listHash([state.state === "draft" ? `${state.thread.id}draft` : state.session.id]);
-}
-
-/** A chat thread with the session or draft its commands act on. */
-type ChatTarget =
-	| { state: "none" }
-	| { state: "missing" }
-	| { state: "notYours" }
-	| { state: "draft"; thread: ChannelThreadRow; draft: ChannelDraft }
-	| { state: "session"; thread: ChannelThreadRow; session: AgentSessionView };
-
-/** Parses `/command@bot args`; undefined when the text is not a command. */
-function parseCommand(text: string | null): { name: string; args: string[] } | undefined {
-	if (!text?.startsWith("/")) return undefined;
-	const [head = "", ...rest] = text.trim().split(/\s+/);
-	const name = head.slice(1).split("@")[0]?.toLowerCase() ?? "";
-	if (name === "") return undefined;
-	return { name, args: rest };
-}
-
-/**
- * The argument of a list command: none is the first page, `page <n>` is another page, and `<n>` is the n-th item of
- * the whole list, which is numbered across pages. Anything else is refused with the command's hint.
- */
-type ListArgs = { kind: "page"; page: number } | { kind: "index"; index: number } | { kind: "invalid" };
-
-function positiveNumber(raw: string | undefined): number | undefined {
-	if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
-	const value = Number(raw);
-	return Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-function parseListArgs(args: readonly string[]): ListArgs {
-	if (args.length === 0) return { kind: "page", page: 1 };
-	if (args[0]?.toLowerCase() === "page") {
-		const page = positiveNumber(args[1]);
-		return page === undefined ? { kind: "invalid" } : { kind: "page", page };
-	}
-	const index = positiveNumber(args[0]);
-	return index === undefined ? { kind: "invalid" } : { kind: "index", index };
-}
-
-/** A numbered line of a choice list; the number is global, so page 2 starts at 6. */
-function numberedItem(offset: number, text: string, selected: boolean): string {
-	return `${offset + 1}. ${selected ? "✓ " : ""}${escapeMarkdown(text)}`;
-}
-
-function clip(text: string, limit = CLIP_CHARS): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
-}
-
 function fileBaseName(name: string, fallback: string): string {
 	const base = name.split(/[\\/]/).pop() ?? "";
 	// Library paths are plain text; control characters and reserved separators are replaced, not interpreted.
@@ -351,118 +202,6 @@ function fileBaseName(name: string, fallback: string): string {
 
 function monthPath(now: Date): string {
 	return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
-/**
- * The options a signature card lists, from the task records of a waiting task or task group; null while
- * the authorization is still being prepared (no options written yet): no card is sent for that.
- */
-function signatureCardOptions(
-	records: readonly ({ options: readonly { kind: string; nodeName?: string }[] } | null | undefined)[],
-): { sign: boolean; localWindows: string[]; awaitingNode: boolean } | null {
-	let sign = false;
-	let awaitingNode = false;
-	const localWindows: string[] = [];
-	for (const record of records) {
-		if (!record) continue;
-		for (const option of record.options) {
-			if (option.kind === "sign") sign = true;
-			else if (option.kind === "awaiting_node") awaitingNode = true;
-			else if (option.kind === "local_window" && option.nodeName && !localWindows.includes(option.nodeName)) {
-				localWindows.push(option.nodeName);
-			}
-		}
-	}
-	return sign || awaitingNode || localWindows.length > 0 ? { sign, localWindows, awaitingNode } : null;
-}
-
-function approvalKey(kind: "task" | "task_group" | "external_call" | "pty", id: string): string {
-	return `${kind}:${id}`;
-}
-
-/**
- * What a chat decision may target: an approval of a task, group, external call or terminal, or the
- * signature wait of a task or task group (`authorization_task`/`authorization_task_group`, rejected only).
- */
-type WaitingKind = "task" | "task_group" | "external_call" | "pty" | "authorization_task" | "authorization_task_group";
-
-/** The `channel.approval` audit reads an authorization wait as the task or group it belongs to. */
-function auditKindOf(kind: WaitingKind): "task" | "task_group" | "external_call" | "pty" {
-	if (kind === "authorization_task") return "task";
-	if (kind === "authorization_task_group") return "task_group";
-	return kind;
-}
-
-type WaitRow = {
-	id: string;
-	state: string;
-	handler_type: string | null;
-	on_behalf_of_user_id: string;
-	approval: string | null;
-};
-
-/**
- * Ids of task groups with a member still waiting for a signature, for a session root or, with null, for
- * tasks of no session. `= value` and `is null` are separate: PostgreSQL accepts `is` only before null,
- * true, false or `distinct from`, never before a parameter.
- */
-export async function waitingAuthorizationGroupIds(db: Db, rootId: string | null): Promise<string[]> {
-	const rows = await db
-		.selectFrom("tasks")
-		.select("task_group_id")
-		.where((eb) => (rootId === null ? eb("root_session_id", "is", null) : eb("root_session_id", "=", rootId)))
-		.where("task_group_id", "is not", null)
-		.where("state", "=", "awaiting_authorization")
-		.groupBy("task_group_id")
-		.execute();
-	return rows.flatMap((row) => (row.task_group_id === null ? [] : [row.task_group_id]));
-}
-
-/**
- * Whether a session's chat messages wait for the user: an approval or signature that is shown in the chat.
- * An approval routed to an agent is not shown there.
- */
-function hasWait(
-	tasks: readonly WaitRow[],
-	groups: readonly WaitRow[],
-	calls: readonly WaitRow[],
-	owner: string,
-	authorizationWaitingGroups?: ReadonlySet<string>,
-): boolean {
-	for (const task of tasks) {
-		if (task.on_behalf_of_user_id !== owner) continue;
-		if (task.state === "awaiting_authorization") return true;
-		if (
-			task.state === "awaiting_approval" &&
-			task.handler_type === "user" &&
-			approvalPhaseOf(task.state, task.handler_type, task.approval) === "awaiting_user"
-		) {
-			return true;
-		}
-	}
-	for (const group of groups) {
-		if (group.on_behalf_of_user_id !== owner) continue;
-		if (group.state === "awaiting_authorization") return true;
-		// A partly dispatched group is `running` while a member still waits for a signature.
-		if (authorizationWaitingGroups?.has(group.id)) return true;
-		if (
-			group.state === "awaiting_approval" &&
-			group.handler_type === "user" &&
-			approvalPhaseOf(group.state, group.handler_type, group.approval) === "awaiting_user"
-		) {
-			return true;
-		}
-	}
-	for (const call of calls) {
-		if (call.on_behalf_of_user_id !== owner) continue;
-		if (
-			call.handler_type !== null &&
-			approvalPhaseOf(call.state, call.handler_type, call.approval) === "awaiting_user"
-		) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
@@ -505,6 +244,8 @@ export function coalesceSessionEvents(
 
 export class ChannelManager {
 	readonly #options: ChannelManagerOptions;
+	readonly #approvals: ChannelApprovals;
+	readonly #sessionSettings: ChannelSessionSettings;
 	readonly #presence: WebUiPresence;
 	readonly #adapters = new Map<string, AdapterEntry>();
 	readonly #rowErrors = new Map<string, string>();
@@ -519,25 +260,14 @@ export class ChannelManager {
 	readonly #chatReplies = new Set<string>();
 	readonly #drafts = new Map<string, DraftState>();
 	readonly #statuses = new Map<string, StatusState>();
-	readonly #tracked = new Map<string, TrackedMessage>();
-	/** Keys a settle is acting on, so a concurrent sweep does not delete/edit the same card twice. */
-	readonly #settling = new Set<string>();
 	readonly #unlinkedReplied = new Set<string>();
 	/** Wrong link codes are online guesses: the login limiter's per-key failure count fits the chat account. */
 	readonly #linkCodeLimiter = new LoginLimiter();
 	/** Each channel's admin operations, so a reload never overlaps another for the same name. */
 	readonly #channelOps = new KeyedQueue("channel admin queue");
-	/** Wait syncs per root: a state change during a sync asks for one more pass that reads the newer waits. */
-	readonly #waitSyncs = new KeyedReconciler<void>();
-	/** One full sweep at a time; a change during a sweep asks for one more pass. */
-	readonly #fullSyncs = new KeyedReconciler<void>();
-	/** One orphan sweep at a time, shared by the full sweep and the approval-change hook. */
-	readonly #orphanSyncs = new KeyedReconciler<void>();
 	readonly #topicCreations = new SingleFlight<ChannelThreadRow | undefined>();
 	/** Set while the manager follows external-call wait changes; cleared on stop. */
 	#unsubscribeExternalCalls: (() => void) | undefined;
-	/** The scheduler, when chat quota decisions must note a scheduled run's denial. */
-	#scheduler: QuotaScheduler | undefined;
 	#waitSyncTimer: ReturnType<typeof setInterval> | undefined;
 	readonly #historyLimit: number;
 	readonly #progressIntervalMs: number;
@@ -551,7 +281,23 @@ export class ChannelManager {
 
 	constructor(options: ChannelManagerOptions) {
 		this.#options = options;
-		this.#scheduler = options.scheduler;
+		this.#sessionSettings = new ChannelSessionSettings(options);
+		this.#approvals = new ChannelApprovals({
+			db: options.db,
+			cluster: options.cluster,
+			taskGroups: options.taskGroups,
+			audit: options.audit,
+			runtime: options.runtime,
+			terminals: options.terminals,
+			scheduler: options.scheduler,
+			adapterFor: (name) => this.#adapters.get(name)?.adapter,
+			routeForOwner: (ownerId) => this.#routeForOwner(ownerId),
+			routeForSession: (sessionId) => this.#routeForSession(sessionId),
+			userLocale: (userId) => this.#userLocale(userId),
+			webUrl: (path) => this.#webUrl(path),
+			dropDraft: (sessionId) => this.#dropDraft(sessionId),
+			isStopped: () => this.#stopped,
+		});
 		this.#presence = new WebUiPresence({ ...(options.now ? { now: options.now } : {}) });
 		this.#historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
 		this.#progressIntervalMs = options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
@@ -567,7 +313,7 @@ export class ChannelManager {
 
 	/** The scheduler is created after the manager (it reports through it), so its quota notes are wired here. */
 	setScheduler(scheduler: QuotaScheduler | undefined): void {
-		this.#scheduler = scheduler;
+		this.#approvals.setScheduler(scheduler);
 	}
 
 	/** Loads the stored channels and starts the enabled ones. */
@@ -595,13 +341,13 @@ export class ChannelManager {
 				console.error("channels: syncing waits after an approval change failed:", err);
 			});
 		});
-		this.#unsubscribeExternalCalls = onExternalCallWaitChanged(() => this.#queueSync());
+		this.#unsubscribeExternalCalls = onExternalCallWaitChanged(() => this.#approvals.queueSync());
 		for (const row of await listChannelRows(this.#options.db)) await this.#openRow(row);
 		// Pending waits are notified in the background: a slow platform must not delay startup.
-		this.#queueSync();
+		this.#approvals.queueSync();
 		// A fallback sweep for a path that changes a row without a hook (a rule change settling an external call,
 		// a decision made while another sync was in flight).
-		this.#waitSyncTimer = setInterval(() => this.#queueSync(), this.#waitSyncIntervalMs);
+		this.#waitSyncTimer = setInterval(() => this.#approvals.queueSync(), this.#waitSyncIntervalMs);
 		this.#waitSyncTimer.unref?.();
 		// A thread's session may be mid-run when crh restarts; watch it so its output still reaches the chat.
 		for (const thread of await listThreads(this.#options.db))
@@ -953,7 +699,7 @@ export class ChannelManager {
 			return;
 		}
 		if (command.name === "approve" || command.name === "reject") {
-			await this.#decideFromCommand(adapter, row, message, user, target, command, m);
+			await this.#approvals.decideFromCommand(adapter, row, message, user, target, command, m);
 			return;
 		}
 		if (command.name === "sessions") {
@@ -961,19 +707,19 @@ export class ChannelManager {
 			return;
 		}
 		if (command.name === "model") {
-			await this.#modelCommand(row, adapter, user, target, m, command.args);
+			await this.#sessionSettings.modelCommand(row, adapter, user, target, m, command.args);
 			return;
 		}
 		if (command.name === "think") {
-			await this.#thinkCommand(row, adapter, user, target, m, command.args);
+			await this.#sessionSettings.thinkCommand(row, adapter, user, target, m, command.args);
 			return;
 		}
 		if (command.name === "rules") {
-			await this.#rulesCommand(row, adapter, user, target, m, command.args);
+			await this.#sessionSettings.rulesCommand(row, adapter, user, target, m, command.args);
 			return;
 		}
 		if (command.name === "extensions") {
-			await this.#extensionsCommand(row, adapter, user, target, m, command.args);
+			await this.#sessionSettings.extensionsCommand(row, adapter, user, target, m, command.args);
 			return;
 		}
 		if (command.name === "new") {
@@ -981,7 +727,7 @@ export class ChannelManager {
 			return;
 		}
 		if (command.name === "quota") {
-			await this.#quotaCommand(adapter, row, message, user, target, command.args, m);
+			await this.#approvals.quotaCommand(adapter, row, message, user, target, command.args, m);
 			return;
 		}
 		if (command.name === "stop") {
@@ -1040,27 +786,11 @@ export class ChannelManager {
 						: {}),
 				},
 			);
-			for (const wait of waits) {
-				if (wait.kind === "authorization_pty") {
-					const terminals = this.#options.terminals;
-					if (terminals?.pendingAuthorizations().includes(wait.terminal)) {
-						terminals.rejectAuthorization(wait.terminal, undefined);
-					}
-					continue;
-				}
-				const decided = await this.#decideApproval(user, wait.id, "rejected", undefined, wait.kind);
-				if (!decided) continue;
-				await this.#auditChannelApproval(
-					user,
-					decided.kind,
-					wait.id,
-					"rejected",
-					row.name,
-					adapter.platform,
-					thread.id,
-				);
-				await this.#editDecided(decided.key, "rejected", user.username, undefined);
-			}
+			await this.#approvals.rejectInterruptedWaits(waits, user, {
+				channel: row.name,
+				platform: adapter.platform,
+				threadId: thread.id,
+			});
 		} catch (err) {
 			await adapter.sendText(target, messagesFor(locale).couldNotSendMessage(errorText(err)));
 		}
@@ -1483,721 +1213,11 @@ export class ChannelManager {
 		await adapter.sendText(
 			target,
 			m.draftStarted(
-				this.#modelName(draft.model),
-				this.#thinkingLevelName(draft.model, draft.model.thinkingLevel ?? "off"),
-				this.#rulePresetName(draft.rulePreset),
+				this.#sessionSettings.modelName(draft.model),
+				this.#sessionSettings.thinkingLevelName(draft.model, draft.model.thinkingLevel ?? "off"),
+				this.#sessionSettings.rulePresetName(draft.rulePreset),
 			),
 		);
-	}
-
-	// ---- chat management commands: the thread's session, or its draft ----
-
-	/** The session or draft this chat's management commands act on. */
-	async #chatTarget(
-		adapter: ChannelAdapter,
-		row: ChannelRow,
-		user: SessionUser,
-		chatId: string,
-		topicId: string | null,
-	): Promise<ChatTarget> {
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, chatId, topicId);
-		if (!thread) return { state: "none" };
-		if (thread.session_id === null) {
-			const draft = parseThreadDraft(thread.draft);
-			return draft ? { state: "draft", thread, draft } : { state: "none" };
-		}
-		const session = await this.#options.runtime.getSession(thread.session_id);
-		if (!session) return { state: "missing" };
-		if (session.ownerUserId !== user.userId) return { state: "notYours" };
-		return { state: "session", thread, session };
-	}
-
-	/** The reply a management command sends when the chat has no session or draft to act on. */
-	async #replyNoTarget(
-		adapter: ChannelAdapter,
-		state: ChatTarget["state"],
-		target: ChannelTarget,
-		m: BotMessages,
-	): Promise<void> {
-		const text = state === "missing" ? m.noSessionInChat : state === "notYours" ? m.sessionNotYours : m.noSessionYet;
-		await adapter.sendText(target, text);
-	}
-
-	#modelName(model: ModelRef): string {
-		const offered = this.#options.models.available().find((candidate) => sameModel(candidate, model));
-		return offered ? `${offered.name} (${offered.providerName})` : `${model.provider}/${model.modelId}`;
-	}
-
-	#thinkingLevelName(model: ModelRef, level: ThinkingLevel): string {
-		const offered = this.#options.models.available().find((candidate) => sameModel(candidate, model));
-		return offered?.thinkingLabels?.[level] ?? level;
-	}
-
-	#rulePresetName(rulePreset: RulePreset): string {
-		return RULE_PRESET_CHOICES.find((choice) => choice.value === rulePreset)?.label ?? rulePreset;
-	}
-
-	/** One page of offered models with the current one marked; the page a press showed is digested in each button. */
-	#modelPage(
-		available: readonly AvailableModel[],
-		current: ModelRef,
-		page: number,
-		m: BotMessages,
-		tag: string,
-	): {
-		text: string;
-		buttons: import("./model.ts").ChannelButton[][];
-		models: readonly AvailableModel[];
-		page: number;
-	} {
-		const pages = Math.max(1, Math.ceil(available.length / MODEL_PAGE_SIZE));
-		const currentPage = Math.min(Math.max(page, 1), pages);
-		const models = available.slice((currentPage - 1) * MODEL_PAGE_SIZE, currentPage * MODEL_PAGE_SIZE);
-		const hash = modelListHash(available);
-		const buttons: import("./model.ts").ChannelButton[][] = models.map((model, index) => [
-			{
-				text: `${sameModel(model, current) ? "✓ " : ""}${clip(`${model.name} (${model.providerName})`, 60)}`,
-				data: `model:${currentPage}:${index}:${hash}:${tag}`,
-			},
-		]);
-		const nav: import("./model.ts").ChannelButton[] = [];
-		if (currentPage > 1) nav.push({ text: m.previousPage, data: `modelp:${currentPage - 1}:${hash}:${tag}` });
-		if (currentPage < pages) nav.push({ text: m.nextPage, data: `modelp:${currentPage + 1}:${hash}:${tag}` });
-		if (nav.length > 0) buttons.push(nav);
-		const title = pages > 1 ? m.modelTitle(currentPage, pages) : m.modelTitleSingle;
-		const lines = models.map((model, index) =>
-			numberedItem(
-				(currentPage - 1) * MODEL_PAGE_SIZE + index,
-				`${model.name} (${model.providerName})`,
-				sameModel(model, current),
-			),
-		);
-		return {
-			text: `${title}\n\n${lines.join("\n")}\n\n${m.choiceHint("model", currentPage, pages)}`,
-			buttons,
-			models,
-			page: currentPage,
-		};
-	}
-
-	/** Writes a model choice to the thread's draft and the user's defaults, or to the session. */
-	async #applyModel(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		state: Extract<ChatTarget, { state: "draft" | "session" }>,
-		ref: ModelRef,
-		m: BotMessages,
-		target: ChannelTarget,
-	): Promise<boolean> {
-		try {
-			if (state.state === "draft") {
-				await updateThreadDraft(this.#options.db, state.thread.id, { ...state.draft, model: ref });
-				await this.#writeUserDefaults(user, { defaultModel: ref }, row, adapter, state.thread);
-			} else {
-				await this.#options.runtime.configure(state.session.id, { model: ref });
-			}
-		} catch (err) {
-			await adapter.sendText(target, m.couldNotChange(errorText(err)));
-			return false;
-		}
-		await this.#auditSettingsChange(user, row, adapter, state.thread, ref, {
-			model: ref,
-			...(state.state === "session" ? { draft: false } : { draft: true }),
-		});
-		return true;
-	}
-
-	async #modelCommand(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		target: ChannelTarget,
-		m: BotMessages,
-		args: readonly string[] = [],
-	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const available = this.#options.models.available();
-		if (available.length === 0) {
-			await adapter.sendText(target, m.noDefaultModel);
-			return;
-		}
-		const parsed = parseListArgs(args);
-		if (parsed.kind === "invalid") {
-			await adapter.sendText(target, m.invalidChoice("model"));
-			return;
-		}
-		if (parsed.kind === "index") {
-			const model = available[parsed.index - 1];
-			if (!model) {
-				await adapter.sendText(target, m.invalidChoice("model"));
-				return;
-			}
-			const ref: ModelRef = { provider: model.provider, modelId: model.modelId };
-			if (await this.#applyModel(row, adapter, user, state, ref, m, target)) {
-				await adapter.sendText(target, m.modelSet(this.#modelName(ref)));
-			}
-			return;
-		}
-		const current = state.state === "draft" ? state.draft.model : state.session.model;
-		const view = this.#modelPage(available, current, parsed.page, m, targetTag(state));
-		await adapter.sendText(target, view.text, { buttons: view.buttons });
-	}
-
-	async #pressModel(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, rawPage, rawIndex, hash, tag] = data.split(":");
-		const page = Number.parseInt(rawPage ?? "", 10);
-		const index = Number.parseInt(rawIndex ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const available = this.#options.models.available();
-		const current = state.state === "draft" ? state.draft.model : state.session.model;
-		const currentTag = targetTag(state);
-		const view = this.#modelPage(available, current, Number.isSafeInteger(page) ? page : 1, m, currentTag);
-		// The target switched or the offered list changed since the press: show the list as it is now instead
-		// of acting on an index that belonged to another session or another list.
-		if (tag !== currentTag || hash !== modelListHash(available) || !Number.isSafeInteger(index)) {
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		const model = view.models[index];
-		if (!model) {
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		const ref: ModelRef = { provider: model.provider, modelId: model.modelId };
-		if (!(await this.#applyModel(row, adapter, user, state, ref, m, target))) return;
-		await this.#editPage(adapter, target, press.messageId, m.modelSet(this.#modelName(ref)));
-	}
-
-	async #pressModelPage(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, rawPage] = data.split(":");
-		const page = Number.parseInt(rawPage ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const current = state.state === "draft" ? state.draft.model : state.session.model;
-		const view = this.#modelPage(
-			this.#options.models.available(),
-			current,
-			Number.isSafeInteger(page) ? page : 1,
-			m,
-			targetTag(state),
-		);
-		await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-	}
-
-	async #thinkCommand(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		target: ChannelTarget,
-		m: BotMessages,
-		args: readonly string[] = [],
-	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const model = state.state === "draft" ? state.draft.model : state.session.model;
-		const offered = this.#options.models.available().find((candidate) => sameModel(candidate, model));
-		const levels = offered?.thinkingLevels ?? ["off"];
-		const raw = args[0]?.toLowerCase();
-		if (raw !== undefined) {
-			const level = levels.find((candidate) => candidate.toLowerCase() === raw);
-			if (level === undefined) {
-				await adapter.sendText(target, m.invalidChoice("think"));
-				return;
-			}
-			if (await this.#applyThinking(row, adapter, user, state, level, m, target)) {
-				await adapter.sendText(target, m.thinkingSet(offered?.thinkingLabels?.[level] ?? level));
-			}
-			return;
-		}
-		if (levels.length <= 1) {
-			await adapter.sendText(target, m.thinkingNone(this.#modelName(model)));
-			return;
-		}
-		const view = this.#thinkingPage(model, offered, levels, m, targetTag(state));
-		await adapter.sendText(target, view.text, { buttons: view.buttons });
-	}
-
-	#thinkingPage(
-		model: ModelRef,
-		offered: AvailableModel | undefined,
-		levels: readonly ThinkingLevel[],
-		m: BotMessages,
-		tag: string,
-	): { text: string; buttons: import("./model.ts").ChannelButton[][] } {
-		const current = model.thinkingLevel ?? "off";
-		const hash = modelRefHash(model);
-		const buttons: import("./model.ts").ChannelButton[][] = levels.map((level) => [
-			{
-				text: `${level === current ? "✓ " : ""}${offered?.thinkingLabels?.[level] ?? level}`,
-				data: `think:${level}:${hash}:${tag}`,
-			},
-		]);
-		const lines = levels.map((level) => {
-			const label = offered?.thinkingLabels?.[level] ?? level;
-			// A built-in model's label is already the raw id; only a custom label needs the id beside it.
-			const id = label === level ? "" : ` (${level})`;
-			return `- ${level === current ? "✓ " : ""}${escapeMarkdown(label)}${id}`;
-		});
-		const text = `${m.thinkingTitle(this.#modelName(model))}\n\n${lines.join("\n")}\n\n${m.thinkingHint}`;
-		return { text, buttons };
-	}
-
-	/** Writes a thinking level to the thread's draft and the user's defaults, or to the session. */
-	async #applyThinking(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		state: Extract<ChatTarget, { state: "draft" | "session" }>,
-		level: ThinkingLevel,
-		m: BotMessages,
-		target: ChannelTarget,
-	): Promise<boolean> {
-		const model = state.state === "draft" ? state.draft.model : state.session.model;
-		const next = withThinkingLevel(model, level);
-		try {
-			if (state.state === "draft") {
-				await updateThreadDraft(this.#options.db, state.thread.id, { ...state.draft, model: next });
-				await this.#writeUserDefaults(user, { defaultModel: next }, row, adapter, state.thread);
-			} else {
-				await this.#options.runtime.configure(state.session.id, {
-					model: { provider: model.provider, modelId: model.modelId, thinkingLevel: level },
-				});
-			}
-		} catch (err) {
-			await adapter.sendText(target, m.couldNotChange(errorText(err)));
-			return false;
-		}
-		await this.#auditSettingsChange(user, row, adapter, state.thread, next, {
-			thinking_level: level,
-			draft: state.state === "draft",
-		});
-		return true;
-	}
-
-	async #pressThink(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, rawLevel, hash, tag] = data.split(":");
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const model = state.state === "draft" ? state.draft.model : state.session.model;
-		const offered = this.#options.models.available().find((candidate) => sameModel(candidate, model));
-		const levels = offered?.thinkingLevels ?? ["off"];
-		const level = levels.find((candidate) => candidate === rawLevel);
-		const currentTag = targetTag(state);
-		if (tag !== currentTag || hash !== modelRefHash(model) || level === undefined) {
-			// The target or model changed, or the level is no longer offered: show the current levels.
-			const view =
-				levels.length <= 1
-					? { text: m.thinkingNone(this.#modelName(model)), buttons: [] }
-					: this.#thinkingPage(model, offered, levels, m, currentTag);
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		if (!(await this.#applyThinking(row, adapter, user, state, level, m, target))) return;
-		await this.#editPage(adapter, target, press.messageId, m.thinkingSet(offered?.thinkingLabels?.[level] ?? level));
-	}
-
-	async #rulesCommand(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		target: ChannelTarget,
-		m: BotMessages,
-		args: readonly string[] = [],
-	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const raw = args[0]?.toLowerCase();
-		if (raw !== undefined) {
-			const choice = RULE_PRESET_CHOICES.find((candidate) => candidate.value === raw);
-			if (!choice) {
-				await adapter.sendText(target, m.invalidChoice("rules"));
-				return;
-			}
-			if (await this.#applyRules(row, adapter, user, state, choice.value, m, target)) {
-				await adapter.sendText(target, m.rulesSet(choice.label));
-			}
-			return;
-		}
-		const current = state.state === "draft" ? state.draft.rulePreset : (state.session.rules?.rulePreset ?? "ask");
-		const view = this.#rulesPage(current, m, targetTag(state));
-		await adapter.sendText(target, view.text, { buttons: view.buttons });
-	}
-
-	#rulesPage(
-		current: RulePreset,
-		m: BotMessages,
-		tag: string,
-	): { text: string; buttons: import("./model.ts").ChannelButton[][] } {
-		const buttons = RULE_PRESET_CHOICES.map((choice) => [
-			{ text: `${choice.value === current ? "✓ " : ""}${choice.label}`, data: `rules:${choice.value}:${tag}` },
-		]);
-		const lines = RULE_PRESET_CHOICES.map(
-			(choice) => `- ${choice.value === current ? "✓ " : ""}${escapeMarkdown(choice.label)} (${choice.value})`,
-		);
-		return { text: `${m.rulesTitle}\n\n${lines.join("\n")}\n\n${m.rulesHint}`, buttons };
-	}
-
-	/** Writes a rule preset to the thread's draft and the user's defaults, or to the session. */
-	async #applyRules(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		state: Extract<ChatTarget, { state: "draft" | "session" }>,
-		value: RulePreset,
-		m: BotMessages,
-		target: ChannelTarget,
-	): Promise<boolean> {
-		try {
-			if (state.state === "draft") {
-				await updateThreadDraft(this.#options.db, state.thread.id, {
-					...state.draft,
-					rulePreset: value,
-				});
-				await this.#writeUserDefaults(user, { defaultRulePreset: value }, row, adapter, state.thread);
-			} else {
-				await this.#options.runtime.configure(state.session.id, { rulePreset: value });
-				void this.#options.audit.record({
-					actor: userActor(user),
-					action: "rules.changed",
-					target: { type: "session", id: state.session.id },
-					detail: {
-						rule_preset: value,
-						channel: row.name,
-						via: adapter.platform,
-						thread_id: state.thread.id,
-					},
-				});
-				// Waiting work may not need approval any more (doc/design/access-control.md "Approvals").
-				await this.#reevaluateRules(state.session.id);
-			}
-		} catch (err) {
-			await adapter.sendText(target, m.couldNotChange(errorText(err)));
-			return false;
-		}
-		await this.#auditSettingsChange(user, row, adapter, state.thread, value, {
-			rule_preset: value,
-			draft: state.state === "draft",
-		});
-		return true;
-	}
-
-	async #pressRules(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, value, tag] = data.split(":");
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const current = state.state === "draft" ? state.draft.rulePreset : (state.session.rules?.rulePreset ?? "ask");
-		const currentTag = targetTag(state);
-		const choice = RULE_PRESET_CHOICES.find((candidate) => candidate.value === value);
-		if (tag !== currentTag || !choice) {
-			// The chat now acts on another session, or the preset is unknown: show the current target's list.
-			const view = this.#rulesPage(current, m, currentTag);
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		if (!(await this.#applyRules(row, adapter, user, state, choice.value, m, target))) return;
-		await this.#editPage(adapter, target, press.messageId, m.rulesSet(choice.label));
-	}
-
-	async #extensionsCommand(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		target: ChannelTarget,
-		m: BotMessages,
-		args: readonly string[] = [],
-	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const names = await this.#extensionNames(user);
-		if (names.length === 0) {
-			await adapter.sendText(target, m.noExtensions);
-			return;
-		}
-		const parsed = parseListArgs(args);
-		if (parsed.kind === "invalid") {
-			await adapter.sendText(target, m.invalidChoice("extensions"));
-			return;
-		}
-		const disabled = await this.#disabledExtensions(state);
-		if (parsed.kind === "index") {
-			const name = names[parsed.index - 1];
-			if (!name) {
-				await adapter.sendText(target, m.invalidChoice("extensions"));
-				return;
-			}
-			const enabled = await this.#toggleExtension(row, adapter, user, state, name, disabled, m, target);
-			if (enabled !== undefined) await adapter.sendText(target, m.extensionSet(name, enabled));
-			return;
-		}
-		const view = this.#extensionPage(names, disabled, parsed.page, m, targetTag(state));
-		await adapter.sendText(target, view.text, { buttons: view.buttons });
-	}
-
-	/** Toggles one extension; undefined when the write failed (the user was told). */
-	async #toggleExtension(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		user: SessionUser,
-		state: Extract<ChatTarget, { state: "draft" | "session" }>,
-		name: string,
-		disabled: readonly string[],
-		m: BotMessages,
-		target: ChannelTarget,
-	): Promise<boolean | undefined> {
-		const nextDisabled = disabled.includes(name) ? disabled.filter((entry) => entry !== name) : [...disabled, name];
-		try {
-			if (state.state === "draft") {
-				await updateThreadDraft(this.#options.db, state.thread.id, {
-					...state.draft,
-					disabledExtensions: nextDisabled,
-				});
-			} else {
-				await this.#options.runtime.configure(state.session.id, { disabledExtensions: nextDisabled });
-			}
-		} catch (err) {
-			await adapter.sendText(target, m.couldNotChange(errorText(err)));
-			return undefined;
-		}
-		const enabled = !nextDisabled.includes(name);
-		await this.#auditSettingsChange(user, row, adapter, state.thread, name, {
-			extension: name,
-			enabled,
-			draft: state.state === "draft",
-		});
-		return enabled;
-	}
-
-	async #extensionNames(user: SessionUser): Promise<string[]> {
-		return (await extensionsForUser(this.#options.db, user.userId)).map((row) => row.name);
-	}
-
-	async #disabledExtensions(state: Extract<ChatTarget, { state: "draft" | "session" }>): Promise<string[]> {
-		if (state.state === "draft") return state.draft.disabledExtensions;
-		const row = await this.#options.db
-			.selectFrom("sessions")
-			.select("disabled_extensions")
-			.where("id", "=", state.session.id)
-			.executeTakeFirst();
-		return parseDisabledExtensionNames(row?.disabled_extensions ?? null);
-	}
-
-	#extensionPage(
-		names: readonly string[],
-		disabled: readonly string[],
-		page: number,
-		m: BotMessages,
-		tag: string,
-	): { text: string; buttons: import("./model.ts").ChannelButton[][]; names: readonly string[]; page: number } {
-		const pages = Math.max(1, Math.ceil(names.length / EXTENSION_PAGE_SIZE));
-		const currentPage = Math.min(Math.max(page, 1), pages);
-		const pageNames = names.slice((currentPage - 1) * EXTENSION_PAGE_SIZE, currentPage * EXTENSION_PAGE_SIZE);
-		const hash = listHash([...names, "|", ...[...disabled].sort()]);
-		const buttons: import("./model.ts").ChannelButton[][] = pageNames.map((name, index) => [
-			{
-				text: `${disabled.includes(name) ? "" : "✓ "}${clip(name, 60)}`,
-				data: `ext:${currentPage}:${index}:${hash}:${tag}`,
-			},
-		]);
-		const nav: import("./model.ts").ChannelButton[] = [];
-		if (currentPage > 1) nav.push({ text: m.previousPage, data: `extp:${currentPage - 1}:${hash}:${tag}` });
-		if (currentPage < pages) nav.push({ text: m.nextPage, data: `extp:${currentPage + 1}:${hash}:${tag}` });
-		if (nav.length > 0) buttons.push(nav);
-		const title = pages > 1 ? m.extensionsTitle(currentPage, pages) : m.extensionsTitleSingle;
-		const lines = pageNames.map((name, index) =>
-			numberedItem((currentPage - 1) * EXTENSION_PAGE_SIZE + index, clip(name, 60), !disabled.includes(name)),
-		);
-		return {
-			text: `${title}\n\n${lines.join("\n")}\n\n${m.choiceHint("extensions", currentPage, pages)}`,
-			buttons,
-			names: pageNames,
-			page: currentPage,
-		};
-	}
-
-	async #pressExtension(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, rawPage, rawIndex, hash, tag] = data.split(":");
-		const page = Number.parseInt(rawPage ?? "", 10);
-		const index = Number.parseInt(rawIndex ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const names = await this.#extensionNames(user);
-		const disabled = await this.#disabledExtensions(state);
-		const currentTag = targetTag(state);
-		const view = this.#extensionPage(names, disabled, Number.isSafeInteger(page) ? page : 1, m, currentTag);
-		const hashNow = listHash([...names, "|", ...[...disabled].sort()]);
-		if (tag !== currentTag || hash !== hashNow || !Number.isSafeInteger(index)) {
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		const name = view.names[index];
-		if (!name) {
-			await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-			return;
-		}
-		const enabled = await this.#toggleExtension(row, adapter, user, state, name, disabled, m, target);
-		if (enabled === undefined) return;
-		const nextDisabled = enabled ? disabled.filter((entry) => entry !== name) : [...disabled, name];
-		const after = this.#extensionPage(names, nextDisabled, view.page, m, currentTag);
-		await this.#editPage(adapter, target, press.messageId, after.text, after.buttons);
-	}
-
-	async #pressExtensionPage(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		data: string,
-		m: BotMessages,
-	): Promise<void> {
-		const [, rawPage] = data.split(":");
-		const page = Number.parseInt(rawPage ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
-		if (state.state !== "draft" && state.state !== "session") {
-			await this.#replyNoTarget(adapter, state.state, target, m);
-			return;
-		}
-		const names = await this.#extensionNames(user);
-		const disabled = await this.#disabledExtensions(state);
-		const view = this.#extensionPage(names, disabled, Number.isSafeInteger(page) ? page : 1, m, targetTag(state));
-		await this.#editPage(adapter, target, press.messageId, view.text, view.buttons);
-	}
-
-	async #editPage(
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		messageId: string,
-		text: string,
-		buttons?: readonly (readonly import("./model.ts").ChannelButton[])[],
-	): Promise<void> {
-		try {
-			await adapter.editText(target, messageId, text, buttons ? { buttons } : {});
-		} catch (err) {
-			console.error("channels: editing a settings message failed:", err);
-		}
-	}
-
-	/** Writes a draft's change to the user's defaults, like the WebUI new-session page, and audits it. */
-	async #writeUserDefaults(
-		user: SessionUser,
-		change: UserSettingsUpdate,
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		thread: ChannelThreadRow,
-	): Promise<void> {
-		const patch = await patchUserSettingsWithBefore(this.#options.db, user.userId, change);
-		const detail = userSettingsAuditChange(patch, change);
-		if (!detail) return;
-		void this.#options.audit.record({
-			actor: userActor(user),
-			action: "user_settings.changed",
-			target: { type: "user", id: user.userId },
-			detail: {
-				...detail,
-				channel: row.name,
-				via: adapter.platform,
-				thread_id: thread.id,
-				draft: true,
-			},
-		});
-	}
-
-	/** Records a settings change made from chat, with the channel like the other chat decisions. */
-	async #auditSettingsChange(
-		user: SessionUser,
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		thread: ChannelThreadRow,
-		target: unknown,
-		detail: Record<string, unknown>,
-	): Promise<void> {
-		void this.#options.audit.record({
-			actor: userActor(user),
-			action: "channel.settings_changed",
-			target:
-				thread.session_id === null
-					? { type: "channel_thread", id: thread.id }
-					: { type: "session", id: thread.session_id },
-			detail: { channel: row.name, via: adapter.platform, thread_id: thread.id, target, ...detail },
-		});
-	}
-
-	/** A rule change may settle what was waiting for approval (doc/design/access-control.md "Approvals"). */
-	async #reevaluateRules(sessionId: string): Promise<void> {
-		const ref = { type: "session" as const, id: sessionId };
-		await this.#options.cluster.reevaluate(ref);
-		await this.#options.taskGroups.reevaluate(ref);
-		await reevaluateExternalCalls(this.#options.db, ref);
 	}
 
 	async #stopCommand(
@@ -2232,370 +1252,6 @@ export class ChannelManager {
 		}
 	}
 
-	async #quotaCommand(
-		adapter: ChannelAdapter,
-		row: ChannelRow,
-		message: import("./model.ts").InboundMessage,
-		user: SessionUser,
-		target: ChannelTarget,
-		args: readonly string[],
-		m: BotMessages,
-	): Promise<void> {
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
-		if (!thread) {
-			await adapter.sendText(target, m.noSessionInChat);
-			return;
-		}
-		if (thread.session_id === null) {
-			// A draft has no session and so nothing that could run or wait.
-			await adapter.sendText(target, m.noRunningSession);
-			return;
-		}
-		if ((await sessionOwner(this.#options.db, thread.session_id)) !== user.userId) {
-			await adapter.sendText(target, m.noSessionInChat);
-			return;
-		}
-		const rootId = (await rootSessionIdOf(this.#options.db, thread.session_id)) ?? thread.session_id;
-		const root = await this.#options.db
-			.selectFrom("sessions")
-			.select(["id", "title", "quota_tokens", "budget_used_tokens", "state", "waiting_kind"])
-			.where("id", "=", rootId)
-			.executeTakeFirst();
-		if (!root) {
-			await adapter.sendText(target, m.noSessionInChat);
-			return;
-		}
-		const sub = args[0]?.toLowerCase();
-		if (sub === "add") {
-			const tokens = Number(args[1]);
-			if (!Number.isSafeInteger(tokens) || tokens <= 0) {
-				await adapter.sendText(target, m.quotaAddUsage);
-				return;
-			}
-			try {
-				await decideQuota(this.#options.audit, user, this.#options.runtime, {
-					rootId,
-					decision: "approve",
-					tokens,
-					via: { channel: row.name, platform: adapter.platform, threadId: thread.id },
-					...(this.#scheduler ? { scheduler: this.#scheduler } : {}),
-				});
-				await adapter.sendText(target, m.quotaAdded(tokens));
-			} catch (err) {
-				await adapter.sendText(target, errorText(err));
-			}
-			return;
-		}
-		if (sub === "stop") {
-			try {
-				await decideQuota(this.#options.audit, user, this.#options.runtime, {
-					rootId,
-					decision: "deny",
-					via: { channel: row.name, platform: adapter.platform, threadId: thread.id },
-					...(this.#scheduler ? { scheduler: this.#scheduler } : {}),
-				});
-				await adapter.sendText(target, m.quotaEnded);
-			} catch (err) {
-				await adapter.sendText(target, errorText(err));
-			}
-			return;
-		}
-		if (root.quota_tokens === null) {
-			await adapter.sendText(target, m.noQuota);
-			return;
-		}
-		const status = quotaStatus(Number(root.quota_tokens), Number(root.budget_used_tokens));
-		await adapter.sendText(
-			target,
-			status.kind === "exhausted"
-				? m.quotaUsedUp(status.over, status.used)
-				: m.quotaRemaining(status.used, status.remaining),
-		);
-	}
-
-	async #decideFromCommand(
-		adapter: ChannelAdapter,
-		row: ChannelRow,
-		message: import("./model.ts").InboundMessage,
-		user: SessionUser,
-		target: ChannelTarget,
-		command: { name: string; args: string[] },
-		m: BotMessages,
-	): Promise<void> {
-		const decision = command.name === "approve" ? "approved" : "rejected";
-		// `/approve` never decides a signature wait: only rejecting one is a decision the chat may make.
-		const authorizations = command.name === "reject";
-		const explicit = command.args[0];
-		let id: string | undefined;
-		let reason = "";
-		if (explicit !== undefined && (await this.#waitingApprovalKind(user, explicit, { authorizations })) !== undefined) {
-			id = explicit;
-			reason = command.name === "reject" ? command.args.slice(1).join(" ").trim().slice(0, 1000) : "";
-		} else if (explicit !== undefined && command.name === "reject") {
-			// `/reject <reason…>` without an id: a reason's first word is not a request id. If exactly one
-			// request waits in this chat, every argument is the reason.
-			const waiting = await this.#waitingApprovalsInChat(row, user, target, { authorizations });
-			if (waiting.length === 1) {
-				id = waiting[0]?.id;
-				reason = command.args.join(" ").trim().slice(0, 1000);
-			} else {
-				await adapter.sendText(target, m.decideUsage(command.name, true));
-				return;
-			}
-		} else if (command.args.length > 0) {
-			await adapter.sendText(target, m.noWaitingApproval);
-			return;
-		} else {
-			const waiting = await this.#waitingApprovalsInChat(row, user, target, { authorizations });
-			if (waiting.length !== 1) {
-				await adapter.sendText(target, m.decideUsage(command.name, command.name === "reject"));
-				return;
-			}
-			id = waiting[0]?.id;
-		}
-		if (id === undefined) {
-			await adapter.sendText(target, m.decideUsage(command.name, command.name === "reject"));
-			return;
-		}
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
-		const result = await this.#decideApproval(user, id, decision, reason || undefined);
-		if (!result) {
-			await adapter.sendText(target, m.noWaitingApproval);
-			return;
-		}
-		await this.#auditChannelApproval(user, result.kind, id, decision, row.name, adapter.platform, thread?.id);
-		await this.#editDecided(result.key, decision, user.username, reason || undefined);
-		await this.#sendResult(
-			adapter,
-			target,
-			decision === "approved" ? m.approvedResult(user.username) : m.rejectedResult(user.username, reason || null),
-		);
-	}
-
-	/**
-	 * The wait a command may decide: a user's, still waiting, past Auto Review and with a rule chain. With
-	 * `authorizations`, a signature wait of the user's task or task group is a valid target for a rejection.
-	 */
-	async #waitingApprovalKind(
-		user: SessionUser,
-		id: string,
-		options: { authorizations: boolean },
-	): Promise<WaitingKind | undefined> {
-		const task = await this.#options.cluster.getTask(id);
-		if (task && task.onBehalfOfUserId === user.userId) {
-			if (
-				task.state === "awaiting_approval" &&
-				task.handlerType === "user" &&
-				task.phase !== "reviewing" &&
-				task.ruleChain
-			) {
-				return "task";
-			}
-			if (options.authorizations && task.state === "awaiting_authorization") return "authorization_task";
-		}
-		const group = await this.#options.taskGroups.get(id);
-		if (group && group.onBehalfOfUserId === user.userId) {
-			if (
-				group.state === "awaiting_approval" &&
-				group.handlerType === "user" &&
-				group.phase !== "reviewing" &&
-				group.ruleChain
-			) {
-				return "task_group";
-			}
-			// A group with running members keeps its own state `running` while other members still wait.
-			if (
-				options.authorizations &&
-				(group.state === "awaiting_authorization" ||
-					group.tasks.some((member) => member.state === "awaiting_authorization"))
-			) {
-				return "authorization_task_group";
-			}
-		}
-		const call = await getExternalCall(this.#options.db, id);
-		if (
-			call &&
-			call.on_behalf_of_user_id === user.userId &&
-			call.state === "awaiting_approval" &&
-			call.handler_type === "user" &&
-			approvalPhaseOf(call.state, call.handler_type, call.approval) === "awaiting_user" &&
-			call.rule_chain
-		) {
-			return "external_call";
-		}
-		// A terminal rule approval belongs to the terminal's user, like every other approval to its owner.
-		const pty = this.#options.terminals?.pendingApprovalOf(id);
-		if (pty && pty.terminal.userId === user.userId) return "pty";
-		return undefined;
-	}
-
-	/** Waiting requests whose card is tracked for this chat: `/approve` and `/reject` without an id use them. */
-	async #waitingApprovalsInChat(
-		row: ChannelRow,
-		user: SessionUser,
-		target: ChannelTarget,
-		options: { authorizations: boolean },
-	): Promise<{ id: string; kind: WaitingKind }[]> {
-		const waiting: { id: string; kind: WaitingKind }[] = [];
-		for (const [key, tracked] of this.#tracked) {
-			if (tracked.adapterName !== row.name) continue;
-			if (tracked.target.chatId !== target.chatId) continue;
-			if ((tracked.target.topicId ?? null) !== (target.topicId ?? null)) continue;
-			if (key.startsWith("quota:")) continue;
-			const [kind, id] = key.split(":");
-			if (!id || (kind !== "task" && kind !== "task_group" && kind !== "external_call" && kind !== "pty")) continue;
-			if (waiting.some((entry) => entry.id === id)) continue;
-			const actual = await this.#waitingApprovalKind(user, id, options);
-			if (actual !== undefined) waiting.push({ id, kind: actual });
-		}
-		return waiting;
-	}
-
-	/** The result line after a decision, rendered natively for the adapter (never Markdown converted). */
-	async #sendResult(adapter: ChannelAdapter, target: ChannelTarget, line: string): Promise<void> {
-		await adapter.sendText(target, renderCardLine(line, this.#formatOf(adapter)), this.#plainOption(adapter));
-	}
-
-	async #decideApproval(
-		user: SessionUser,
-		id: string,
-		decision: "approved" | "rejected",
-		reason?: string,
-		expectedKind?: WaitingKind,
-	): Promise<{ kind: WaitingKind; key: string } | undefined> {
-		// An authorization wait can only be rejected; `/approve` and an approve button never target one.
-		const kind = await this.#waitingApprovalKind(user, id, { authorizations: decision === "rejected" });
-		if (!kind || (expectedKind !== undefined && expectedKind !== kind)) return undefined;
-		const by = { type: "user" as const, id: user.userId, onBehalfOfUserId: user.userId };
-		if (kind === "authorization_task") {
-			// The same server function as POST /tasks/{id}/authorization/reject.
-			const ok = await this.#options.cluster.rejectAuthorization(id, reason ?? "", by);
-			if (!ok) return undefined;
-			return { kind, key: approvalKey("task", id) };
-		}
-		if (kind === "authorization_task_group") {
-			// The same server function as POST /task-groups/{id}/authorization/reject.
-			const ok = await this.#options.taskGroups.rejectAuthorization(id, reason ?? "", by);
-			if (!ok) return undefined;
-			return { kind, key: approvalKey("task_group", id) };
-		}
-		if (kind === "pty") {
-			const found = this.#options.terminals?.pendingApprovalOf(id);
-			if (!found) return undefined;
-			try {
-				await this.#options.terminals?.decideApproval(found.terminal, user, {
-					decision: decision === "approved" ? "approve" : "reject",
-					...(reason ? { reason } : {}),
-				});
-			} catch {
-				return undefined;
-			}
-			return { kind, key: approvalKey("pty", id) };
-		}
-		const record = {
-			decision,
-			by,
-			at: new Date().toISOString(),
-			...(reason ? { reason } : {}),
-		};
-		if (kind === "task") {
-			const ok = await this.#options.cluster.decide(id, record, { handlerType: "user" });
-			if (!ok) return undefined;
-			return { kind, key: approvalKey("task", id) };
-		}
-		if (kind === "task_group") {
-			const ok = await this.#options.taskGroups.decide(id, record, { handlerType: "user" });
-			if (!ok) return undefined;
-			return { kind, key: approvalKey("task_group", id) };
-		}
-		const ok = await decideExternalCall(this.#options.db, id, record, reason, { handlerType: "user" });
-		if (!ok) return undefined;
-		return { kind, key: approvalKey("external_call", id) };
-	}
-
-	async #auditChannelApproval(
-		user: SessionUser,
-		kind: WaitingKind,
-		id: string,
-		decision: string,
-		channel: string,
-		platform: string,
-		threadId: string | undefined,
-	): Promise<void> {
-		await this.#options.audit.record({
-			actor: userActor(user),
-			action: "channel.approval",
-			target: { type: "approval", id },
-			detail: {
-				channel,
-				via: platform,
-				...(threadId ? { thread_id: threadId } : {}),
-				approval_kind: auditKindOf(kind),
-				decision,
-			},
-		});
-		// An external call's decision is the call's own event too, like the WebUI route's (doc/design/extensions.md).
-		if (kind === "external_call") {
-			// The decided row keeps its extension, tool and approval record; only its arguments are cleared.
-			const row = await getExternalCall(this.#options.db, id);
-			if (row) {
-				await this.#options.audit.record(
-					externalCallApprovalAudit(
-						userActor(user),
-						row,
-						decision === "approved" ? "approve" : "reject",
-						externalCallApproval(row)?.decision?.reason,
-						{ channel, platform, ...(threadId ? { threadId } : {}) },
-					),
-				);
-			}
-		}
-	}
-
-	async #editDecided(
-		key: string,
-		decision: "approved" | "rejected",
-		by: string,
-		reason: string | undefined,
-		pressed?: { adapterName: string; target: ChannelTarget; messageId: string; locale: UserSettingsLocale },
-	): Promise<void> {
-		if (this.#settling.has(key)) return;
-		const tracked = this.#tracked.get(key);
-		if (tracked) {
-			this.#settling.add(key);
-			try {
-				this.#tracked.delete(key);
-				const m = messagesFor(tracked.locale);
-				const ending = decision === "approved" ? m.approvedResult(by) : m.rejectedResult(by, reason ?? null);
-				await this.#replaceMessage(
-					tracked.adapterName,
-					tracked.target,
-					tracked.messageId,
-					tracked.card,
-					tracked.suffix,
-					ending,
-					tracked.locale,
-				);
-			} finally {
-				this.#settling.delete(key);
-			}
-			return;
-		}
-		// The tracked entry may have been evicted; the pressed message itself is still worth clearing.
-		if (!pressed) return;
-		const m = messagesFor(pressed.locale);
-		const ending = decision === "approved" ? m.approvedResult(by) : m.rejectedResult(by, reason ?? null);
-		await this.#replaceMessage(
-			pressed.adapterName,
-			pressed.target,
-			pressed.messageId,
-			null,
-			null,
-			ending,
-			pressed.locale,
-		);
-	}
-
 	// ---- button presses ----
 
 	async #onButton(row: ChannelRow, press: import("./model.ts").ButtonPress): Promise<void> {
@@ -2622,58 +1278,31 @@ export class ChannelManager {
 			return;
 		}
 		if (press.data.startsWith("model:")) {
-			await this.#pressModel(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressModel(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("modelp:")) {
-			await this.#pressModelPage(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressModelPage(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("think:")) {
-			await this.#pressThink(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressThink(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("rules:")) {
-			await this.#pressRules(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressRules(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("ext:")) {
-			await this.#pressExtension(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressExtension(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("extp:")) {
-			await this.#pressExtensionPage(row, press, user, adapter, target, press.data, m);
+			await this.#sessionSettings.pressExtensionPage(row, press, user, adapter, target, press.data, m);
 			return;
 		}
 		if (press.data.startsWith("ap:")) {
-			const [, kind, id, action] = press.data.split(":");
-			if (!kind || !id || !action) return;
-			const approvalKind =
-				kind === "t"
-					? "task"
-					: kind === "g"
-						? "task_group"
-						: kind === "e"
-							? "external_call"
-							: kind === "p"
-								? "pty"
-								: undefined;
-			if (!approvalKind || (action !== "a" && action !== "r")) return;
-			const decision = action === "a" ? "approved" : "rejected";
-			const thread = await channelThread(this.#options.db, row.id, adapter.platform, press.chatId, press.topicId);
-			const result = await this.#decideApproval(user, id, decision);
-			if (!result) {
-				await adapter.sendText(target, m.approvalNoLongerWaiting);
-				return;
-			}
-			await this.#auditChannelApproval(user, result.kind, id, decision, row.name, adapter.platform, thread?.id);
-			// Delete the card (or edit it if the platform cannot delete), never leaving a stale approval.
-			await this.#editDecided(result.key, decision, user.username, undefined, {
-				adapterName: row.name,
-				target,
-				messageId: press.messageId,
-				locale,
-			});
+			await this.#approvals.pressDecision(row, press, user, adapter, target, locale, m);
 		}
 	}
 
@@ -3402,7 +2031,7 @@ export class ChannelManager {
 		});
 	}
 
-	// ---- approvals and quota waits in chat ----
+	// ---- runtime notifications ----
 
 	async #stateChanged(sessionId: string): Promise<void> {
 		try {
@@ -3410,14 +2039,7 @@ export class ChannelManager {
 		} catch (err) {
 			console.error(`channels: marking session ${sessionId} read failed:`, err);
 		}
-		const rootId = (await rootSessionIdOf(this.#options.db, sessionId)) ?? sessionId;
-		try {
-			// A state change during a sync is a hint that the waits changed again: the reconciler runs the sync
-			// once more after the current pass, so the last pass reads data newer than the last request.
-			await this.#waitSyncs.run(rootId, () => this.#syncRootWaits(rootId));
-		} catch (err) {
-			console.error(`channels: syncing waits of root ${rootId} failed:`, err);
-		}
+		await this.#approvals.refreshWaits(sessionId);
 	}
 
 	/**
@@ -3434,858 +2056,7 @@ export class ChannelManager {
 			await this.#stateChanged(session.id);
 			return;
 		}
-		// Do not wait behind a slow full sweep: an orphan's card must settle as soon as its row does.
-		await this.#settleTrackedMessages();
-		await this.#orphanSyncs.run("orphans", () => this.#syncOrphanWaits());
-	}
-
-	/** Starts one full wait sweep in the background, coalescing changes that arrive while it runs. */
-	#queueSync(): void {
-		void this.#fullSyncs
-			.run("all", () => this.#syncAllWaits())
-			.catch((err: unknown) => {
-				console.error("channels: syncing waiting approvals failed:", err);
-			});
-	}
-
-	async #syncAllWaits(): Promise<void> {
-		if (this.#stopped) return;
-		await this.#settleTrackedMessages();
-		const rows = await this.#options.db
-			.selectFrom("sessions")
-			.select("root_session_id")
-			.where("state", "=", "awaiting")
-			.groupBy("root_session_id")
-			.execute();
-		for (const row of rows) {
-			try {
-				await this.#waitSyncs.run(row.root_session_id, () => this.#syncRootWaits(row.root_session_id));
-			} catch (err) {
-				console.error(`channels: syncing waits of root ${row.root_session_id} failed:`, err);
-			}
-		}
-		await this.#orphanSyncs.run("orphans", () => this.#syncOrphanWaits());
-	}
-
-	async #syncRootWaits(rootId: string): Promise<void> {
-		await this.#settleTrackedMessages(rootId);
-		const owner = await sessionOwner(this.#options.db, rootId);
-		if (!owner) return;
-		const route = await this.#routeForSession(rootId);
-		// Pushed texts follow the account they are routed to when the user has no saved locale.
-		const locale = botLocale(await this.#userLocale(owner), route?.account.language_code);
-		const m = messagesFor(locale);
-		// A task that belongs to a task group is authorized through the group, so only the group's card is sent.
-		const tasks = await this.#options.db
-			.selectFrom("tasks")
-			.select(["id", "state", "handler_type", "on_behalf_of_user_id", "approval"])
-			.where("root_session_id", "=", rootId)
-			.where("task_group_id", "is", null)
-			.where("state", "in", ["awaiting_approval", "awaiting_authorization"])
-			.execute();
-		for (const task of tasks) await this.#syncTaskWait(rootId, task, owner, route, locale, m);
-		// A partly dispatched group is `running`, so its signature wait is found through its waiting members.
-		const waitingGroupIds = await waitingAuthorizationGroupIds(this.#options.db, rootId);
-		const groups = await this.#options.db
-			.selectFrom("task_groups")
-			.select(["id", "state", "handler_type", "on_behalf_of_user_id", "approval"])
-			.where("root_session_id", "=", rootId)
-			.where((eb) =>
-				waitingGroupIds.length === 0
-					? eb("state", "in", ["awaiting_approval", "awaiting_authorization"])
-					: eb.or([
-							eb("state", "in", ["awaiting_approval", "awaiting_authorization"]),
-							eb("id", "in", waitingGroupIds),
-						]),
-			)
-			.execute();
-		for (const group of groups) await this.#syncGroupWait(rootId, group, owner, route, locale, m);
-		const calls = await this.#options.db
-			.selectFrom("external_calls")
-			.select(["id", "state", "handler_type", "on_behalf_of_user_id", "approval"])
-			.where("root_session_id", "=", rootId)
-			.where("state", "=", "awaiting_approval")
-			.execute();
-		for (const call of calls) await this.#syncCallWait(rootId, call, owner, route, locale, m);
-		const ptyWaiting = await this.#syncPtyWaits(rootId, owner, route, locale, m);
-		await this.#syncQuotaWait(rootId, owner, route, locale, m);
-		// A run waiting for the user shows no draft: drop any draft that a progress update created before the wait.
-		if (ptyWaiting || hasWait(tasks, groups, calls, owner, new Set(waitingGroupIds))) this.#dropDraft(rootId);
-	}
-
-	/**
-	 * Sends and settles the terminal rule approvals of one root session (doc/design/pty.md "Rules"): a
-	 * memory-only wait, found through the acting session and rendered from the same compact request every
-	 * other approval carries. Returns whether one is waiting.
-	 */
-	async #syncPtyWaits(
-		rootId: string,
-		owner: string,
-		route: Route | undefined,
-		locale: UserSettingsLocale,
-		m: BotMessages,
-	): Promise<boolean> {
-		const terminals = this.#options.terminals;
-		if (!terminals) return false;
-		const waiting = terminals.pendingApprovals();
-		if (waiting.length === 0) return false;
-		const sessions = await this.#options.db
-			.selectFrom("sessions")
-			.select("id")
-			.where((eb) => eb.or([eb("id", "=", rootId), eb("root_session_id", "=", rootId)]))
-			.execute();
-		const ids = new Set(sessions.map((row) => row.id));
-		let any = false;
-		for (const { terminal, approval } of waiting) {
-			if (!ids.has(approval.sessionId) || terminal.userId !== owner) continue;
-			any = true;
-			const key = approvalKey("pty", terminal.id);
-			if (!route || this.#tracked.has(key)) continue;
-			const request = await approvalRequestForPty(this.#options.db, terminal, approval);
-			const card = m.approvalCard(request, {
-				withButtons: route.adapter.capabilities.buttons,
-				withSource: route.notification === true,
-			});
-			const buttons = route.adapter.capabilities.buttons
-				? [
-						[
-							{ text: m.approveButton, data: `ap:p:${terminal.id}:a` },
-							{ text: m.rejectButton, data: `ap:p:${terminal.id}:r` },
-						],
-					]
-				: [];
-			await this.#sendTracked(key, rootId, route, card, buttons, locale, true);
-		}
-		return any;
-	}
-
-	async #syncTaskWait(
-		rootId: string,
-		task: {
-			id: string;
-			state: string;
-			handler_type: string | null;
-			on_behalf_of_user_id: string;
-			approval: string | null;
-		},
-		owner: string,
-		route: Route | undefined,
-		locale: UserSettingsLocale,
-		m: BotMessages,
-	): Promise<void> {
-		if (task.on_behalf_of_user_id !== owner) return;
-		const key = approvalKey("task", task.id);
-		if (task.state === "awaiting_authorization") {
-			// The approval card of the same task is settled first; the signature card follows it.
-			const tracked = this.#tracked.get(key);
-			if (tracked?.kind === "approval") return;
-			const view = await this.#options.cluster.getTask(task.id);
-			if (!view) return;
-			const options = signatureCardOptions([view.authorization]);
-			if (!options) return;
-			const request = await approvalRequestForTask(this.#options.db, view);
-			const link = this.#webUrl(`/approvals/tasks/${task.id}`);
-			const card = m.signatureCard(request, link, {
-				...options,
-				withButtons: route?.adapter.capabilities.buttons === true,
-				withSource: route?.notification === true,
-			});
-			if (tracked) {
-				// A sync pass may write new options while the wait goes on: show the current ones.
-				await this.#refreshSignatureCard(tracked, card, [task.id]);
-				return;
-			}
-			if (!route) return;
-			const buttons = route.adapter.capabilities.buttons ? [[{ text: m.rejectButton, data: `ap:t:${task.id}:r` }]] : [];
-			await this.#sendTracked(key, rootId, route, card, buttons, locale, true, "signature", [task.id]);
-			return;
-		}
-		if (task.handler_type !== "user") return;
-		if (approvalPhaseOf(task.state, task.handler_type, task.approval) === "reviewing") return;
-		if (!route || this.#tracked.has(key)) return;
-		const view = await this.#options.cluster.getTask(task.id);
-		if (!view) return;
-		const request = await approvalRequestForTask(this.#options.db, view);
-		const card = m.approvalCard(request, {
-			withButtons: route.adapter.capabilities.buttons,
-			withSource: route.notification === true,
-		});
-		const buttons = route.adapter.capabilities.buttons
-			? [
-					[
-						{ text: m.approveButton, data: `ap:t:${task.id}:a` },
-						{ text: m.rejectButton, data: `ap:t:${task.id}:r` },
-					],
-				]
-			: [];
-		await this.#sendTracked(key, rootId, route, card, buttons, locale, true);
-	}
-
-	async #syncGroupWait(
-		rootId: string,
-		group: {
-			id: string;
-			state: string;
-			handler_type: string | null;
-			on_behalf_of_user_id: string;
-			approval: string | null;
-		},
-		owner: string,
-		route: Route | undefined,
-		locale: UserSettingsLocale,
-		m: BotMessages,
-	): Promise<void> {
-		if (group.on_behalf_of_user_id !== owner) return;
-		const key = approvalKey("task_group", group.id);
-		// A group whose members are partly running keeps the state `running`; it still waits when one member
-		// is in `awaiting_authorization` (doc/design/execution.md "Task groups").
-		if (group.state === "awaiting_authorization" || group.state === "running") {
-			const tracked = this.#tracked.get(key);
-			if (tracked?.kind === "approval") return;
-			const view = await this.#options.taskGroups.get(group.id);
-			if (!view) return;
-			const waiting = view.tasks.filter((member) => member.state === "awaiting_authorization");
-			const options = signatureCardOptions(waiting.map((member) => member.authorization));
-			if (!options) return;
-			const request = await approvalRequestForTaskGroup(this.#options.db, view);
-			const link = this.#webUrl(`/approvals/task-groups/${group.id}`);
-			const card = m.signatureCard(request, link, {
-				...options,
-				withButtons: route?.adapter.capabilities.buttons === true,
-				withSource: route?.notification === true,
-			});
-			if (tracked) {
-				// A sync pass may write new shared options while the wait goes on: show the current ones.
-				await this.#refreshSignatureCard(
-					tracked,
-					card,
-					waiting.map((member) => member.id),
-				);
-				return;
-			}
-			if (!route) return;
-			const buttons = route.adapter.capabilities.buttons
-				? [[{ text: m.rejectButton, data: `ap:g:${group.id}:r` }]]
-				: [];
-			await this.#sendTracked(
-				key,
-				rootId,
-				route,
-				card,
-				buttons,
-				locale,
-				true,
-				"signature",
-				waiting.map((member) => member.id),
-			);
-			return;
-		}
-		if (group.handler_type !== "user") return;
-		if (approvalPhaseOf(group.state, group.handler_type, group.approval) === "reviewing") return;
-		if (!route || this.#tracked.has(key)) return;
-		const view = await this.#options.taskGroups.get(group.id);
-		if (!view) return;
-		const request = await approvalRequestForTaskGroup(this.#options.db, view);
-		const card = m.approvalCard(request, {
-			withButtons: route.adapter.capabilities.buttons,
-			withSource: route.notification === true,
-		});
-		const buttons = route.adapter.capabilities.buttons
-			? [
-					[
-						{ text: m.approveButton, data: `ap:g:${group.id}:a` },
-						{ text: m.rejectButton, data: `ap:g:${group.id}:r` },
-					],
-				]
-			: [];
-		await this.#sendTracked(key, rootId, route, card, buttons, locale, true);
-	}
-
-	async #syncCallWait(
-		rootId: string,
-		call: {
-			id: string;
-			state: string;
-			handler_type: string | null;
-			on_behalf_of_user_id: string;
-			approval: string | null;
-		},
-		owner: string,
-		route: Route | undefined,
-		locale: UserSettingsLocale,
-		m: BotMessages,
-	): Promise<void> {
-		if (call.on_behalf_of_user_id !== owner || call.handler_type !== "user") return;
-		if (approvalPhaseOf(call.state, call.handler_type, call.approval) === "reviewing") return;
-		const key = approvalKey("external_call", call.id);
-		if (!route || this.#tracked.has(key)) return;
-		const row = await getExternalCall(this.#options.db, call.id);
-		if (!row) return;
-		const view = (await externalCallViews(this.#options.db, [row]))[0];
-		if (!view) return;
-		const request = await approvalRequestForExternalCall(this.#options.db, view);
-		const card = m.approvalCard(request, {
-			withButtons: route.adapter.capabilities.buttons,
-			withSource: route.notification === true,
-		});
-		const buttons = route.adapter.capabilities.buttons
-			? [
-					[
-						{ text: m.approveButton, data: `ap:e:${call.id}:a` },
-						{ text: m.rejectButton, data: `ap:e:${call.id}:r` },
-					],
-				]
-			: [];
-		await this.#sendTracked(key, rootId, route, card, buttons, locale, true);
-	}
-
-	/**
-	 * Sends the waiting requests that have no root session (an API token's task, a user's direct task, an
-	 * extension called outside a session) where their owner is notified (doc/design/channels.md "Approvals").
-	 * They are tracked under the same `kind:id` keys and settled with the session-held cards.
-	 */
-	async #syncOrphanWaits(): Promise<void> {
-		if (this.#stopped) return;
-		const routes = new Map<string, Promise<Route | undefined>>();
-		const routeFor = (owner: string): Promise<Route | undefined> => {
-			let route = routes.get(owner);
-			if (!route) {
-				route = this.#routeForOwner(owner);
-				routes.set(owner, route);
-			}
-			return route;
-		};
-		const context = async (owner: string) => {
-			const route = await routeFor(owner);
-			if (!route) return undefined;
-			const locale = botLocale(await this.#userLocale(owner), route.account.language_code);
-			return { route, locale, m: messagesFor(locale) };
-		};
-		const tasks = await this.#options.db
-			.selectFrom("tasks")
-			.select(["id", "state", "handler_type", "on_behalf_of_user_id", "approval"])
-			.where("root_session_id", "is", null)
-			.where("task_group_id", "is", null)
-			.where("state", "in", ["awaiting_approval", "awaiting_authorization"])
-			.execute();
-		for (const task of tasks) {
-			const key = approvalKey("task", task.id);
-			const signature = task.state === "awaiting_authorization";
-			const tracked = this.#tracked.get(key);
-			// An approval card is settled before its signature card follows; an approval card never changes.
-			if (tracked?.kind === "approval") continue;
-			if (!signature) {
-				if (tracked) continue;
-				if (task.handler_type !== "user") continue;
-				if (approvalPhaseOf(task.state, task.handler_type, task.approval) === "reviewing") continue;
-			}
-			const view = await this.#options.cluster.getTask(task.id);
-			if (!view) continue;
-			const options = signature ? signatureCardOptions([view.authorization]) : null;
-			if (signature && !options) continue;
-			const sent = await context(task.on_behalf_of_user_id);
-			if (!sent) continue;
-			const request = await approvalRequestForTask(this.#options.db, view);
-			const card = options
-				? sent.m.signatureCard(request, this.#webUrl(`/approvals/tasks/${task.id}`), {
-						...options,
-						withButtons: sent.route.adapter.capabilities.buttons,
-						withSource: sent.route.notification === true,
-					})
-				: sent.m.approvalCard(request, {
-						withButtons: sent.route.adapter.capabilities.buttons,
-						withSource: sent.route.notification === true,
-					});
-			if (tracked) {
-				// A sync pass changed the options of a waiting task without a session: edit its card.
-				await this.#refreshSignatureCard(tracked, card, [task.id]);
-				continue;
-			}
-			const buttons = signature
-				? sent.route.adapter.capabilities.buttons
-					? [[{ text: sent.m.rejectButton, data: `ap:t:${task.id}:r` }]]
-					: []
-				: sent.route.adapter.capabilities.buttons
-					? [
-							[
-								{ text: sent.m.approveButton, data: `ap:t:${task.id}:a` },
-								{ text: sent.m.rejectButton, data: `ap:t:${task.id}:r` },
-							],
-						]
-					: [];
-			await this.#sendTracked(
-				key,
-				null,
-				sent.route,
-				card,
-				buttons,
-				sent.locale,
-				true,
-				signature ? "signature" : "approval",
-				signature ? [task.id] : [],
-			);
-		}
-		const waitingGroupIds = await waitingAuthorizationGroupIds(this.#options.db, null);
-		const groups = await this.#options.db
-			.selectFrom("task_groups")
-			.select(["id", "state", "handler_type", "on_behalf_of_user_id", "approval"])
-			.where("root_session_id", "is", null)
-			.where((eb) =>
-				waitingGroupIds.length === 0
-					? eb("state", "in", ["awaiting_approval", "awaiting_authorization"])
-					: eb.or([
-							eb("state", "in", ["awaiting_approval", "awaiting_authorization"]),
-							eb("id", "in", waitingGroupIds),
-						]),
-			)
-			.execute();
-		for (const group of groups) {
-			const key = approvalKey("task_group", group.id);
-			const view = await this.#options.taskGroups.get(group.id);
-			if (!view) continue;
-			// A partly dispatched group is `running` while a member still waits for a signature.
-			const waiting = view.tasks.filter((member) => member.state === "awaiting_authorization");
-			const signature = group.state === "awaiting_authorization" || waiting.length > 0;
-			const tracked = this.#tracked.get(key);
-			if (tracked?.kind === "approval") continue;
-			if (!signature) {
-				if (tracked) continue;
-				if (group.handler_type !== "user") continue;
-				if (approvalPhaseOf(group.state, group.handler_type, group.approval) === "reviewing") continue;
-			}
-			const options = signature ? signatureCardOptions(waiting.map((member) => member.authorization)) : null;
-			if (signature && !options) continue;
-			const sent = await context(group.on_behalf_of_user_id);
-			if (!sent) continue;
-			const request = await approvalRequestForTaskGroup(this.#options.db, view);
-			const card = options
-				? sent.m.signatureCard(request, this.#webUrl(`/approvals/task-groups/${group.id}`), {
-						...options,
-						withButtons: sent.route.adapter.capabilities.buttons,
-						withSource: sent.route.notification === true,
-					})
-				: sent.m.approvalCard(request, {
-						withButtons: sent.route.adapter.capabilities.buttons,
-						withSource: sent.route.notification === true,
-					});
-			if (tracked) {
-				// A sync pass changed the shared options of a group without a session: edit its card.
-				await this.#refreshSignatureCard(
-					tracked,
-					card,
-					waiting.map((member) => member.id),
-				);
-				continue;
-			}
-			const buttons = signature
-				? sent.route.adapter.capabilities.buttons
-					? [[{ text: sent.m.rejectButton, data: `ap:g:${group.id}:r` }]]
-					: []
-				: sent.route.adapter.capabilities.buttons
-					? [
-							[
-								{ text: sent.m.approveButton, data: `ap:g:${group.id}:a` },
-								{ text: sent.m.rejectButton, data: `ap:g:${group.id}:r` },
-							],
-						]
-					: [];
-			await this.#sendTracked(
-				key,
-				null,
-				sent.route,
-				card,
-				buttons,
-				sent.locale,
-				true,
-				signature ? "signature" : "approval",
-				waiting.map((member) => member.id),
-			);
-		}
-		const callRows = await this.#options.db
-			.selectFrom("external_calls")
-			.selectAll()
-			.where("root_session_id", "is", null)
-			.where("state", "=", "awaiting_approval")
-			.where("handler_type", "=", "user")
-			.execute();
-		for (const view of await externalCallViews(this.#options.db, callRows)) {
-			const key = approvalKey("external_call", view.id);
-			if (this.#tracked.has(key) || view.phase === "reviewing") continue;
-			const sent = await context(view.onBehalfOfUserId);
-			if (!sent) continue;
-			const request = await approvalRequestForExternalCall(this.#options.db, view);
-			const card = sent.m.approvalCard(request, {
-				withButtons: sent.route.adapter.capabilities.buttons,
-				withSource: sent.route.notification === true,
-			});
-			const buttons = sent.route.adapter.capabilities.buttons
-				? [
-						[
-							{ text: sent.m.approveButton, data: `ap:e:${view.id}:a` },
-							{ text: sent.m.rejectButton, data: `ap:e:${view.id}:r` },
-						],
-					]
-				: [];
-			await this.#sendTracked(key, null, sent.route, card, buttons, sent.locale, true);
-		}
-	}
-
-	async #syncQuotaWait(
-		rootId: string,
-		owner: string,
-		route: Route | undefined,
-		locale: UserSettingsLocale,
-		m: BotMessages,
-	): Promise<void> {
-		const key = `quota:${rootId}`;
-		const root = await this.#options.db
-			.selectFrom("sessions")
-			.select(["id", "title", "quota_tokens", "budget_used_tokens", "owner_user_id"])
-			.where("id", "=", rootId)
-			.executeTakeFirst();
-		if (!root || root.owner_user_id !== owner) return;
-		const paused = await this.#options.db
-			.selectFrom("sessions")
-			.select("id")
-			.where("waiting_level_id", "=", rootId)
-			.where("waiting_kind", "=", "quota")
-			.where("state", "=", "awaiting")
-			.limit(1)
-			.executeTakeFirst();
-		if (!paused) return;
-		if (!route || this.#tracked.has(key)) return;
-		const card = m.quotaCard(
-			clip(displaySessionTitle(root.title, m), 80),
-			quotaStatus(root.quota_tokens === null ? null : Number(root.quota_tokens), Number(root.budget_used_tokens)),
-		);
-		await this.#sendTracked(key, rootId, route, card, [], locale);
-	}
-
-	#formatOf(adapter: ChannelAdapter): CardFormat {
-		return adapter.capabilities.markdown ? "markdown" : "plain";
-	}
-
-	/** A plain surface's card text has already been rendered as plain; do not run it through Markdown. */
-	#plainOption(adapter: ChannelAdapter): { plain: true } | undefined {
-		return adapter.capabilities.markdown ? undefined : { plain: true };
-	}
-
-	/**
-	 * Edits a tracked signature card whose options changed (a sync pass wrote new options: a window closed,
-	 * a payload was refreshed, a member left the group's wait), keeping the message, its buttons and its suffix.
-	 */
-	async #refreshSignatureCard(tracked: TrackedMessage, card: ChatCard, members: readonly string[]): Promise<void> {
-		// Every task that waited while the card was up decides its ending, also when the text stays the same.
-		tracked.members = [...new Set([...tracked.members, ...members])];
-		if (this.#settling.has(tracked.key) || JSON.stringify(tracked.card) === JSON.stringify(card)) return;
-		const adapter = this.#adapters.get(tracked.adapterName)?.adapter;
-		if (!adapter) return;
-		const m = messagesFor(tracked.locale);
-		const text = renderCard(card, m.card, this.#formatOf(adapter));
-		const body = tracked.suffix === "" ? text : `${text}\n\n${tracked.suffix}`;
-		try {
-			await adapter.editText(tracked.target, tracked.messageId, body, {
-				...(this.#plainOption(adapter) ?? {}),
-				buttons: tracked.buttons,
-			});
-			tracked.card = card;
-		} catch (err) {
-			console.error("channels: refreshing a signature card failed:", err);
-		}
-	}
-
-	async #sendTracked(
-		key: string,
-		rootId: string | null,
-		route: Route,
-		card: ChatCard,
-		buttons: readonly (readonly import("./model.ts").ChannelButton[])[],
-		locale: UserSettingsLocale,
-		waiting?: boolean,
-		kind: TrackedKind = "approval",
-		members: readonly string[] = [],
-	): Promise<void> {
-		// The run now waits for the user: its draft expires on its own and is not shown again until the run goes on.
-		if (waiting === true && rootId !== null) this.#dropDraft(rootId);
-		const m = messagesFor(locale);
-		const buttonsOn = route.adapter.capabilities.buttons;
-		const withSwitch =
-			rootId !== null && route.thread === undefined && buttonsOn
-				? [...buttons, [{ text: m.openSession, data: `switch:${rootId}` }]]
-				: buttons;
-		// The card is rendered natively for the surface: Markdown for Telegram, plain text for Satori.
-		const format = this.#formatOf(route.adapter);
-		const text = renderCard(card, m.card, format);
-		// A card already names the request; the session link is only for a notification without a thread and
-		// without buttons. A signature card carries its own WebUI link.
-		const link =
-			kind === "approval" && rootId !== null && route.thread === undefined && !buttonsOn
-				? this.#sessionLink(rootId)
-				: null;
-		const suffix = link === null ? "" : m.openSessionLink(link);
-		const body = suffix === "" ? text : `${text}\n\n${suffix}`;
-		let sent: SentMessage;
-		try {
-			sent = await route.adapter.sendText(route.target, body, {
-				buttons: withSwitch,
-				...(this.#plainOption(route.adapter) ?? {}),
-			});
-		} catch (err) {
-			console.error("channels: sending an approval message failed:", err);
-			return;
-		}
-		if (this.#tracked.size >= TRACKED_MESSAGES_LIMIT && !this.#tracked.has(key)) {
-			const oldest = this.#tracked.keys().next().value;
-			if (oldest !== undefined) this.#tracked.delete(oldest);
-		}
-		this.#tracked.set(key, {
-			key,
-			rootSessionId: rootId,
-			adapterName: route.adapterName,
-			target: route.target,
-			messageId: sent.messageId,
-			card,
-			buttons: withSwitch,
-			suffix,
-			locale,
-			kind,
-			members,
-		});
-		// A decision can land while the card is being sent, before its message id is known. Check once more
-		// after this tick so the card is not left behind until the fallback sweep.
-		setTimeout(() => {
-			if (!this.#stopped) {
-				void this.#settleTrackedMessages().catch((err: unknown) => {
-					console.error("channels: settling a just-sent wait message failed:", err);
-				});
-			}
-		}, 0).unref?.();
-	}
-
-	/**
-	 * Settles tracked messages whose wait is over, saying how it ended (doc/design/channels.md
-	 * "Approvals"): one root session's cards, or every card when `rootId` is undefined. A full sweep
-	 * reaches a decision made elsewhere even when the session's state did not change (or it has no
-	 * session). The key is claimed before the ending is read, so a decision made at the same moment (a
-	 * button, a command, `#editDecided`) cannot settle the same card too and post a second result.
-	 */
-	async #settleTrackedMessages(rootId?: string): Promise<void> {
-		if (rootId === undefined && this.#stopped) return;
-		for (const [key, tracked] of [...this.#tracked]) {
-			if (rootId !== undefined && tracked.rootSessionId !== rootId) continue;
-			if (this.#settling.has(key)) continue;
-			this.#settling.add(key);
-			try {
-				const ending = await this.#waitEnding(tracked, messagesFor(tracked.locale));
-				if (ending === undefined) continue;
-				this.#tracked.delete(key);
-				await this.#replaceMessage(
-					tracked.adapterName,
-					tracked.target,
-					tracked.messageId,
-					tracked.card,
-					tracked.suffix,
-					ending,
-					tracked.locale,
-				);
-			} finally {
-				this.#settling.delete(key);
-			}
-		}
-	}
-
-	/**
-	 * A decided wait message is removed (doc/design/channels.md "Approvals"). A platform that cannot delete
-	 * falls back to replacing only the card's hints with the one-line result, so the body stays; when it cannot
-	 * edit either, the result is sent as a new message.
-	 */
-	async #replaceMessage(
-		adapterName: string,
-		target: ChannelTarget,
-		messageId: string,
-		card: ChatCard | null,
-		suffix: string | null,
-		ending: string,
-		locale: UserSettingsLocale,
-	): Promise<void> {
-		const adapter = this.#adapters.get(adapterName)?.adapter;
-		if (!adapter) return;
-		const m = messagesFor(locale);
-		const format = this.#formatOf(adapter);
-		const plain = this.#plainOption(adapter);
-		try {
-			await adapter.deleteMessage(target, messageId);
-			return;
-		} catch (err) {
-			console.error("channels: deleting a decided wait message failed; editing it instead:", err);
-		}
-		const body =
-			card === null ? renderCardLine(ending, format) : renderCard({ ...card, hints: [ending] }, m.card, format);
-		const text = suffix === null || suffix === "" ? body : `${body}\n\n${suffix}`;
-		try {
-			await adapter.editText(target, messageId, text, plain);
-			return;
-		} catch (err) {
-			console.error("channels: editing a decided wait message failed; sending the result instead:", err);
-		}
-		try {
-			await adapter.sendText(target, renderCardLine(ending, format), plain);
-		} catch (err) {
-			console.error("channels: sending a decided wait result failed:", err);
-		}
-	}
-
-	/** `undefined` while the wait goes on; otherwise how it ended. */
-	async #waitEnding(tracked: TrackedMessage, m: BotMessages): Promise<string | undefined> {
-		const { key, kind: card } = tracked;
-		if (key.startsWith("quota:")) {
-			const rootId = key.slice("quota:".length);
-			const row = await this.#options.db
-				.selectFrom("sessions")
-				.select("state")
-				.where("id", "=", rootId)
-				.executeTakeFirst();
-			if (!row) return m.expiredResult;
-			if (row.state === "awaiting") {
-				const paused = await this.#options.db
-					.selectFrom("sessions")
-					.select("id")
-					.where("waiting_level_id", "=", rootId)
-					.where("waiting_kind", "=", "quota")
-					.where("state", "=", "awaiting")
-					.limit(1)
-					.executeTakeFirst();
-				return paused ? undefined : m.expiredResult;
-			}
-			return m.expiredResult;
-		}
-		const [kind, id] = key.split(":");
-		if (!kind || !id) return m.expiredResult;
-		if (kind === "task") {
-			const row = await this.#options.db
-				.selectFrom("tasks")
-				.select(["state", "approval", "error_code", "error_message", "authorization", "on_behalf_of_user_id"])
-				.where("id", "=", id)
-				.executeTakeFirst();
-			if (!row) return m.expiredResult;
-			if (card === "signature") {
-				if (row.state === "awaiting_authorization") return undefined;
-				return this.#authorizationEnding([row], m);
-			}
-			if (row.state === "awaiting_approval") return undefined;
-			return this.#decisionEnding(row.approval, m);
-		}
-		if (kind === "task_group") {
-			const row = await this.#options.db
-				.selectFrom("task_groups")
-				.select(["state", "approval"])
-				.where("id", "=", id)
-				.executeTakeFirst();
-			if (!row) return m.expiredResult;
-			if (card === "signature") {
-				// The group still waits while any member does, also one that only began waiting since.
-				const waiting = await this.#options.db
-					.selectFrom("tasks")
-					.select("id")
-					.where("task_group_id", "=", id)
-					.where("state", "=", "awaiting_authorization")
-					.limit(1)
-					.executeTakeFirst();
-				if (waiting) return undefined;
-				// Only the members that waited while the card was up decide how it ended.
-				const members =
-					tracked.members.length === 0
-						? []
-						: await this.#options.db
-								.selectFrom("tasks")
-								.select(["state", "error_code", "error_message", "authorization", "on_behalf_of_user_id"])
-								.where("task_group_id", "=", id)
-								.where("id", "in", tracked.members)
-								.execute();
-				return this.#authorizationEnding(members, m);
-			}
-			if (row.state === "awaiting_approval") return undefined;
-			return this.#decisionEnding(row.approval, m);
-		}
-		if (kind === "pty") {
-			const terminal = this.#options.terminals?.get(id);
-			if (!terminal) return m.expiredResult;
-			if (terminal.approval) return undefined;
-			const last = terminal.approvalDecision;
-			if (last?.by.type === "user" && last.by.id !== "system") {
-				const username = (await this.#username(last.by.id)) ?? last.by.id;
-				return last.decision === "approved"
-					? m.approvedResult(username)
-					: m.rejectedResult(username, last.reason ?? null);
-			}
-			return m.expiredResult;
-		}
-		const row = await getExternalCall(this.#options.db, id);
-		if (!row) return m.expiredResult;
-		if (row.state === "awaiting_approval") return undefined;
-		return this.#decisionEnding(row.approval, m);
-	}
-
-	/**
-	 * A decision names its decider: a user's decision reads their username, Auto Review reads its own name,
-	 * and every other way a wait ended (rules changed, the row was cancelled, the session stopped) is
-	 * "Expired".
-	 */
-	/**
-	 * How a signature wait ended, from the tasks it covered: the owner rejected it, it ran out of time, the
-	 * task was sent to its node, or nothing could authorize it.
-	 */
-	async #authorizationEnding(
-		rows: readonly {
-			state: string;
-			error_code: string | null;
-			error_message: string | null;
-			authorization: string | null;
-			on_behalf_of_user_id: string;
-		}[],
-		m: BotMessages,
-	): Promise<string> {
-		const rejected = rows.find((row) => row.error_code === AUTHORIZATION_DECLINED);
-		if (rejected) {
-			// Only the owner can reject a signature wait.
-			const owner = await this.#options.db
-				.selectFrom("users")
-				.select("username")
-				.where("id", "=", rejected.on_behalf_of_user_id)
-				.executeTakeFirst();
-			return m.rejectedResult(owner?.username ?? rejected.on_behalf_of_user_id, rejected.error_message);
-		}
-		if (rows.some((row) => parseTaskAuthorization(row.authorization)?.dispatchedPath != null)) {
-			return m.authorizedResult;
-		}
-		if (rows.length > 0 && rows.every((row) => row.error_code === "authorization_wait_expired")) {
-			return m.expiredResult;
-		}
-		const failed = rows.find((row) => row.error_message);
-		return failed?.error_message ? m.authorizationFailedResult(failed.error_message) : m.expiredResult;
-	}
-
-	async #decisionEnding(approvalJson: string | null, m: BotMessages): Promise<string> {
-		if (!approvalJson) return m.expiredResult;
-		try {
-			const record = JSON.parse(approvalJson) as {
-				decision?: { decision?: string; reason?: string; by?: { type?: string; id?: string } };
-			};
-			const decision = record.decision;
-			if (!decision?.decision || !decision.by) return m.expiredResult;
-			if (decision.by.type === "system" && decision.by.id === "auto-review" && decision.decision === "approved") {
-				return m.approvedResult(m.card.autoReview);
-			}
-			if (decision.by.type !== "user" || decision.by.id === undefined || decision.by.id === "system") {
-				return m.expiredResult;
-			}
-			const username = (await this.#username(decision.by.id)) ?? decision.by.id;
-			return decision.decision === "approved"
-				? m.approvedResult(username)
-				: m.rejectedResult(username, decision.reason ?? null);
-		} catch {
-			return m.expiredResult;
-		}
+		await this.#approvals.refreshOrphanWaits();
 	}
 
 	/** Re-reads a session's waiting approvals and quota waits (its state change, or a test setup). */
@@ -4295,7 +2066,7 @@ export class ChannelManager {
 
 	/** Re-reads every waiting approval, including those without a session (a test or manual sync). */
 	async refreshAllWaits(): Promise<void> {
-		await this.#fullSyncs.run("all", () => this.#syncAllWaits());
+		await this.#approvals.refreshAllWaits();
 	}
 
 	// ---- scheduled-run reports ----
@@ -4411,16 +2182,6 @@ export class ChannelManager {
 			username: user.username,
 			kind: user.kind,
 		};
-	}
-
-	/** The decider's username for a card's result line; a deleted user keeps the id the decision stored. */
-	async #username(userId: string): Promise<string | undefined> {
-		const user = await this.#options.db
-			.selectFrom("users")
-			.select("username")
-			.where("id", "=", userId)
-			.executeTakeFirst();
-		return user?.username;
 	}
 
 	/** A user's stored locale; null means their platform's language or English decides. */

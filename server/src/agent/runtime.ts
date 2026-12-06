@@ -28,6 +28,19 @@ import { ModelPresets } from "./model-presets.ts";
 import { CLIENT_IDENTITY, type ModelRef } from "./models.ts";
 import { externalCallReviewJob, groupReviewJob, ptyReviewJob, Reviewer, taskReviewJob } from "./review.ts";
 import type { AgentRuntimeOptions, RuntimeHost, SessionEvent, SessionInfo, SessionView } from "./runtime-core.ts";
+import {
+	type ChatHistoryMessage,
+	chatHistory,
+	entriesPage,
+	latestEntryId,
+	outlinePage,
+	type RunReportContent,
+	reviewHistory,
+	reviewToolCall,
+	runReport,
+	transcriptEntries,
+	watch,
+} from "./runtime-history.ts";
 import { HandlerWakes } from "./runtime-host/handler-wakes.ts";
 import { Inboxes } from "./runtime-host/inboxes.ts";
 import { NoticeActivity } from "./runtime-host/notice-activity.ts";
@@ -40,14 +53,11 @@ import { chargeCompaction, decideRootQuota, rememberProviderSession, waitForQuot
 import { decideAgentRequest, pendingAgentRequests, routeAwaiting } from "./runtime-requests.ts";
 import {
 	abort,
-	type ChatHistoryMessage,
 	type CreateSessionWithMessageInput,
-	chatHistory,
 	configure,
 	createScheduledSession,
 	createSession,
 	createSessionWithMessage,
-	entriesPage,
 	type ForkSessionInput,
 	findSessionByCreateRequestId,
 	forkSession,
@@ -55,17 +65,9 @@ import {
 	hasSubagents,
 	type InsertNowResult,
 	insertNow,
-	latestEntryId,
-	outlinePage,
-	type RunReportContent,
 	recoverInterruptions,
-	reviewHistory,
-	reviewToolCall,
-	runReport,
 	type SessionStopOptions,
 	sessionAt,
-	transcriptEntries,
-	watch,
 } from "./runtime-sessions.ts";
 import { endOrphanWaits, reconcileSessionStates, refreshState } from "./runtime-state.ts";
 import {
