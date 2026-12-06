@@ -42,6 +42,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Normalize the session exec alias before validating against the published schema. */
+export function normalizeExecArguments(args: unknown): unknown {
+	if (!isRecord(args) || Object.hasOwn(args, "cmd") || Object.hasOwn(args, "argv") || !Object.hasOwn(args, "command")) {
+		return args;
+	}
+	const { command, ...rest } = args;
+	return { ...rest, cmd: command };
+}
+
 function isSchema(value: unknown): value is Schema {
 	return isRecord(value) || value === true || value === false;
 }

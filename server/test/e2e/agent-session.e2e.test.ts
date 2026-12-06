@@ -54,17 +54,17 @@ describe.skipIf(!hasGo)("agent sessions against a real crha", () => {
 		await rm(tmp, { recursive: true, force: true });
 	});
 
-	it("runs a command under yolo and answers with the result", async () => {
+	it("runs exec from the command alias and answers with the result", async () => {
 		const runtime = await open();
 		try {
 			const session = await runtime.createSession(owner, { model, rulePreset: "yolo", title: "t1" });
 			let seen = "";
 			faux.setResponses([
-				fauxAssistantMessage([fauxToolCall("exec", { targets: [nodeName], cmd: "echo from-agent" }, { id: "c1" })], {
-					stopReason: "toolUse",
-				}),
+				fauxAssistantMessage(
+					[fauxToolCall("exec", { targets: [nodeName], command: "echo from-agent" }, { id: "c1" })],
+					{ stopReason: "toolUse" },
+				),
 				(context) => {
-					// The tool result the model sees is the JSON from the cluster tool.
 					const last = context.messages.at(-1) as { content: { type: string; text: string }[] };
 					seen = last.content[0]?.text ?? "";
 					return fauxAssistantMessage([fauxText("done")]);
@@ -85,10 +85,10 @@ describe.skipIf(!hasGo)("agent sessions against a real crha", () => {
 			const session = await runtime.createSession(owner, { model, rulePreset: "yolo", title: "names" });
 			let seen = "";
 			faux.setResponses([
-				// The model's habitual name for a command is not the tool's `cmd`.
-				fauxAssistantMessage([fauxToolCall("exec", { targets: [nodeName], command: "echo hi" }, { id: "c1" })], {
-					stopReason: "toolUse",
-				}),
+				fauxAssistantMessage(
+					[fauxToolCall("exec", { targets: [nodeName], cmd: "echo hi", shell: "sh" }, { id: "c1" })],
+					{ stopReason: "toolUse" },
+				),
 				(context) => {
 					seen = (context.messages.at(-1) as { content: { text: string }[] }).content[0]?.text ?? "";
 					return fauxAssistantMessage([fauxText("done")]);
@@ -96,8 +96,7 @@ describe.skipIf(!hasGo)("agent sessions against a real crha", () => {
 			]);
 			const sub = await runtime.submit(session.id, owner, "run it", "r1");
 			expect(await waitSubmission(runtime, session.id, sub)).toEqual({ status: "done", answer: "done" });
-			// The harness reports the tool's own diagnostic, not `command: schema is false`.
-			expect(seen).toContain("unknown argument `command` (did you mean `cmd`?)");
+			expect(seen).toContain("unknown argument `shell`");
 			expect(seen).toContain("The tool takes: targets (required), cmd, argv, cwd, env, stdin, timeout");
 			expect(seen).not.toContain("schema is false");
 		} finally {

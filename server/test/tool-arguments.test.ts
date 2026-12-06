@@ -142,16 +142,24 @@ describe("an argument name a tool does not declare", () => {
 });
 
 describe("the cluster tools", () => {
-	it("report an undeclared argument name instead of the harness's schema error", () => {
+	it("normalize the exec alias only when both canonical arguments are absent", () => {
 		// The tools are built without a runtime: only the registration is under test (as for rejected images).
 		const extension = clusterExtension({} as AgentRuntimeOptions, {}, {} as ModelPresets);
 		const exec = extension.tools?.find((tool) => tool.name === "exec");
 		if (exec === undefined) throw new Error("the cluster extension has no exec tool");
 		const prepare = exec.prepareArguments;
 		if (prepare === undefined) throw new Error("the exec tool does not check its argument names");
-		expect(() => prepare({ command: "id", targets: ["n1"] })).toThrow(
-			/^exec: unknown argument `command` \(did you mean `cmd`\?\)\. The tool takes: targets \(required\), /,
-		);
+		expect(prepare({ command: "id", targets: ["n1"], cwd: "/" })).toEqual({
+			cmd: "id",
+			targets: ["n1"],
+			cwd: "/",
+		});
+		expect(prepare({ command: 123, targets: ["n1"] })).toEqual({ cmd: 123, targets: ["n1"] });
+		for (const canonical of [{ cmd: "id" }, { cmd: null }, { argv: ["id"] }]) {
+			expect(() => prepare({ ...canonical, command: "id", targets: ["n1"] })).toThrow(
+				/^exec: unknown argument `command` \(did you mean `cmd`\?\)\. The tool takes: targets \(required\), /,
+			);
+		}
 		const valid = { targets: ["n1"], cmd: "id" };
 		expect(prepare(valid)).toBe(valid);
 	});
@@ -178,5 +186,8 @@ describe("the tool schema sent to the model", () => {
 			expect(parameters, tool.name).not.toContain("~unsafe");
 			expect(parameters, tool.name).not.toContain('"$schema"');
 		}
+		const exec = tools.find((tool) => tool.name === "exec");
+		expect(exec?.parameters).toMatchObject({ properties: { cmd: { type: "string" }, argv: { type: "array" } } });
+		expect(exec?.parameters).not.toHaveProperty("properties.command");
 	});
 });

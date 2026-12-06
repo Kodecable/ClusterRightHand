@@ -41,7 +41,7 @@ import { DEFAULT_SKILLS_PER_USER } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import { parseStoredTodos, todoBlock } from "../todos/todos.ts";
 import { callTool } from "../tools/adapter.ts";
-import { assertArgumentNames } from "../tools/arguments.ts";
+import { assertArgumentNames, normalizeExecArguments } from "../tools/arguments.ts";
 import {
 	DEFAULT_IMAGE_LIMITS,
 	type ImageLimits,
@@ -365,8 +365,10 @@ function withWaitParameter(schema: Record<string, unknown>): Record<string, unkn
  * Harness's own message for that is `command: schema is false` plus `root: must not have additional properties`,
  * which never names the accepted arguments (doc/design/agent-runtime.md "Cluster tools").
  */
-function withArgumentNames<T extends ToolRegistration>(tool: T): T {
-	const repair = tool.prepareArguments;
+function withArgumentNames<T extends ToolRegistration>(
+	tool: T,
+	repair: ((args: unknown) => unknown) | undefined = tool.prepareArguments,
+): T {
 	return {
 		...tool,
 		prepareArguments: (args: unknown) => {
@@ -978,6 +980,7 @@ export function clusterExtension(
 					};
 				},
 			}),
+			tool.name === "exec" ? normalizeExecArguments : undefined,
 		),
 	);
 	// A subagent works on one delegated task and must not offer or accept todo_write (doc/design/todo.md "Scope").
