@@ -461,13 +461,13 @@ it("hands a grandchild's approval to the parent agent and wakes it", async () =>
 		);
 		expect(request).toMatchObject({ kind: "task", sessionId: child.id });
 		expect((await approvalOf(task.id))?.agent).toEqual({ session: parent.id, state: "pending" });
-		// The idle parent was woken with a `crh.notice` input naming the request, not a user message.
+		// The request notice wakes the idle parent and starts a new turn.
 		const entry = await waitFor("the parent's wake input", async () =>
 			wake.find((candidate) => JSON.stringify(candidate).includes(task.id) && candidate.kind === "crh.notice"),
 		);
 		expect(JSON.stringify(entry)).toContain("subagent request");
 		expect(entry.kind).toBe("crh.notice");
-		expect(entry.data).toEqual({ type: "agent_request", kind: "task", requestId: task.id });
+		expect(entry.data).toEqual({ type: "agent_request", kind: "task", requestId: task.id, turnStart: true });
 
 		expect(await runtime.decideAgentRequest(parent.id, task.id, "approve", "looks fine")).toBe("task");
 		const approval = await approvalOf(task.id);
