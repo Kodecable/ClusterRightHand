@@ -21,7 +21,8 @@ describe("rejected image cache", () => {
 				return [];
 			},
 			rememberProviderSession: async () => {},
-		};
+			sessionAt: async () => undefined,
+		} satisfies Pick<AgentRuntime, "latestEntryId" | "transcriptEntries" | "rememberProviderSession" | "sessionAt">;
 		const extension = clusterExtension(
 			{} as AgentRuntimeOptions,
 			{ current: runtime as unknown as AgentRuntime },
