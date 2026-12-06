@@ -53,6 +53,7 @@ import {
 } from "../tools/catalog.ts";
 import { UserError } from "../util/errors.ts";
 import { MAX_RESULT_BYTES, MAX_RESULT_LINES } from "../util/output-limits.ts";
+import { appendGoalContext } from "./goal-context.ts";
 import { imageDetails, rejectedImageSha256s } from "./image-rejection.ts";
 import { stepTiming } from "./latency.ts";
 import type { ModelPresets } from "./model-presets.ts";
@@ -860,7 +861,6 @@ export function clusterExtension(
 			// `beforeRequest` exposes only those; the system prompt and tool declarations are not part of it.
 			beforeRequest: async (request, api) => {
 				const conversationId = String(api.conversationId);
-				requestInput.set(conversationId, estimateRequestTokens(request.messages));
 				// Custom providers may put the crh session id into request headers/body; the mapping must be
 				// known before the first generation request, not only after its response.
 				await runtimeRef.current?.rememberProviderSession(conversationId);
@@ -873,7 +873,12 @@ export function clusterExtension(
 					await rejectedImagesFor(conversationId),
 				);
 				const withTodos = await appendCompactionTodos(options, conversationId, replaced ?? request.messages);
-				const messages = withTodos ?? replaced;
+				const sessionId = await sessionOf(conversationId);
+				const goal =
+					sessionId === undefined ? null : await runtimeRef.current?.goalForRequest(sessionId, conversationId);
+				const withGoal = appendGoalContext(withTodos ?? replaced ?? request.messages, goal ?? null);
+				const messages = withGoal ?? withTodos ?? replaced;
+				requestInput.set(conversationId, estimateRequestTokens(withGoal ?? request.messages));
 				return messages === undefined ? undefined : { messages };
 			},
 			// The budget measure counts the output at every level; a level whose quota is not above zero stops its
@@ -976,8 +981,43 @@ export function clusterExtension(
 		),
 	);
 	// A subagent works on one delegated task and must not offer or accept todo_write (doc/design/todo.md "Scope").
-	const todoTool = tools.find((tool) => tool.name === "todo_write");
-	options.rootSessionTools = todoTool ? [todoTool] : [];
+	const goalUpdate: ToolRegistration = withArgumentNames(
+		defineTool({
+			name: "goal_update",
+			callers: ["model"],
+			description:
+				"Report a concrete blocker or verified completion for the current goal. Use your reply and todo list for ordinary progress.",
+			parameters: Type.Object({
+				goal_id: Type.String({ description: "The id from the current goal context" }),
+				revision: Type.Integer({ description: "The revision from the current goal context" }),
+				state: Type.Union([Type.Literal("blocked"), Type.Literal("complete")]),
+				reason: Type.String({ description: "What blocks progress, or how completion was verified" }),
+			}),
+			replay: "safe",
+			execute: async (args, api, context) => {
+				const conversationId = String(api.conversationId);
+				const runtime = runtimeRef.current;
+				const session = await runtime?.sessionAt(conversationId);
+				if (!runtime || !session || session.parentSessionId !== null || args.reason.trim() === "") {
+					return { isError: true, output: [{ type: "text", text: "A root goal and a concrete reason are required." }] };
+				}
+				const denied = await quotaDenied(options, runtimeRef, session.id, context);
+				if (denied) return denied;
+				await runtime.goalForRequest(session.id, conversationId);
+				const updated = await runtime.reportGoal(session.id, args.goal_id, args.revision, args.state, args.reason);
+				return {
+					isError: !updated,
+					output: [
+						{
+							type: "text",
+							text: updated ? `Goal marked ${args.state}.` : "The goal has changed; use the current goal context.",
+						},
+					],
+				};
+			},
+		}),
+	) as unknown as ToolRegistration;
+	options.rootSessionTools = [...tools.filter((tool) => tool.name === "todo_write"), goalUpdate];
 	const subagent: ToolRegistration = withArgumentNames(
 		defineTool({
 			name: "subagent",
@@ -1237,7 +1277,7 @@ export function clusterExtension(
 	options.subagentTool = subagent;
 	return defineExtension({
 		name: "crh",
-		tools: [...tools, subagent, subagentList, subagentDecide],
+		tools: [...tools, goalUpdate, subagent, subagentList, subagentDecide],
 		sections: [
 			section(
 				"crh",

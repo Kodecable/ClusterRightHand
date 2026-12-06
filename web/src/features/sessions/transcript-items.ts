@@ -12,6 +12,7 @@ export type NoticeItem =
 	| { type: "jobs"; jobs: JobNotice[] }
 	| { type: "agent_request" }
 	| { type: "quota_request" }
+	| { type: "goal_round"; round: number }
 	| { type: "other" };
 
 type TranscriptItemRow =
@@ -287,6 +288,14 @@ export function transcript(state: SessionState): TranscriptItem[] {
 		const continuesTurn = data !== null && typeof data === "object" && !Array.isArray(data) && data.turnStart === false;
 		if (kind === "pi.compaction" && message.role === "user") {
 			items.push({ kind: "compaction", key: id, entryId: id, text: userText(message.content) });
+		} else if (
+			kind === "crh.goal_round" &&
+			data !== null &&
+			typeof data === "object" &&
+			!Array.isArray(data) &&
+			typeof data.round === "number"
+		) {
+			items.push({ kind: "notice", key: id, entryId: id, notice: { type: "goal_round", round: data.round } });
 		} else if (kind === "crh.notice") {
 			// A completion notice or a request wake is one display line, never a user message
 			// (doc/design/jobs.md "Completion notices").

@@ -28,6 +28,10 @@ msgstr "[图片：{label}]"
 msgid "[instructions]"
 msgstr "[指令]"
 
+#: src/features/sessions/slash-commands.ts
+msgid "[objective | pause]"
+msgstr "[目标 | pause]"
+
 #. placeholder {0}: items.length
 #: src/features/sessions/background-bar.tsx
 msgid "{0, plural, one {# background job} other {# background jobs}}"
@@ -129,6 +133,11 @@ msgstr "{0} 会获得该用户组授予的节点访问权限。"
 #: src/features/terminals/pages.tsx
 #~ msgid "{0} min"
 #~ msgstr "{0} 分钟"
+
+#. placeholder {0}: goal.roundLimit
+#: src/features/sessions/goal-bar.tsx
+msgid "Up to {0} automatic rounds between user messages."
+msgstr "两条用户消息之间最多自动运行 {0} 轮。"
 
 #. placeholder {0}: tools.width
 #: src/features/session-tools/splitter.tsx
@@ -2759,6 +2768,35 @@ msgstr "跳到消息：{text}"
 msgid "Go to sessions"
 msgstr "前往会话"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal"
+msgstr "目标"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal blocked"
+msgstr "目标受阻"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal complete"
+msgstr "目标已完成"
+
+#. placeholder {0}: notice.round
+#: src/features/sessions/transcript-row.tsx
+msgid "Goal continuation · Round {0}"
+msgstr "目标续行 · 第 {0} 轮"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal in progress"
+msgstr "目标进行中"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal paused"
+msgstr "目标已暂停"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal waiting for a message"
+msgstr "目标等待新消息"
+
 #: src/features/settings/extension-dialog.tsx
 msgid "Grant"
 msgstr "授权"
@@ -3887,6 +3925,14 @@ msgstr "此范围内没有样本"
 msgid "No schedules yet"
 msgstr "还没有计划任务"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "No session goal. Use /goal followed by your objective."
+msgstr "当前会话没有目标。使用 /goal 后接目标文本。"
+
+#: src/features/sessions/background-bar.tsx
+msgid "No to-dos"
+msgstr "暂无待办"
+
 #: src/features/terminals/pages.tsx
 msgid "No sessions are associated."
 msgstr "没有关联的会话。"
@@ -4247,6 +4293,10 @@ msgstr "此节点只记录了可达性。主机指标不可用：采集可能已
 msgid "Only targets without an existing grant are listed."
 msgstr "只列出尚未授权的目标。"
 
+#: src/features/sessions/composer.tsx
+msgid "Only the owner of a regular root session can set its goal."
+msgstr "只有普通根会话的所有者可以设置目标。"
+
 #: src/features/session-tools/files-dialog.tsx
 #: src/features/session-tools/open-terminal-panel.tsx
 msgid "Open"
@@ -4268,6 +4318,10 @@ msgstr "打开与 @{0} 的私聊。"
 #: src/features/channels/chat-accounts-section.tsx
 msgid "Open a private chat with the bot named {0}."
 msgstr "打开与名为 {0} 的机器人的私聊。"
+
+#: src/features/sessions/new-session-page.tsx
+msgid "Open a session before setting a goal."
+msgstr "请先打开一个会话，再设置目标。"
 
 #: src/features/terminals/pages.tsx
 msgid "Open a terminal on a crha node to run an interactive shell."
@@ -4489,6 +4543,14 @@ msgstr "将此行粘贴到节点 privileged.toml 的信任条目中。该密钥�
 #: src/components/task-result.tsx
 msgid "Path"
 msgstr "路径"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Pause goal"
+msgstr "暂停目标"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Paused by the user."
+msgstr "用户手动暂停。"
 
 #: src/features/authorizations/pages.tsx
 msgid "Payload"
@@ -5117,6 +5179,11 @@ msgstr "风险"
 msgid "Role"
 msgstr "角色"
 
+#. placeholder {0}: goal.rounds
+#: src/features/sessions/goal-bar.tsx
+msgid "Round {0}"
+msgstr "第 {0} 轮"
+
 #: src/features/nodes/ssh-route-editor.tsx
 #: src/features/nodes/ssh-wizard.tsx
 msgid "Route"
@@ -5449,6 +5516,10 @@ msgstr "自升级"
 msgid "Send"
 msgstr "发送"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "Send a new message to continue this goal."
+msgstr "发送新消息即可继续当前目标。"
+
 #: src/features/sessions/pending-row.tsx
 msgid "Send now"
 msgstr "立即发送"
@@ -5556,6 +5627,10 @@ msgstr "设置所有查看者都会采用的列数和行数。"
 #: src/features/system-settings/passkeys-section.tsx
 msgid "Set the RP ID and at least one allowed origin together, or leave both empty."
 msgstr "RP ID 和至少一个允许的源必须一起设置，或都留空。"
+
+#: src/features/sessions/slash-commands.ts
+msgid "Set, view, or pause the session goal."
+msgstr "设置、查看或暂停会话目标。"
 
 #: src/features/settings/extension-settings.tsx
 msgid "Set; leave empty to keep it"

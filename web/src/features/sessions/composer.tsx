@@ -7,7 +7,7 @@ import { ErrorText } from "@/components/error-state";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { useAbortSession, useCompactSession, useSendMessage } from "./api";
+import { useAbortSession, useCompactSession, useSendMessage, useSessionGoalCommand } from "./api";
 import { AttachmentChips, AttachmentMenu, AttachmentPickerDialog, useComposerAttachments } from "./attachments";
 import { SessionComposerFooter } from "./composer-footer";
 import { ComposerShell, handleComposerKey, UnknownCommandHint, useTextareaAutosize } from "./composer-input";
@@ -20,6 +20,7 @@ export interface ComposerProps {
 	session: SessionView;
 	/** There is something this session (or its tree) runs that Stop can end. */
 	stoppable: boolean;
+	onOpenGoal?: () => void;
 }
 
 /**
@@ -35,7 +36,7 @@ export function Composer(props: ComposerProps) {
 	return <ComposerForm key={props.session.id} {...props} />;
 }
 
-function ComposerForm({ session, stoppable }: ComposerProps) {
+function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 	const { t, i18n } = useLingui();
 	const [text, setText] = useState("");
 	// The server dedupes sends by request id, so a retry after a lost response
@@ -52,7 +53,9 @@ function ComposerForm({ session, stoppable }: ComposerProps) {
 	const send = useSendMessage(session.id);
 	const compact = useCompactSession(session.id);
 	const abort = useAbortSession(session.id);
-	const pending = send.isPending || compact.isPending;
+	const goal = useSessionGoalCommand(session.id);
+	const pending = send.isPending || compact.isPending || goal.isPending;
+	const canSetGoal = session.capabilities.configure && session.parentSessionId === null && session.scheduleId == null;
 	const auth = useAuth();
 	// Only the session's owner may attach files; the server refuses anyone else too.
 	const canAttach = auth.user !== null && auth.user.id === session.ownerUserId;
@@ -93,7 +96,7 @@ function ComposerForm({ session, stoppable }: ComposerProps) {
 
 	useTextareaAutosize(textareaRef, text, maxHeight ?? Number.POSITIVE_INFINITY);
 
-	const suggestions = slashSuggestions(text);
+	const suggestions = slashSuggestions(text).filter((command) => canSetGoal || command.name !== "goal");
 	const highlightedIndex = suggestions.length === 0 ? -1 : Math.min(highlighted, suggestions.length - 1);
 	const highlightedCommand = highlightedIndex < 0 ? undefined : suggestions[highlightedIndex];
 	const completionOpen = suggestions.length > 0 && !dismissed;
@@ -127,6 +130,31 @@ function ComposerForm({ session, stoppable }: ComposerProps) {
 		if (command !== undefined) {
 			// The failed send's error must not mask this command's own.
 			send.reset();
+			if (command.command.name === "goal") {
+				if (!canSetGoal) {
+					toast.error(t`Only the owner of a regular root session can set its goal.`);
+					return;
+				}
+				if (command.args === "") {
+					onOpenGoal?.();
+					setText("");
+					return;
+				}
+				compact.reset();
+				const id = requestId ?? crypto.randomUUID();
+				setRequestId(id);
+				goal.mutate(
+					command.args === "pause" ? { action: "pause" } : { action: "set", objective: command.args, requestId: id },
+					{
+						onSuccess: () => {
+							setText("");
+							setRequestId(undefined);
+						},
+					},
+				);
+				return;
+			}
+			goal.reset();
 			const instructions = command.args;
 			compact.mutate(
 				{ instructions: instructions === "" ? undefined : instructions },
@@ -146,6 +174,7 @@ function ComposerForm({ session, stoppable }: ComposerProps) {
 			return;
 		}
 		compact.reset();
+		goal.reset();
 		const id = requestId ?? crypto.randomUUID();
 		setRequestId(id);
 		send.mutate(
@@ -218,7 +247,7 @@ function ComposerForm({ session, stoppable }: ComposerProps) {
 		);
 	}
 
-	const error = send.error ?? compact.error;
+	const error = send.error ?? compact.error ?? goal.error;
 
 	return (
 		<ComposerShell

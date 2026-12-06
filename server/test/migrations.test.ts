@@ -108,6 +108,9 @@ const TABLES = [
 	"schedules",
 	"secrets",
 	"server_meta",
+	"session_goal_requests",
+	"session_goal_rounds",
+	"session_goals",
 	"sessions",
 	"settings",
 	"shares",
@@ -373,6 +376,7 @@ describeBackends("initial migration", (backend) => {
 			{ name: "0002_metrics" },
 			{ name: "0003_node_extras" },
 			{ name: "0004_session_title_length" },
+			{ name: "0005_session_goals" },
 		]);
 		expect(await tableNames(backend, db)).toEqual(TABLES);
 	});

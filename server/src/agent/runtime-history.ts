@@ -93,6 +93,8 @@ export async function watch(
 				.then(() => onEvents([event]))
 				.catch(() => {});
 		});
+		const goal = await host.goals.get(host, sessionId);
+		if (goal) await onEvents([{ type: "goal.changed", goal }]);
 		const recent = host.signals.latest(sessionId);
 		if (recent) await onEvents([recent]);
 		if (signal?.aborted) {
@@ -252,7 +254,9 @@ async function snapshotEvent(
 	}
 	const ordered = [...kept].sort((a, b) => Number(a.id) - Number(b.id));
 	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
-	return toSnapshotEvent(snapshot, kept, historyCursor, turnUsages, await pendingInputs(host, conversation));
+	const event = toSnapshotEvent(snapshot, kept, historyCursor, turnUsages, await pendingInputs(host, conversation));
+	event.snapshot.goal = await host.goals.get(host, row.id);
+	return event;
 }
 
 /** Whether the conversation has any record (shown or not) older than `entryId`; one indexed read. */

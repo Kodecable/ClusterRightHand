@@ -2,6 +2,8 @@ import type {
 	ChatAttachmentInput,
 	CursorPage,
 	SessionExtensionsResponse,
+	SessionGoal,
+	SessionGoalCommand,
 	SessionListItem,
 	SessionListScope,
 	SessionOutlinePage,
@@ -524,6 +526,13 @@ export function useCompactSession(id: string) {
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: sessionKeys.detail(id) });
 		},
+	});
+}
+
+export function useSessionGoalCommand(id: string) {
+	return useMutation({
+		mutationFn: (command: SessionGoalCommand) =>
+			http.post<{ goal: SessionGoal | null }>(`/sessions/${enc(id)}/goal`, command),
 	});
 }
 

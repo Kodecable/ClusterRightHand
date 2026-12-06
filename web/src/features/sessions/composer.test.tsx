@@ -181,7 +181,9 @@ function renderComposerOnPage(): { page: HTMLElement; setPageHeight: (height: nu
 	return { page, setPageHeight: (next) => (height = next) };
 }
 
-function renderComposer(props: { canChat?: boolean; stoppable?: boolean; session?: Partial<SessionView> } = {}) {
+function renderComposer(
+	props: { canChat?: boolean; stoppable?: boolean; session?: Partial<SessionView>; onOpenGoal?: () => void } = {},
+) {
 	const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 	const element = (id: string) => {
 		const session = sessionView({
@@ -197,7 +199,7 @@ function renderComposer(props: { canChat?: boolean; stoppable?: boolean; session
 		});
 		return (
 			<QueryClientProvider client={client}>
-				<Composer session={session} stoppable={props.stoppable ?? false} />
+				<Composer session={session} stoppable={props.stoppable ?? false} onOpenGoal={props.onOpenGoal} />
 			</QueryClientProvider>
 		);
 	};
@@ -288,6 +290,26 @@ describe("Composer", () => {
 		);
 	});
 
+	test("opens the goal panel with a bare /goal command", () => {
+		const calls = mockFetch();
+		const onOpenGoal = vi.fn();
+		renderComposer({ onOpenGoal });
+		fireEvent.change(input(), { target: { value: "/goal" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(onOpenGoal).toHaveBeenCalledOnce();
+		expect(calls).toHaveLength(0);
+	});
+
+	test("posts /goal to the goal endpoint without sending a chat message", async () => {
+		const calls = mockFetch([{ body: { goal: null } }]);
+		renderComposer();
+		fireEvent.change(input(), { target: { value: "/goal Verify restore" } });
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.url).toBe("/api/sessions/s1/goal");
+		expect(calls[0]?.body).toMatchObject({ action: "set", objective: "Verify restore", requestId: expect.any(String) });
+	});
+
 	test("a word that only starts with /compact is a normal message", async () => {
 		const calls = mockFetch();
 		renderComposer();
@@ -303,7 +325,13 @@ describe("Composer", () => {
 		renderComposer();
 		fireEvent.change(input(), { target: { value: "/" } });
 		const listbox = screen.getByRole("listbox");
-		expect(within(listbox).getByRole("option")).toHaveTextContent("/compact");
+		expect(
+			within(listbox)
+				.getAllByRole("option")
+				.map((option) => option.id),
+		).toHaveLength(2);
+		expect(within(listbox).getByTestId("slash-option-compact")).toHaveTextContent("/compact");
+		expect(within(listbox).getByTestId("slash-option-goal")).toHaveTextContent("/goal");
 		expect(input()).toHaveAttribute("aria-expanded", "true");
 		expect(input()).toHaveAttribute("aria-controls", listbox.id);
 

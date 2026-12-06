@@ -31,6 +31,11 @@ export class SessionSignals {
 		this.#recent.delete(sessionId);
 	}
 
+	/** Delivers a state change whose reconnect snapshot comes from persistent storage. */
+	broadcast(sessionId: string, event: SessionEvent): void {
+		for (const listener of this.#listeners.get(sessionId) ?? []) listener(event);
+	}
+
 	/** Sends the event to live streams and keeps a bounded history for reconnects. */
 	publish(sessionId: string, event: SessionEvent): void {
 		this.#recent.delete(sessionId);
@@ -39,6 +44,6 @@ export class SessionSignals {
 			const oldest = this.#recent.keys().next().value;
 			if (oldest !== undefined) this.#recent.delete(oldest);
 		}
-		for (const listener of this.#listeners.get(sessionId) ?? []) listener(event);
+		this.broadcast(sessionId, event);
 	}
 }

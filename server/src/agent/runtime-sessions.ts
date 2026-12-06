@@ -717,6 +717,7 @@ export async function abort(
 ): Promise<void> {
 	await host.submitQueue.run(sessionId, async () => {
 		const { conversation } = await loadConversation(host, sessionId);
+		await host.goals.pause(host, sessionId, conversation);
 		await cancelInterruption(host, sessionId);
 		await stopSession(host, sessionId, conversation, by, stop);
 	});

@@ -408,15 +408,17 @@ export function SessionFooter({
 	session,
 	rootId,
 	stoppable,
+	onOpenGoal,
 }: {
 	session: SessionView;
 	/** The tree root whose decisions this page shows; the session itself while it is still loading. */
 	rootId: string | undefined;
 	stoppable: boolean;
+	onOpenGoal?: () => void;
 }) {
 	const approvals = useApprovals();
 	const rootSessionId = rootId ?? session.id;
 	const decisions = useMemo(() => sessionDecisions(approvals.data, rootSessionId), [approvals.data, rootSessionId]);
-	if (decisions.length === 0) return <Composer session={session} stoppable={stoppable} />;
+	if (decisions.length === 0) return <Composer session={session} stoppable={stoppable} onOpenGoal={onOpenGoal} />;
 	return <SessionDecisionDock decisions={decisions} />;
 }

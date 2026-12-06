@@ -28,6 +28,10 @@ msgstr "[image: {label}]"
 msgid "[instructions]"
 msgstr "[instructions]"
 
+#: src/features/sessions/slash-commands.ts
+msgid "[objective | pause]"
+msgstr "[objective | pause]"
+
 #. placeholder {0}: items.length
 #: src/features/sessions/background-bar.tsx
 msgid "{0, plural, one {# background job} other {# background jobs}}"
@@ -129,6 +133,11 @@ msgstr "{0} gains the node access this user group grants."
 #: src/features/terminals/pages.tsx
 #~ msgid "{0} min"
 #~ msgstr "{0} min"
+
+#. placeholder {0}: goal.roundLimit
+#: src/features/sessions/goal-bar.tsx
+msgid "Up to {0} automatic rounds between user messages."
+msgstr "Up to {0} automatic rounds between user messages."
 
 #. placeholder {0}: tools.width
 #: src/features/session-tools/splitter.tsx
@@ -2759,6 +2768,35 @@ msgstr "Go to message: {text}"
 msgid "Go to sessions"
 msgstr "Go to sessions"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal"
+msgstr "Goal"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal blocked"
+msgstr "Goal blocked"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal complete"
+msgstr "Goal complete"
+
+#. placeholder {0}: notice.round
+#: src/features/sessions/transcript-row.tsx
+msgid "Goal continuation · Round {0}"
+msgstr "Goal continuation · Round {0}"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal in progress"
+msgstr "Goal in progress"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal paused"
+msgstr "Goal paused"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Goal waiting for a message"
+msgstr "Goal waiting for a message"
+
 #: src/features/settings/extension-dialog.tsx
 msgid "Grant"
 msgstr "Grant"
@@ -3887,6 +3925,14 @@ msgstr "No samples in this range"
 msgid "No schedules yet"
 msgstr "No schedules yet"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "No session goal. Use /goal followed by your objective."
+msgstr "No session goal. Use /goal followed by your objective."
+
+#: src/features/sessions/background-bar.tsx
+msgid "No to-dos"
+msgstr "No to-dos"
+
 #: src/features/terminals/pages.tsx
 msgid "No sessions are associated."
 msgstr "No sessions are associated."
@@ -4247,6 +4293,10 @@ msgstr "Only reachability is recorded for this node. Host metrics are unavailabl
 msgid "Only targets without an existing grant are listed."
 msgstr "Only targets without an existing grant are listed."
 
+#: src/features/sessions/composer.tsx
+msgid "Only the owner of a regular root session can set its goal."
+msgstr "Only the owner of a regular root session can set its goal."
+
 #: src/features/session-tools/files-dialog.tsx
 #: src/features/session-tools/open-terminal-panel.tsx
 msgid "Open"
@@ -4268,6 +4318,10 @@ msgstr "Open a private chat with @{0}."
 #: src/features/channels/chat-accounts-section.tsx
 msgid "Open a private chat with the bot named {0}."
 msgstr "Open a private chat with the bot named {0}."
+
+#: src/features/sessions/new-session-page.tsx
+msgid "Open a session before setting a goal."
+msgstr "Open a session before setting a goal."
 
 #: src/features/terminals/pages.tsx
 msgid "Open a terminal on a crha node to run an interactive shell."
@@ -4489,6 +4543,14 @@ msgstr "Paste this line into the trust entry in a node's privileged.toml. The ke
 #: src/components/task-result.tsx
 msgid "Path"
 msgstr "Path"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Pause goal"
+msgstr "Pause goal"
+
+#: src/features/sessions/goal-bar.tsx
+msgid "Paused by the user."
+msgstr "Paused by the user."
 
 #: src/features/authorizations/pages.tsx
 msgid "Payload"
@@ -5117,6 +5179,11 @@ msgstr "Risk"
 msgid "Role"
 msgstr "Role"
 
+#. placeholder {0}: goal.rounds
+#: src/features/sessions/goal-bar.tsx
+msgid "Round {0}"
+msgstr "Round {0}"
+
 #: src/features/nodes/ssh-route-editor.tsx
 #: src/features/nodes/ssh-wizard.tsx
 msgid "Route"
@@ -5449,6 +5516,10 @@ msgstr "Self-upgrade"
 msgid "Send"
 msgstr "Send"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "Send a new message to continue this goal."
+msgstr "Send a new message to continue this goal."
+
 #: src/features/sessions/pending-row.tsx
 msgid "Send now"
 msgstr "Send now"
@@ -5556,6 +5627,10 @@ msgstr "Set the columns and rows every viewer adopts."
 #: src/features/system-settings/passkeys-section.tsx
 msgid "Set the RP ID and at least one allowed origin together, or leave both empty."
 msgstr "Set the RP ID and at least one allowed origin together, or leave both empty."
+
+#: src/features/sessions/slash-commands.ts
+msgid "Set, view, or pause the session goal."
+msgstr "Set, view, or pause the session goal."
 
 #: src/features/settings/extension-settings.tsx
 msgid "Set; leave empty to keep it"

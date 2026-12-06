@@ -333,6 +333,24 @@ chain and any token quota. Sharing does not change whose identity it acts under.
 
 Only the owner's message in a root session steers; every other message is a follow-up. **Send now** reserves the waiting inputs before ending the run. The selected submission starts the next run with the queue behind it. A restart resumes a reserved interruption.
 
+### Session goals
+
+The owner of a regular root session can set its current goal with `/goal <objective>`, view it with `/goal`,
+and pause it with `/goal pause`. A goal is working, blocked, or complete. Model requests carry the current
+goal while working or blocked, including after compaction. `goal_update` reports a blocker or verified
+completion. A new owner message reopens a blocked goal when durable places the message, keeping the existing
+objective and the last blocker as context. Ordinary messages leave a completed goal complete.
+
+A working goal starts one round at a time after the conversation, its jobs and their wakes settle. New
+automatic rounds use the same model, rules and quota as a user's conversation. The service checks the run
+and inbox in the same durable commit that places an automatic round. The SQL reservation and the durable
+submission share a stable request id, so startup can reconcile a round admitted just before a restart.
+Rounds count at placement. At most 16 automatic rounds run between owner messages. A host restart leaves the
+current goal visible and resumes admitted work through the usual runtime recovery. A new owner message arms
+further automatic rounds. Manual pause uses the blocked state and lets the admitted round finish. Stop also
+pauses the goal before cancelling the run. A fork retains historical goal-round entries and starts without
+a current goal.
+
 ### Forking
 
 The owner can fork a session at the final assistant reply of an ended turn. The result is a new,

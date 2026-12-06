@@ -844,8 +844,8 @@ waits for the viewer ([Session header](#session-header)).
 
 ### Background bar
 
-An always-shown strip above the composer has two sides in one row
-([Todo list](todo.md#background-bar)). Its left side lists the session's active jobs, waiting or
+A strip above the composer shows background jobs, Todo and Goal in that order
+([Todo list](todo.md#background-bar)). Its first control summarizes the session's active jobs, waiting or
 running; a settled job leaves it, and so does an idle subagent. With no active job it reads **0
 background jobs** and opens nothing. Its line shows how many jobs are running and how many are waiting.
 Expanding it shows one row per job with its kind icon, its structured action, its state and its elapsed
@@ -858,11 +858,12 @@ button (`POST /api/jobs/:id/cancel`). Only the session's owner gets Stop; share 
 see the row without it, as they never see the extensions button. Below the mobile breakpoint each side
 opens as its own bottom sheet; the desktop side opens a popover.
 
-The right side is a root session's todo progress: `2/5 · first in_progress item`, with further
-`in_progress` items counted as `+1`. It truncates, and its own popover or sheet lists every item with a
-status icon for completed, in progress or pending. With no list the right side shows nothing, and a
-subagent session shows the jobs side only. Both sides keep the width rules of the jobs tree: long text
-truncates, and nothing scrolls sideways.
+Todo shows a root session's progress: `2/5 · first in_progress item`, with further `in_progress` items
+counted as `+1`. Its popover or sheet lists every item with a status icon. An empty list shows a compact status label when
+Goal is visible. Goal opens the objective, round count, and any blocker or completion reason
+([Session goals](agent-runtime.md#session-goals)). The owner can pause an armed goal in this panel
+and can open the same panel by submitting `/goal`. A subagent session shows jobs only. Long summaries
+truncate to keep the controls on one row.
 
 ### Streaming output
 

@@ -913,6 +913,27 @@ export interface ScheduleRunsTable {
 	finished_at: string | null;
 }
 
+export interface SessionGoalsTable {
+	session_id: string;
+	id: string;
+	objective: string;
+	revision: number;
+	state: import("@crh/api").GoalState;
+	reason: string | null;
+	reason_code: import("@crh/api").SessionGoal["reasonCode"];
+	rounds: number;
+	rounds_at_owner_input: number;
+	owner_entry_id: string | null;
+}
+
+export interface SessionGoalRoundsTable {
+	request_id: string;
+	session_id: string;
+	goal_id: string;
+	round: number;
+	submission_id: string | null;
+}
+
 export interface Database {
 	orgs: OrgsTable;
 	users: UsersTable;
@@ -944,6 +965,9 @@ export interface Database {
 	rule_sets: RuleSetsTable;
 	audit_events: AuditEventsTable;
 	sessions: SessionsTable;
+	session_goals: SessionGoalsTable;
+	session_goal_requests: { session_id: string; request_id: string };
+	session_goal_rounds: SessionGoalRoundsTable;
 	model_providers: ModelProvidersTable;
 	model_presets: ModelPresetsTable;
 	channels: ChannelsTable;

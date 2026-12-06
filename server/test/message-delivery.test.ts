@@ -297,3 +297,198 @@ it("recovers an interrupted delivery after reopening and preserves the original 
 		{ clientId: "recover-later", turnStart: false },
 	]);
 });
+
+function goalContext(
+	context: TranscriptContext,
+): { id: string; revision: number; objective: string; state: string; reason: string | null } | null {
+	const match = /<session-goal>(.*?)<\/session-goal>/.exec(JSON.stringify(context.messages));
+	if (!match?.[1]) return null;
+	return JSON.parse(JSON.parse(`"${match[1]}"`));
+}
+
+it("starts a goal round, reopens a blocker on owner input, and drops completed goal context", async () => {
+	const sessionId = await newSession();
+	const contexts: ReturnType<typeof goalContext>[] = [];
+	faux.setResponses([
+		(context) => {
+			const goal = goalContext(context);
+			contexts.push(goal);
+			if (!goal) throw new Error("goal context missing from first round");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "blocked",
+						reason: "Need an isolated host.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Waiting for a host.");
+		},
+		(context) => {
+			const goal = goalContext(context);
+			contexts.push(goal);
+			if (!goal) throw new Error("goal context missing after owner input");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "complete",
+						reason: "Verified on the isolated host.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Verified.");
+		},
+	]);
+	const command = { action: "set", objective: "Verify restore", requestId: "goal-restore" } as const;
+	const goal = await runtime.commandGoal(sessionId, alice, command);
+	await vi.waitFor(async () =>
+		expect(await runtime.getGoal(sessionId)).toMatchObject({
+			state: "blocked",
+			rounds: 1,
+			reason: "Need an isolated host.",
+		}),
+	);
+	await waitIdle(sessionId);
+	expect(contexts).toMatchObject([
+		{ objective: "Verify restore", state: "working" },
+		{ objective: "Verify restore", state: "blocked", reason: "Need an isolated host." },
+	]);
+	expect(await runtime.commandGoal(sessionId, alice, command)).toMatchObject({ id: goal?.id, state: "blocked" });
+
+	const input = await runtime.submit(sessionId, alice, "Use the isolated host.", "goal-human");
+	await waitSubmission(runtime, sessionId, input);
+	expect(await runtime.getGoal(sessionId)).toMatchObject({
+		id: goal?.id,
+		objective: "Verify restore",
+		state: "complete",
+		rounds: 1,
+	});
+	expect(contexts[2]).toMatchObject({
+		objective: "Verify restore",
+		state: "working",
+		reason: "Need an isolated host.",
+	});
+	expect(contexts[3]).toBeNull();
+});
+
+it("pauses an admitted goal, lets the current round finish, and waits across restart", async () => {
+	const sessionId = await newSession();
+	const held = heldCall();
+	faux.setResponses([held.response, fauxAssistantMessage("The current round finished.")]);
+	await runtime.commandGoal(sessionId, alice, { action: "set", objective: "Wait for input", requestId: "goal-pause" });
+	await held.started;
+	await expect(runtime.commandGoal(sessionId, bob, { action: "pause" })).rejects.toThrow("only the owner");
+	await runtime.commandGoal(sessionId, alice, { action: "pause" });
+	held.release();
+	await waitIdle(sessionId);
+	expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "blocked", reasonCode: "user_paused", rounds: 1 });
+	await runtime.close();
+	runtime = await AgentRuntime.open(runtimeOptions);
+	expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "blocked", armed: false, rounds: 1 });
+});
+
+it("starts another round after a normal reply without requiring a progress tool call", async () => {
+	const sessionId = await newSession();
+	const rounds: ReturnType<typeof goalContext>[] = [];
+	faux.setResponses([
+		(context) => {
+			rounds.push(goalContext(context));
+			return fauxAssistantMessage("Made some progress.");
+		},
+		(context) => {
+			const goal = goalContext(context);
+			rounds.push(goal);
+			if (!goal) throw new Error("goal context missing from continuation");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "complete",
+						reason: "Verified the outcome.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		fauxAssistantMessage("Done."),
+	]);
+	await runtime.commandGoal(sessionId, alice, {
+		action: "set",
+		objective: "Verify the result",
+		requestId: "goal-two-rounds",
+	});
+	await vi.waitFor(async () =>
+		expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "complete", rounds: 2 }),
+	);
+	await waitIdle(sessionId);
+	expect(rounds).toHaveLength(2);
+	const history = await runtime.entriesPage(sessionId, undefined, 100);
+	expect(
+		history.entries
+			.filter((entry) => entry.kind === "crh.goal_round")
+			.map((entry) => (entry.data as { round?: number } | undefined)?.round),
+	).toEqual([1, 2]);
+});
+
+it("repairs an admitted goal round whose CRH reservation was not confirmed before restart", async () => {
+	const sessionId = await newSession();
+	faux.setResponses([
+		(context) => {
+			const goal = goalContext(context);
+			if (!goal) throw new Error("goal context missing");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "blocked",
+						reason: "Needs a new input.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		fauxAssistantMessage("Waiting."),
+	]);
+	await runtime.commandGoal(sessionId, alice, {
+		action: "set",
+		objective: "Recover recorded round",
+		requestId: "goal-recovery",
+	});
+	await vi.waitFor(async () => expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "blocked", rounds: 1 }));
+	await waitIdle(sessionId);
+	await runtime.close();
+
+	const round = await db
+		.selectFrom("session_goal_rounds")
+		.selectAll()
+		.where("session_id", "=", sessionId)
+		.executeTakeFirstOrThrow();
+	await db
+		.updateTable("session_goal_rounds")
+		.set({ submission_id: null })
+		.where("request_id", "=", round.request_id)
+		.execute();
+	await db.updateTable("session_goals").set({ rounds: 0 }).where("session_id", "=", sessionId).execute();
+	runtime = await AgentRuntime.open(runtimeOptions);
+	expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "blocked", rounds: 1, armed: false });
+	const recovered = await db
+		.selectFrom("session_goal_rounds")
+		.selectAll()
+		.where("session_id", "=", sessionId)
+		.execute();
+	expect(recovered).toEqual([round]);
+});

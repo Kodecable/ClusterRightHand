@@ -1,5 +1,6 @@
 import type { JobView, TodoItem } from "@crh/api";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { renderWithRouter } from "@/test/render";
 import { BackgroundBar } from "./background-bar";
@@ -187,6 +188,67 @@ const TODOS: TodoItem[] = [
 	{ content: "Verify that every node serves 200", status: "pending" },
 	{ content: "Write the rollback note", status: "completed" },
 ];
+
+test("places Goal after background jobs and Todos in the same row", async () => {
+	mockJobs({ s1: [RUNNING_TASK] });
+	await renderWithRouter(
+		<BackgroundBar
+			sessionId="s1"
+			isOwner
+			revision={0}
+			isRoot
+			todos={TODOS}
+			goal={{ value: null, open: false, onOpenChange: vi.fn() }}
+		/>,
+	);
+	await screen.findByTestId("background-bar");
+	const row = screen.getByTestId("background-bar-content");
+	expect(
+		within(row)
+			.getAllByRole("button")
+			.map((button) => button.getAttribute("data-testid")),
+	).toEqual(["background-bar", "todo-bar", "goal-bar"]);
+});
+
+test("keeps the Todo column visible when the list is empty and goals are available", async () => {
+	mockJobs({});
+	await renderWithRouter(
+		<BackgroundBar
+			sessionId="s1"
+			isOwner
+			revision={0}
+			isRoot
+			todos={null}
+			goal={{ value: null, open: false, onOpenChange: vi.fn() }}
+		/>,
+	);
+	const todo = await screen.findByTestId("todo-bar");
+	expect(todo).toHaveTextContent("No to-dos");
+	expect(todo).toHaveAttribute("data-empty", "true");
+});
+
+function ControlledGoalBar() {
+	const [open, setOpen] = useState(false);
+	return (
+		<BackgroundBar
+			sessionId="s1"
+			isOwner
+			revision={0}
+			isRoot
+			todos={TODOS}
+			goal={{ value: null, open, onOpenChange: setOpen }}
+		/>
+	);
+}
+
+test("opens the Goal column in a mobile bottom sheet", async () => {
+	Object.defineProperty(window, "innerWidth", { configurable: true, value: 500 });
+	mockJobs({ s1: [RUNNING_TASK] });
+	await renderWithRouter(<ControlledGoalBar />);
+	fireEvent.click(await screen.findByTestId("goal-bar"));
+	const sheet = await screen.findByTestId("goal-sheet");
+	expect(within(sheet).getByText("No session goal. Use /goal followed by your objective.")).toBeInTheDocument();
+});
 
 describe("BackgroundBar todo side", () => {
 	test("with no active jobs the left side reads 0 background jobs and opens nothing", async () => {

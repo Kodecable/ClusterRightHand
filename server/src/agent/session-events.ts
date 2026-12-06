@@ -161,11 +161,15 @@ export function toSnapshotEvent(
 
 /** One pi entry as the WebUI's EntryRecord: identity, kind, model messages, data and the turn's usage only. */
 export function toEntryRecord(entry: PiEntryRecord, turnUsage?: TurnUsage): EntryRecord {
+	const data = entry.data === undefined ? undefined : toJson(entry.data);
+	if (entry.kind === "crh.user_input" && data !== null && typeof data === "object" && !Array.isArray(data)) {
+		delete data.goalOwner;
+	}
 	return {
 		id: entry.id,
 		kind: entry.kind,
 		...(entry.model === undefined ? {} : { model: entry.model.map(toMessage) }),
-		...(entry.data === undefined ? {} : { data: toJson(entry.data) }),
+		...(data === undefined ? {} : { data }),
 		...(turnUsage === undefined ? {} : { turnUsage }),
 	};
 }

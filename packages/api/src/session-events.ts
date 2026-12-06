@@ -7,6 +7,7 @@
  * is a compile error there instead of a silent WebUI break.
  */
 
+import type { SessionGoal } from "./goals.ts";
 import type { JobView } from "./jobs.ts";
 import type { TodoItem } from "./sessions.ts";
 
@@ -156,6 +157,7 @@ export interface PendingInput {
 export interface SnapshotState {
 	/** The newest page of displayable entries (doc/design/webui.md "Session event stream and history"). */
 	entries: EntryRecord[];
+	goal?: SessionGoal | null;
 	/** Cursor before the oldest entry above; null when no older entry exists. */
 	historyCursor?: string | null;
 	run?: { inputs: number[] };
@@ -219,6 +221,7 @@ export type SessionEvent =
 	 * The session's todo list was replaced by `todo_write` (doc/design/todo.md "API"); `todos` null means the
 	 * list was cleared. The session page's background bar replaces its copy.
 	 */
+	| { type: "goal.changed"; goal: SessionGoal | null }
 	| { type: "todo.changed"; todos: TodoItem[] | null };
 
 /** One user message in `GET /api/sessions/:id/outline` (doc/design/webui.md "Turn rail"). */

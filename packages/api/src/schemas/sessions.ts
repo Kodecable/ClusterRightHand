@@ -452,3 +452,28 @@ export const QuotaApprovalSchema = z
 		budgetUsedTokens: z.number().describe("The budget measure spent by the tree."),
 	})
 	.meta({ id: "QuotaApproval" });
+
+export const SessionGoalBodySchema = z.discriminatedUnion("action", [
+	z.object({
+		action: z.literal("set"),
+		objective: z.string().trim().min(1).max(4000),
+		requestId: z.string().min(1).max(200),
+	}),
+	z.object({ action: z.literal("pause"), goalId: z.string().min(1).max(200).optional() }),
+]);
+
+export const SessionGoalResponseSchema = z.object({
+	goal: z
+		.object({
+			id: z.string(),
+			objective: z.string(),
+			revision: z.number().int(),
+			state: z.enum(["working", "blocked", "complete"]),
+			reason: z.string().nullable(),
+			reasonCode: z.enum(["user_paused", "reported", "round_limit", "quota", "run_failed"]).nullable(),
+			rounds: z.number().int(),
+			roundLimit: z.number().int(),
+			armed: z.boolean(),
+		})
+		.nullable(),
+});

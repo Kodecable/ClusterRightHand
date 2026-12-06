@@ -103,18 +103,24 @@ export function NewSessionPage() {
 	// The session does not exist yet, so there is nothing to compact. `/compact` stays a draft that is not
 	// sent; the hint says why rather than silently posting it as a message.
 	const compactUnavailable = parsedCommand?.command.name === "compact";
+	const goalUnavailable = parsedCommand?.command.name === "goal";
 	const unknownCommand = isUnknownSlashCommand(text);
 	const canSend =
 		chosen !== undefined &&
 		text.trim() !== "" &&
 		!create.isPending &&
 		!compactUnavailable &&
+		!goalUnavailable &&
 		!attachments.busy &&
 		attachments.failures === 0;
 
 	const submit = async () => {
 		if (compactUnavailable) {
 			setSendError(t`Compaction is not available before the session exists.`);
+			return;
+		}
+		if (goalUnavailable) {
+			setSendError(t`Open a session before setting a goal.`);
 			return;
 		}
 		if (!canSend || chosen === undefined) return;
@@ -247,6 +253,11 @@ export function NewSessionPage() {
 				{compactUnavailable && (
 					<p className="px-3 pb-1 text-xs text-warn" data-testid="slash-hint">
 						<Trans>Compaction is not available before the session exists.</Trans>
+					</p>
+				)}
+				{goalUnavailable && (
+					<p className="px-3 text-xs text-muted-foreground">
+						<Trans>Open a session before setting a goal.</Trans>
 					</p>
 				)}
 				{unknownCommand && !compactUnavailable && <UnknownCommandHint />}

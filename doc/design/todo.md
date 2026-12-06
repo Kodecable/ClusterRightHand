@@ -100,18 +100,18 @@ calls that held the list. The model must keep seeing its plan, so the list is at
 ## Background bar
 
 The strip above the composer ([WebUI](webui.md#background-bar)) is always shown in a root session and
-has two sides:
+shows the following controls in order:
 
 - **Left: background jobs.** As today: how many jobs are running and waiting, and the tree in a popover
   (a bottom sheet on narrow screens). With no active job it reads **0 background jobs** and opens
   nothing.
-- **Right: the todo list.** The progress and the current item: `2/5 · Roll out the new config to
+- **The todo list.** The progress and the current item: `2/5 · Roll out the new config to
   web-1..3`, with more `in_progress` items counted as `+1`. It truncates; the full list opens in its own
-  popover or sheet, one row per item with a status icon (done, active, pending). With no list the right
-  side shows nothing.
+  popover or sheet, one row per item with a status icon (done, active, pending). When Goal is visible, an empty list shows a compact status label.
+- **Goal.** The current goal's status opens its objective, round count and available actions in the
+  same popover or bottom-sheet layout. A root session owner can open Goal before setting an objective.
 
-A subagent session shows the bar with its jobs only. Both sides keep the width limits of the jobs tree:
-long text truncates, nothing scrolls sideways.
+A subagent session shows the bar with its jobs only. Long text truncates so the controls fit on one row.
 
 A `todo_write` call renders in the transcript as one compact tool row: `3/5 done · Roll out the new
 config to web-1..3`, opening the call's arguments like any tool row.
@@ -126,6 +126,6 @@ config to web-1..3`, opening the call's arguments like any tool row.
 
 - [Agent runtime](agent-runtime.md): the tool, its availability in root sessions only, and the list on
   the compaction summary.
-- [WebUI](webui.md): the background bar's two sides and the `todo_write` row.
+- [WebUI](webui.md): the background bar controls and the `todo_write` row.
 - [Data model](data-model.md): `sessions.todos`.
 - [Access control](access-control.md): who sees the list.

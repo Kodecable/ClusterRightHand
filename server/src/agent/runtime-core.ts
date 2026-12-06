@@ -157,6 +157,7 @@ export interface AgentRuntimeOptions {
 
 /** What every runtime module works with; `AgentRuntime` fills it in and owns it. */
 export interface RuntimeHost {
+	readonly goals: import("./goals.ts").GoalRuntime;
 	readonly db: Db;
 	readonly options: AgentRuntimeOptions;
 	readonly models: ModelConfig;

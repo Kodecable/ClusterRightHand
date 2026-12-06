@@ -184,6 +184,8 @@ async function trackCompaction(
 		if (res.numUpdatedRows === 0n) return;
 		await recordTreeReply(host.db, sessionId, "running", "idle");
 		host.sessionList.publishSession(sessionId);
+		host.noticeActivity.notify(sessionId);
+		host.goals.kick(host, sessionId);
 	} catch (err) {
 		if (!host.closing()) console.error("agent runtime: recording a compaction's end failed:", err);
 	}
@@ -290,19 +292,20 @@ async function submitInputLocked(
 	const content = withSentTime(cleanInput(options.content ?? text), new Date(), timeZone);
 	// Every user input is placed as a crh entry whose data the transcript reads: its attachments, and the client id
 	// its pending row is replaced by once a boundary places it (doc/design/agent-runtime.md "Message delivery").
+	const steer =
+		options.userAuthored === true &&
+		actor.type === "user" &&
+		actor.id === row.owner_user_id &&
+		row.parent_session_id === null;
 	const data = {
 		clientId: requestId,
+		...(steer ? { goalOwner: true } : {}),
 		...(options.attachments !== undefined && options.attachments.length > 0
 			? { attachments: options.attachments }
 			: {}),
 	};
 	// The owner's own message in a root session is placed at the next step boundary; a shared user's message and a
 	// subagent's follow up after the run answers (doc/design/agent-runtime.md "Message delivery").
-	const steer =
-		options.userAuthored === true &&
-		actor.type === "user" &&
-		actor.id === row.owner_user_id &&
-		row.parent_session_id === null;
 	const draft = {
 		type: "input" as const,
 		content,

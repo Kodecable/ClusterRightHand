@@ -184,11 +184,13 @@ function NoticeRow({ notice }: { notice: NoticeItem }) {
 	return (
 		<div className="flex justify-center px-3 pb-2.5">
 			<p data-testid="notice-line" className="max-w-[92%] text-center text-xs text-muted-foreground">
-				{notice.type === "quota_request"
-					? t`A subagent's quota ran out`
-					: notice.type === "agent_request"
-						? t`A subagent request woke the agent`
-						: t`The agent was woken`}
+				{notice.type === "goal_round"
+					? t`Goal continuation · Round ${notice.round}`
+					: notice.type === "quota_request"
+						? t`A subagent's quota ran out`
+						: notice.type === "agent_request"
+							? t`A subagent request woke the agent`
+							: t`The agent was woken`}
 			</p>
 		</div>
 	);

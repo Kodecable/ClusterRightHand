@@ -52,6 +52,7 @@ export function SessionPage() {
 	const rootId = useSessionRootId(session.data);
 	const tree = useSessionTreeSync(sessionId, rootId);
 	const events = useSessionEvents(sessionId);
+	const [openGoalSessionId, setOpenGoalSessionId] = useState<string>();
 	const approvals = useApprovals();
 	const insertNow = useInsertNow(sessionId);
 	// A pending row is placed now only while the decision dock does not hold the composer: a waiting decision
@@ -293,8 +294,22 @@ export function SessionPage() {
 				revision={events.jobsRevision}
 				isRoot={view.parentSessionId === null}
 				todos={events.todos === undefined ? view.todos : events.todos}
+				goal={
+					isRoot && view.scheduleId === null && (view.capabilities.configure || events.goal)
+						? {
+								value: events.goal ?? null,
+								open: openGoalSessionId === sessionId,
+								onOpenChange: (open) => setOpenGoalSessionId(open ? sessionId : undefined),
+							}
+						: undefined
+				}
 			/>
-			<SessionFooter session={view} rootId={rootId} stoppable={events.state.running || busy || compacting} />
+			<SessionFooter
+				session={view}
+				rootId={rootId}
+				stoppable={events.state.running || busy || compacting}
+				onOpenGoal={() => setOpenGoalSessionId(sessionId)}
+			/>
 		</div>
 	);
 }

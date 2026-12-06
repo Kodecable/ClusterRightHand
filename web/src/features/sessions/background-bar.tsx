@@ -1,4 +1,4 @@
-import type { JobView, TodoItem } from "@crh/api";
+import type { JobView, SessionGoal, TodoItem } from "@crh/api";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -25,12 +25,11 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { actionText } from "@/lib/action-text";
 import { formatDuration } from "@/lib/format";
 import { cn, linkClass } from "@/lib/utils";
+import { GoalSide } from "./goal-bar";
 
 /**
- * The always-shown strip above the composer (doc/design/todo.md "Background bar"). A root session has two
- * sides in one row: the active background jobs on the left and its todo list's progress on the right. A
- * subagent session shows the jobs side only. Nothing scrolls sideways; long text truncates and the lists keep
- * the width rules of the jobs tree.
+ * The strip above the composer (doc/design/todo.md "Background bar"): jobs, todos, and the root session's
+ * goal in one row. Long summaries truncate and the controls open details outside the row.
  */
 export function BackgroundBar({
 	sessionId,
@@ -38,6 +37,7 @@ export function BackgroundBar({
 	revision,
 	isRoot,
 	todos,
+	goal,
 }: {
 	sessionId: string;
 	/** Only the session's owner sees Stop, like the extensions button in the session header. */
@@ -48,12 +48,45 @@ export function BackgroundBar({
 	isRoot: boolean;
 	/** The session's current list; null when it has none or cleared it. Ignored for a subagent. */
 	todos: readonly TodoItem[] | null;
+	/** Absent when goals do not apply to the session or are hidden from its viewer. */
+	goal?: { value: SessionGoal | null; open: boolean; onOpenChange: (open: boolean) => void };
 }) {
 	const isMobile = useIsMobile();
+	const showGoal = isRoot && goal !== undefined;
 	const content = (
 		<>
-			<BackgroundJobsSide sessionId={sessionId} isOwner={isOwner} revision={revision} isMobile={isMobile} />
-			{isRoot && todos !== null && todos.length > 0 && <TodoSide todos={todos} isMobile={isMobile} />}
+			<BackgroundJobsSide
+				sessionId={sessionId}
+				isOwner={isOwner}
+				revision={revision}
+				isMobile={isMobile}
+				balanced={showGoal}
+			/>
+			{isRoot && todos && todos.length > 0 ? (
+				<TodoSide todos={todos} isMobile={isMobile} />
+			) : showGoal ? (
+				<span
+					className="inline-flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground"
+					data-testid="todo-bar"
+					data-empty="true"
+				>
+					<ListTodoIcon className="size-3.5 shrink-0" aria-hidden="true" />
+					<span className="min-w-0 truncate">
+						<Trans>No to-dos</Trans>
+					</span>
+				</span>
+			) : null}
+			{showGoal && (
+				<GoalSide
+					key={sessionId}
+					sessionId={sessionId}
+					goal={goal.value}
+					isOwner={isOwner}
+					isMobile={isMobile}
+					open={goal.open}
+					onOpenChange={goal.onOpenChange}
+				/>
+			)}
 		</>
 	);
 	if (isMobile) {
@@ -86,11 +119,13 @@ function BackgroundJobsSide({
 	isOwner,
 	revision,
 	isMobile,
+	balanced,
 }: {
 	sessionId: string;
 	isOwner: boolean;
 	revision: number;
 	isMobile: boolean;
+	balanced: boolean;
 }) {
 	const { t } = useLingui();
 	const [open, setOpen] = useState(false);
@@ -125,7 +160,10 @@ function BackgroundJobsSide({
 	if (items.length === 0) {
 		return (
 			<span
-				className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground"
+				className={cn(
+					"inline-flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground",
+					balanced ? "flex-1" : "max-w-[55%] shrink-0",
+				)}
 				data-testid="background-bar"
 				data-empty="true"
 			>
@@ -139,7 +177,10 @@ function BackgroundJobsSide({
 			type="button"
 			variant="ghost"
 			size="xs"
-			className="min-w-0 max-w-[55%] shrink-0 justify-start gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
+			className={cn(
+				"min-w-0 justify-start gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50",
+				balanced ? "flex-1" : "max-w-[55%] shrink-0",
+			)}
 			data-testid="background-bar"
 			aria-label={t`Background jobs`}
 			aria-expanded={open}
@@ -198,7 +239,7 @@ function BackgroundJobsSide({
 	);
 }
 
-/** The right side: the todo progress, and every item in its own popover or bottom sheet. */
+/** The todo progress, and every item in its own popover or bottom sheet. */
 function TodoSide({ todos, isMobile }: { todos: readonly TodoItem[]; isMobile: boolean }) {
 	const { t } = useLingui();
 	const [open, setOpen] = useState(false);

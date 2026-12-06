@@ -19,6 +19,11 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
 		args: msg`[instructions]`,
 		description: msg`Summarize older context to free up the context window. Optional instructions guide the summary.`,
 	},
+	{
+		name: "goal",
+		args: msg`[objective | pause]`,
+		description: msg`Set, view, or pause the session goal.`,
+	},
 ];
 
 /**

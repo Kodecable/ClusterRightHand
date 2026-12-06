@@ -1,4 +1,4 @@
-import type { EntryRecord, SessionEvent, TodoItem } from "@crh/api";
+import type { EntryRecord, SessionEvent, SessionGoal, TodoItem } from "@crh/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, enc } from "@/lib/api/client";
 import { subscribeSse } from "@/lib/api/sse";
@@ -30,6 +30,7 @@ export interface SessionEvents {
 	 * The page falls back to the session view's `todos` until then.
 	 */
 	todos: readonly TodoItem[] | null | undefined;
+	goal?: SessionGoal | null;
 }
 
 /** Whether an event makes the session's jobs stale. */
@@ -88,6 +89,7 @@ export function structureKey(state: SessionState): string {
  * overwrite the live message.
  */
 export function useSessionEvents(id: string | undefined): SessionEvents {
+	const [goal, setGoal] = useState<SessionGoal | null>(null);
 	const [state, setState] = useState<SessionState>(initialState);
 	const [connection, setConnection] = useState<Connection>("connecting");
 	const [error, setError] = useState<ApiError | undefined>(undefined);
@@ -104,6 +106,7 @@ export function useSessionEvents(id: string | undefined): SessionEvents {
 		streams.disposeAll();
 		setState(initialState);
 		setTodos(undefined);
+		setGoal(null);
 		setError(undefined);
 		if (id === undefined || id === "") {
 			setConnection("connecting");
@@ -118,7 +121,11 @@ export function useSessionEvents(id: string | undefined): SessionEvents {
 				const events = data.filter(isSessionEvent);
 				if (events.length === 0) return;
 				if (events.some(touchesJobs)) setJobsRevision((value) => value + 1);
-				for (const event of events) if (event.type === "todo.changed") setTodos(event.todos);
+				for (const event of events) {
+					if (event.type === "todo.changed") setTodos(event.todos);
+					if (event.type === "goal.changed") setGoal(event.goal);
+					if (event.type === "snapshot") setGoal(event.snapshot.goal ?? null);
+				}
 				const next = reduceAll(stateRef.current, events);
 				stateRef.current = next;
 				streams.sync(next);
@@ -156,5 +163,5 @@ export function useSessionEvents(id: string | undefined): SessionEvents {
 		[streams],
 	);
 
-	return { state, connection, error, streams, applyHistory, jobsRevision, todos };
+	return { state, connection, error, streams, applyHistory, jobsRevision, todos, goal };
 }

@@ -10,6 +10,8 @@ import {
 	SessionEntriesResponseSchema,
 	SessionExtensionsResponseSchema,
 	SessionForkBodySchema,
+	SessionGoalBodySchema,
+	SessionGoalResponseSchema,
 	SessionIdParamSchema,
 	SessionInsertNowParamSchema,
 	SessionListQuerySchema,
@@ -287,6 +289,15 @@ const insertNowRoute = defineRoute({
 			...json(ErrorResponseSchema),
 		},
 	},
+});
+
+const goalRoute = defineRoute({
+	method: "post",
+	path: "/sessions/{id}/goal",
+	summary: "Set or pause the current goal in an owned root session",
+	agent: "deny",
+	request: { params: SessionIdParamSchema, body: { required: true, ...json(SessionGoalBodySchema) } },
+	responses: { 200: { description: "The current goal", ...json(SessionGoalResponseSchema) } },
 });
 
 const compactRoute = defineRoute({
@@ -796,6 +807,13 @@ export function sessionRoutes(db: Db, options: SessionRoutesOptions) {
 			});
 		}
 		throw new HTTPException(403, { message: "the owner only" });
+	});
+
+	app.openapi(goalRoute, async (c) => {
+		const { id } = c.req.valid("param");
+		const { session } = await requireSession(c, id, "owner");
+		const goal = await runtime.commandGoal(session.id, c.get("user"), c.req.valid("json"));
+		return c.json({ goal }, 200);
 	});
 
 	/** `{ instructions? }`: a manual compaction; the summary is made in the background (doc/design/agent-runtime.md "Sessions"). */

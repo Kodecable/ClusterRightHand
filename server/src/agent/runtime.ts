@@ -1,4 +1,10 @@
-import type { ChatAttachment, JobNotice, SessionExtension as SessionExtensionView } from "@crh/api";
+import type {
+	ChatAttachment,
+	JobNotice,
+	SessionExtension as SessionExtensionView,
+	SessionGoal,
+	SessionGoalCommand,
+} from "@crh/api";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
 	createRegistry,
@@ -23,6 +29,7 @@ import { TOOLS } from "../tools/catalog.ts";
 import { execJobRenderers } from "../tools/job-renderers.ts";
 import { KeyedQueue } from "../util/keyed-queue.ts";
 import { clusterExtension, directToolsExtension, sessionExtensionViews, syncSessionExtensions } from "./extension.ts";
+import { GoalRuntime } from "./goals.ts";
 import { GenerationTimings } from "./latency.ts";
 import { ModelPresets } from "./model-presets.ts";
 import { CLIENT_IDENTITY, type ModelRef } from "./models.ts";
@@ -151,6 +158,7 @@ export class AgentRuntime {
 		this.#sessionList = new SessionListHub({ db: options.db, ...(options.sessionList ?? {}) });
 		this.#host = {
 			db: options.db,
+			goals: new GoalRuntime(),
 			options,
 			models: options.models,
 			audit: options.audit,
@@ -388,6 +396,7 @@ export class AgentRuntime {
 		// review hooks above, so it cannot create a marked request nobody reviews.
 		runtime.#supervise();
 		await runtime.#reconcileParkedTasks(runtime.#harness);
+		await runtime.#host.goals.recover(runtime.#host);
 		await recoverInterruptions(runtime.#host);
 		runtime.#harness.resume(); // runs and tool calls the last process left unfinished
 		// Durable has resumed the runs; correct every cached session state before requests are accepted.
@@ -507,6 +516,7 @@ export class AgentRuntime {
 				// waits of the sessions whose run is over: nothing can decide them any more.
 				try {
 					await this.#reconcileParkedTasks(this.#harness);
+					await this.#host.goals.recover(this.#host);
 					await recoverInterruptions(this.#host);
 					this.#harness.resume();
 					await reconcileSessionStates(this.#host);
@@ -615,6 +625,7 @@ export class AgentRuntime {
 
 	async close(): Promise<void> {
 		this.#closing = true;
+		this.#host.goals.disarmAll();
 		// A state refresh already in flight may still read the Harness (`inputSettled`), so it must finish before
 		// the Harness closes; none races the close. A refresh requested from here on skips the Harness
 		// (`refreshState`), and the next process reconciles every state at startup (`reconcileSessionStates`).
@@ -648,6 +659,28 @@ export class AgentRuntime {
 	 */
 	async availableExtensions(ownerUserId: string): Promise<SessionExtensionView[]> {
 		return sessionExtensionViews(this.#options, ownerUserId, []);
+	}
+
+	async getGoal(sessionId: string): Promise<SessionGoal | null> {
+		return this.#host.goals.get(this.#host, sessionId);
+	}
+
+	async commandGoal(sessionId: string, by: SessionUser, command: SessionGoalCommand): Promise<SessionGoal | null> {
+		return this.#host.goals.command(this.#host, sessionId, by, command);
+	}
+
+	async goalForRequest(sessionId: string, conversationId: string): Promise<SessionGoal | null> {
+		return this.#host.goals.forRequest(this.#host, sessionId, conversationId);
+	}
+
+	async reportGoal(
+		sessionId: string,
+		goalId: string,
+		revision: number,
+		state: "blocked" | "complete",
+		reason: string,
+	): Promise<boolean> {
+		return this.#host.goals.report(this.#host, sessionId, goalId, revision, state, reason);
 	}
 
 	async getSession(id: string): Promise<SessionView | undefined> {

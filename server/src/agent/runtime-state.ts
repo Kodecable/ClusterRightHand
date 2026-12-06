@@ -385,6 +385,7 @@ export async function settleInput(
 	) {
 		maybeGenerateTitle(host, sessionId, submissionId);
 	}
+	host.goals.kick(host, sessionId);
 }
 
 /**
