@@ -98,19 +98,19 @@ class WebdavLibraryBackend implements LibraryBackend {
 		return { size, sha256: hash.digest("hex") };
 	}
 
-	get(key: string, start = 0): Readable {
-		return Readable.from(this.#get(key, start));
+	get(key: string, start = 0, signal?: AbortSignal): Readable {
+		return Readable.from(this.#get(key, start, signal));
 	}
 
 	/**
 	 * A read from `start` asks for a range; a server that ignores it answers 200 with the whole object,
 	 * whose leading bytes are then skipped (doc/design/library.md "Backends").
 	 */
-	async *#get(key: string, start: number): AsyncGenerator<Uint8Array> {
-		const response = await this.#fetch(
-			this.#objectUrl(key),
-			start > 0 ? { headers: { range: `bytes=${start}-` } } : {},
-		);
+	async *#get(key: string, start: number, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
+		const response = await this.#fetch(this.#objectUrl(key), {
+			...(start > 0 ? { headers: { range: `bytes=${start}-` } } : {}),
+			...(signal === undefined ? {} : { signal }),
+		});
 		if (!response.ok || response.body === null) {
 			throw new Error(`library WebDAV: GET ${key} failed with ${response.status}`);
 		}

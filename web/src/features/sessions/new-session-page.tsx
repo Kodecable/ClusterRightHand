@@ -17,9 +17,16 @@ import { supportedThinkingLevels, withThinkingLevel } from "@/lib/thinking-level
 import { insertSessionIntoListCaches, useAvailableExtensions, useCreateSession } from "./api";
 import { AttachmentChips, AttachmentMenu, AttachmentPickerDialog, useComposerAttachments } from "./attachments";
 import { ComposerFooter, type ComposerFooterState } from "./composer-footer";
-import { ComposerShell, handleComposerKey, UnknownCommandHint, useTextareaAutosize } from "./composer-input";
+import {
+	ComposerShell,
+	composerMessage,
+	handleComposerKey,
+	UnknownCommandHint,
+	useTextareaAutosize,
+} from "./composer-input";
 import { ExtensionsButton, ExtensionsDialog } from "./extensions-dialog";
-import { isUnknownSlashCommand, parseSlashCommand } from "./slash-commands";
+import { parseSlashCommand } from "./slash-commands";
+import { useSlashCompletion } from "./slash-completion";
 
 /** The draft's textarea grows up to half of the window. */
 const halfWindowHeight = (): number => Math.floor(window.innerHeight / 2);
@@ -104,7 +111,6 @@ export function NewSessionPage() {
 	// sent; the hint says why rather than silently posting it as a message.
 	const compactUnavailable = parsedCommand?.command.name === "compact";
 	const goalUnavailable = parsedCommand?.command.name === "goal";
-	const unknownCommand = isUnknownSlashCommand(text);
 	const canSend =
 		chosen !== undefined &&
 		text.trim() !== "" &&
@@ -124,12 +130,11 @@ export function NewSessionPage() {
 			return;
 		}
 		if (!canSend || chosen === undefined) return;
-		const value = text.trim();
 		setSendError(undefined);
 		try {
 			const session = await create.mutateAsync({
 				requestId,
-				message: value,
+				message: composerMessage(text),
 				...(attachments.sendable.length > 0 ? { attachments: attachments.sendable } : {}),
 				model: withThinkingLevel(chosen, thinkingLevel),
 				rulePreset,
@@ -148,6 +153,15 @@ export function NewSessionPage() {
 			setSendError(errorMessage(err));
 		}
 	};
+
+	const completion = useSlashCompletion({
+		text,
+		textareaRef,
+		onComplete: setText,
+		onSubmit: () => void submit(),
+		skillOwnerId: auth.user?.id,
+		showCommands: false,
+	});
 
 	const saveDefaultModel = (next: ModelRef) => {
 		const key = JSON.stringify(next);
@@ -236,7 +250,8 @@ export function NewSessionPage() {
 					disabled={create.isPending}
 					style={{ maxHeight: "50vh", fieldSizing: "fixed" }}
 					placeholder={t`Ask the agent to do something. Enter sends, Shift+Enter adds a line.`}
-					onKeyDown={(event) => handleComposerKey(event, () => void submit())}
+					{...completion.inputProps}
+					onKeyDown={(event) => handleComposerKey(event, () => void submit(), completion.onKeyDown)}
 					onPaste={(event) => {
 						const files = [...event.clipboardData.files];
 						if (files.length === 0) return;
@@ -246,10 +261,12 @@ export function NewSessionPage() {
 					onChange={(event) => {
 						// Editing does not start a new request id: the draft's id lasts until the session exists.
 						setText(event.target.value);
+						completion.reset();
 						setSendError(undefined);
 					}}
 					className="min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 shadow-none focus-visible:ring-0 dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent"
 				/>
+				{completion.menu}
 				{compactUnavailable && (
 					<p className="px-3 pb-1 text-xs text-warn" data-testid="slash-hint">
 						<Trans>Compaction is not available before the session exists.</Trans>
@@ -260,7 +277,7 @@ export function NewSessionPage() {
 						<Trans>Open a session before setting a goal.</Trans>
 					</p>
 				)}
-				{unknownCommand && !compactUnavailable && <UnknownCommandHint />}
+				{completion.unknownCommand && <UnknownCommandHint />}
 				{sendError !== undefined && (
 					<div className="px-3 pb-1" data-testid="new-session-error">
 						<ErrorText error={new Error(sendError)} />

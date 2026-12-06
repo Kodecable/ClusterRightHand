@@ -2,6 +2,18 @@
 import { z } from "zod";
 import { BinaryBodySchema } from "./common.ts";
 
+export const SkillSuggestionsQuerySchema = z.object({
+	prefix: z
+		.string()
+		.max(1024)
+		.regex(/^[a-z0-9-]*$/)
+		.optional(),
+});
+
+export const SkillSuggestionsResponseSchema = z.object({
+	skills: z.array(z.object({ name: z.string(), description: z.string() })),
+});
+
 /** The three limits of a library; 0 allows nothing. */
 export const LibraryLimitsSchema = z
 	.object({

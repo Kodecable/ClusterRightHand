@@ -66,6 +66,39 @@ test("the composer shows the model, the rule preset and the budget in the footer
 	await expect(page.getByTestId("session-header").getByTestId("composer-budget")).toHaveCount(0);
 });
 
+test("slash skill completion sends a regular message from either composer", async ({ page }) => {
+	const api = await openFooterPage(page);
+	await page.route(
+		(url) => url.pathname === "/api/me/skills" && url.searchParams.get("prefix") === "rev",
+		(route) => route.fulfill({ json: { skills: [{ name: "review", description: "Review the changes" }] } }),
+	);
+	const composer = page.getByTestId("composer-input");
+	await composer.fill("/rev");
+	const suggestion = page.getByTestId("slash-option-review");
+	await expect(suggestion).toContainText("Review the changes");
+	await composer.press("Tab");
+	await expect(composer).toHaveValue("/review ");
+	await composer.fill("/review check this patch");
+	await composer.press("Enter");
+	await expect
+		.poll(() => api.state.requests.find((request) => request.url === "/api/sessions/s1/messages")?.body)
+		.toMatchObject({ text: "/review check this patch" });
+
+	await page.getByTestId("new-session-button").click();
+	const newComposer = page.getByTestId("new-session-input");
+	await newComposer.fill("/rev");
+	await expect(suggestion).toBeVisible();
+	await newComposer.press("Enter");
+	await expect(newComposer).toHaveValue("/review ");
+	await newComposer.fill("/review check the first patch");
+	await newComposer.press("Enter");
+	await expect
+		.poll(
+			() => api.state.requests.find((request) => request.method === "POST" && request.url === "/api/sessions")?.body,
+		)
+		.toMatchObject({ message: "/review check the first patch" });
+});
+
 test("a terminal approval in the session tree shows in the dock and decides through the terminal route", async ({
 	page,
 }) => {

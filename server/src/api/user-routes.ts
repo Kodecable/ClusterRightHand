@@ -4,6 +4,8 @@ import {
 	ErrorResponseSchema,
 	IdParamSchema,
 	OkResponseSchema,
+	SkillSuggestionsQuerySchema,
+	SkillSuggestionsResponseSchema,
 	UserCreateBodySchema,
 	UserDetailSchema,
 	UserGroupDetailResponseSchema,
@@ -24,6 +26,7 @@ import type { ChannelManager } from "../channels/manager.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import { deleteGrantsForUserGroup } from "../cluster/node-access.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
+import { skillSuggestions } from "../library/skills.ts";
 import { Scheduler } from "../scheduler/scheduler.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
@@ -62,6 +65,16 @@ const meRoute = defineRoute({
 	summary: "The signed-in user",
 	agent: "allow",
 	responses: { 200: { description: "The caller", ...json(UserResponseSchema) } },
+});
+
+const mySkillsRoute = defineRoute({
+	method: "get",
+	path: "/me/skills",
+	tags: TAGS,
+	summary: "Suggest skills from the caller's cached personal Library catalog",
+	agent: "allow",
+	request: { query: SkillSuggestionsQuerySchema },
+	responses: { 200: { description: "Up to 20 matching cached skills", ...json(SkillSuggestionsResponseSchema) } },
 });
 
 const directoryRoute = defineRoute({
@@ -267,6 +280,11 @@ export function userRoutes(db: Db, options: UserRoutesOptions = {}) {
 		if (!row) throw new NotFoundError("no such user");
 		const { password_hash: _, ...rest } = row;
 		return c.json({ user: toPublicUser(rest) }, 200);
+	});
+
+	app.openapi(mySkillsRoute, async (c) => {
+		const { prefix = "" } = c.req.valid("query");
+		return c.json({ skills: await skillSuggestions(db, c.get("user").userId, prefix) }, 200);
 	});
 
 	// Everyone in the organization can look up whom to share with; only names, nothing else.

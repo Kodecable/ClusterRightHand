@@ -10,6 +10,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { sql } from "kysely";
 import type { SessionUser } from "../auth/sessions.ts";
+import { invokedSkillName } from "../library/invoked-skill.ts";
 import { UserError } from "../util/errors.ts";
 import { replaceInvalidText } from "../util/text.ts";
 import { syncSessionExtensions } from "./extension.ts";
@@ -289,6 +290,8 @@ async function submitInputLocked(
 		}
 	}
 	// The typed text is the first block and the sent time the last (doc/design/agent-runtime.md "Message time").
+	const resolveAtPlacement =
+		options.userAuthored === true && actor.type === "user" && invokedSkillName(text) !== undefined;
 	const content = withSentTime(cleanInput(options.content ?? text), new Date(), timeZone);
 	// Every user input is placed as a crh entry whose data the transcript reads: its attachments, and the client id
 	// its pending row is replaced by once a boundary places it (doc/design/agent-runtime.md "Message delivery").
@@ -309,7 +312,12 @@ async function submitInputLocked(
 	const draft = {
 		type: "input" as const,
 		content,
-		entry: { kind: "crh.user_input", data, trackRunStart: true },
+		entry: {
+			kind: "crh.user_input",
+			data,
+			trackRunStart: true,
+			...(resolveAtPlacement ? { resolveAtPlacement: true } : {}),
+		},
 		requestId,
 		whenBusy: steer ? ("steer" as const) : ("followUp" as const),
 	};

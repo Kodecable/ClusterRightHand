@@ -1,18 +1,24 @@
 import type { SessionView } from "@crh/api";
 import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ErrorText } from "@/components/error-state";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/lib/session";
-import { cn } from "@/lib/utils";
 import { useAbortSession, useCompactSession, useSendMessage, useSessionGoalCommand } from "./api";
 import { AttachmentChips, AttachmentMenu, AttachmentPickerDialog, useComposerAttachments } from "./attachments";
 import { SessionComposerFooter } from "./composer-footer";
-import { ComposerShell, handleComposerKey, UnknownCommandHint, useTextareaAutosize } from "./composer-input";
+import {
+	ComposerShell,
+	composerMessage,
+	handleComposerKey,
+	UnknownCommandHint,
+	useTextareaAutosize,
+} from "./composer-input";
 import { ComposerMeta } from "./composer-meta";
-import { isUnknownSlashCommand, parseSlashCommand, type SlashCommand, slashSuggestions } from "./slash-commands";
+import { parseSlashCommand } from "./slash-commands";
+import { useSlashCompletion } from "./slash-completion";
 
 const COMMAND_NOT_SENT_HINT = msg`/{name}: {description} (not sent as a message)`;
 
@@ -42,12 +48,6 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 	// The server dedupes sends by request id, so a retry after a lost response
 	// keeps the id of the unanswered attempt; only a success or a new text resets it.
 	const [requestId, setRequestId] = useState<string>();
-	// The highlighted completion and whether Escape dismissed the popup for the
-	// current draft; either resets as soon as the text changes.
-	const [highlighted, setHighlighted] = useState(0);
-	const [dismissed, setDismissed] = useState(false);
-	const listboxId = useId();
-	const optionId = (index: number) => `${listboxId}-option-${index}`;
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const [maxHeight, setMaxHeight] = useState<number>();
 	const send = useSendMessage(session.id);
@@ -96,34 +96,11 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 
 	useTextareaAutosize(textareaRef, text, maxHeight ?? Number.POSITIVE_INFINITY);
 
-	const suggestions = slashSuggestions(text).filter((command) => canSetGoal || command.name !== "goal");
-	const highlightedIndex = suggestions.length === 0 ? -1 : Math.min(highlighted, suggestions.length - 1);
-	const highlightedCommand = highlightedIndex < 0 ? undefined : suggestions[highlightedIndex];
-	const completionOpen = suggestions.length > 0 && !dismissed;
 	const parsedCommand = parseSlashCommand(text);
-	// A lone `/token` with no match is still a normal message; say so while the
-	// user can still fix it, unless a completion is available instead.
-	const unknownCommand = suggestions.length === 0 && isUnknownSlashCommand(text);
-
-	/** Put `/name ` in the draft and leave the caret after the space. */
-	const complete = (command: SlashCommand) => {
-		const next = `/${command.name} `;
-		setText(next);
-		// Completing is editing the draft: the next send is a new message.
-		setRequestId(undefined);
-		setDismissed(false);
-		setHighlighted(0);
-		requestAnimationFrame(() => {
-			const element = textareaRef.current;
-			if (element === null) return;
-			element.focus();
-			element.setSelectionRange(next.length, next.length);
-		});
-	};
 
 	const submit = () => {
-		const value = text.trim();
-		if (value === "" || pending) return;
+		const message = composerMessage(text);
+		if (message === "" || pending) return;
 		// A command asks the server to act instead of sending a message; only an
 		// exact registered name counts, so `/compactor` stays a normal message.
 		const command = parseSlashCommand(text);
@@ -179,7 +156,7 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 		setRequestId(id);
 		send.mutate(
 			{
-				text: value,
+				text: message,
 				requestId: id,
 				...(attachments.sendable.length > 0 ? { attachments: attachments.sendable } : {}),
 			},
@@ -193,42 +170,18 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 		);
 	};
 
-	/** The completion popup's keys, ahead of Enter-to-send; true when the key was handled. */
-	const completionKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-		if (!completionOpen) return false;
-		if (event.key === "ArrowDown") {
-			event.preventDefault();
-			setHighlighted((index) => (index + 1) % suggestions.length);
-			return true;
-		}
-		if (event.key === "ArrowUp") {
-			event.preventDefault();
-			setHighlighted((index) => (index - 1 + suggestions.length) % suggestions.length);
-			return true;
-		}
-		if (event.key === "Tab" && highlightedCommand !== undefined) {
-			event.preventDefault();
-			complete(highlightedCommand);
-			return true;
-		}
-		if (event.key === "Escape") {
-			event.preventDefault();
-			// Stay closed until the draft changes (onChange clears the flag).
-			setDismissed(true);
-			return true;
-		}
-		if (event.key === "Enter" && !event.shiftKey && highlightedCommand !== undefined) {
-			event.preventDefault();
-			if (text === `/${highlightedCommand.name}`) {
-				// Already the whole command: Enter runs it, as with a normal message.
-				submit();
-			} else {
-				complete(highlightedCommand);
-			}
-			return true;
-		}
-		return false;
-	};
+	const completion = useSlashCompletion({
+		text,
+		textareaRef,
+		onComplete: (draft) => {
+			setText(draft);
+			setRequestId(undefined);
+		},
+		onSubmit: submit,
+		skillOwnerId: session.capabilities.chat && canAttach ? auth.user?.id : undefined,
+		showCommands: true,
+		showGoal: canSetGoal,
+	});
 
 	const stop = () => {
 		abort.mutate();
@@ -266,14 +219,8 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 				style={{ maxHeight, fieldSizing: "fixed" }}
 				placeholder={t`Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context.`}
 				disabled={pending}
-				role="combobox"
-				aria-autocomplete="list"
-				aria-controls={completionOpen ? listboxId : undefined}
-				aria-expanded={completionOpen}
-				aria-activedescendant={
-					completionOpen && highlightedCommand !== undefined ? optionId(highlightedIndex) : undefined
-				}
-				onKeyDown={(event) => handleComposerKey(event, submit, completionKey)}
+				{...completion.inputProps}
+				onKeyDown={(event) => handleComposerKey(event, submit, completion.onKeyDown)}
 				onPaste={(event) => {
 					if (!canAttach) return;
 					const files = [...event.clipboardData.files];
@@ -283,53 +230,13 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 				}}
 				onChange={(event) => {
 					setText(event.target.value);
-					setHighlighted(0);
-					setDismissed(false);
+					completion.reset();
 					// A new draft is a new message: a retry must not be deduped against the old one.
 					setRequestId(undefined);
 				}}
 				className="min-h-9 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3 py-2 pr-2 shadow-none focus-visible:ring-0 dark:bg-transparent disabled:bg-transparent dark:disabled:bg-transparent"
 			/>
-			{completionOpen && (
-				<div
-					id={listboxId}
-					role="listbox"
-					aria-label={t`Slash commands`}
-					data-testid="slash-command-list"
-					className="absolute bottom-full left-0 z-20 mb-1 w-full max-w-md rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
-				>
-					{suggestions.map((command, index) => (
-						<div
-							key={command.name}
-							id={optionId(index)}
-							role="option"
-							aria-selected={index === highlightedIndex}
-							tabIndex={-1}
-							data-testid={`slash-option-${command.name}`}
-							className={cn(
-								"cursor-pointer rounded-md px-2 py-1.5 text-sm",
-								index === highlightedIndex && "bg-accent text-accent-foreground",
-							)}
-							onMouseEnter={() => setHighlighted(index)}
-							onMouseDown={(event) => {
-								// Keep the textarea focused; the click only fills the draft.
-								event.preventDefault();
-								complete(command);
-							}}
-						>
-							<div className="flex flex-wrap items-baseline gap-x-1.5">
-								<span className="font-mono">/{command.name}</span>
-								{command.args !== undefined && (
-									<span className="text-xs text-muted-foreground">
-										{typeof command.args === "string" ? command.args : i18n._(command.args)}
-									</span>
-								)}
-							</div>
-							<p className="text-xs text-muted-foreground">{i18n._(command.description)}</p>
-						</div>
-					))}
-				</div>
-			)}
+			{completion.menu}
 			{parsedCommand !== undefined && (
 				<p className="px-3 pb-1 text-xs text-muted-foreground" data-testid="slash-hint">
 					{i18n._({
@@ -341,7 +248,7 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 					})}
 				</p>
 			)}
-			{unknownCommand && <UnknownCommandHint />}
+			{completion.unknownCommand && <UnknownCommandHint />}
 			{error !== null && error !== undefined && (
 				<div className="px-3 pb-1">
 					<ErrorText error={error} />

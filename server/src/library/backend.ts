@@ -29,7 +29,7 @@ export interface LibraryBackend {
 	 * Streams an object, from byte `start` (default 0) to its end: objects never change, so a read may
 	 * begin anywhere (doc/design/library.md "Backends").
 	 */
-	get(key: string, start?: number): Readable;
+	get(key: string, start?: number, signal?: AbortSignal): Readable;
 	/** Deletes an object; a missing object is not an error. */
 	delete(key: string): Promise<void>;
 	/** Every object of the store, for the orphan sweep. */
@@ -105,8 +105,8 @@ class LocalLibraryBackend implements LibraryBackend {
 		}
 	}
 
-	get(key: string, start = 0): Readable {
-		return createReadStream(this.#path(key), start > 0 ? { start } : {});
+	get(key: string, start = 0, signal?: AbortSignal): Readable {
+		return createReadStream(this.#path(key), { ...(start > 0 ? { start } : {}), signal });
 	}
 
 	async delete(key: string): Promise<void> {
@@ -143,6 +143,29 @@ async function* listShardedObjects(root: string): AsyncIterable<LibraryObject> {
 			}
 		}
 	}
+}
+
+/** Read up to `limit` bytes of a Library object. */
+export async function readObjectPrefix(
+	backend: LibraryBackend,
+	key: string,
+	limit: number,
+	signal?: AbortSignal,
+): Promise<Buffer> {
+	const stream = signal === undefined ? backend.get(key) : backend.get(key, 0, signal);
+	const chunks: Buffer[] = [];
+	let length = 0;
+	try {
+		for await (const chunk of stream) {
+			const bytes = Buffer.from(chunk as Uint8Array).subarray(0, limit - length);
+			chunks.push(bytes);
+			length += bytes.length;
+			if (length >= limit) break;
+		}
+	} finally {
+		stream.destroy();
+	}
+	return Buffer.concat(chunks, length);
 }
 
 /** Convenience for tests and small callers: writes a buffer as one object. */

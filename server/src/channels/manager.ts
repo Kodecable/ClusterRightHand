@@ -25,6 +25,7 @@ import { extensionsForUser } from "../extensions/store.ts";
 import type { MasterKey } from "../keys/master-key.ts";
 import type { LibraryBackend } from "../library/backend.ts";
 import { beginLibraryUpload } from "../library/files.ts";
+import { findInvokedSkillFile, invokedSkillName } from "../library/invoked-skill.ts";
 import { findUserLibrary, libraryRef } from "../library/library.ts";
 import { validateLibraryPath } from "../library/paths.ts";
 import type { ScheduleReportInput } from "../scheduler/scheduler.ts";
@@ -611,7 +612,11 @@ export class ChannelManager {
 		const target: ChannelTarget = { chatId: message.chatId, topicId: message.topicId };
 		const command = parseCommand(message.text);
 		if (command !== undefined) {
-			await this.#runCommand(adapter, row, message, command, target);
+			const sender = await this.#runCommand(adapter, row, message, command, target);
+			if (sender) {
+				await this.#deliverMessage(row, message, sender.user, adapter, target, sender.locale);
+				return;
+			}
 			const account = await accountByPlatform(this.#options.db, row.id, adapter.platform, message.platformUserId);
 			// A command never sends its attachments: they are not downloaded, and the user is told so.
 			if (message.files.length > 0) {
@@ -635,6 +640,17 @@ export class ChannelManager {
 			return;
 		}
 		const locale = await this.#localeForAccount(account, message.languageCode);
+		await this.#deliverMessage(row, message, user, adapter, target, locale);
+	}
+
+	async #deliverMessage(
+		row: ChannelRow,
+		message: import("./model.ts").InboundMessage,
+		user: SessionUser,
+		adapter: ChannelAdapter,
+		target: ChannelTarget,
+		locale: UserSettingsLocale,
+	): Promise<void> {
 		const m = messagesFor(locale);
 		if (message.text === null && message.files.length === 0) {
 			await adapter.sendText(target, m.unsupported);
@@ -665,14 +681,14 @@ export class ChannelManager {
 		await this.#submitMessage(row, thread, user, message, attachments, adapter, target, locale);
 	}
 
-	/** Runs a command; a leading `/` is always a command, and an unknown one is answered with a hint. */
+	/** Runs a built-in, returns a sender for a matching Library skill, or answers with the unknown-command hint. */
 	async #runCommand(
 		adapter: ChannelAdapter,
 		row: ChannelRow,
 		message: import("./model.ts").InboundMessage,
 		command: { name: string; args: string[] },
 		target: ChannelTarget,
-	): Promise<void> {
+	): Promise<{ user: SessionUser; locale: UserSettingsLocale } | undefined> {
 		if (command.name === "link") {
 			await this.#link(adapter, row, message, command.args[0] ?? "");
 			return;
@@ -733,6 +749,10 @@ export class ChannelManager {
 		if (command.name === "stop") {
 			await this.#stopCommand(adapter, row, message, user, target, m);
 			return;
+		}
+		const skillName = invokedSkillName(message.text ?? "");
+		if (skillName !== undefined && (await findInvokedSkillFile(this.#options.db, user.userId, skillName))) {
+			return { user, locale };
 		}
 		await adapter.sendText(target, m.unknownCommand(command.name));
 	}

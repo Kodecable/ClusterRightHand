@@ -1,3 +1,4 @@
+import { BUILTIN_SESSION_COMMANDS } from "@crh/api";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 
@@ -7,24 +8,27 @@ import { msg } from "@lingui/core/macro";
  * completion popup and `parseSlashCommand` can never disagree about them.
  */
 export interface SlashCommand {
-	name: string;
+	name: (typeof BUILTIN_SESSION_COMMANDS)[number];
 	/** The argument hint shown after the name; a plain string stays untranslated. */
 	args?: MessageDescriptor | string;
 	description: MessageDescriptor;
 }
 
-export const SLASH_COMMANDS: readonly SlashCommand[] = [
-	{
-		name: "compact",
+const commandHints: Record<SlashCommand["name"], Omit<SlashCommand, "name">> = {
+	compact: {
 		args: msg`[instructions]`,
 		description: msg`Summarize older context to free up the context window. Optional instructions guide the summary.`,
 	},
-	{
-		name: "goal",
+	goal: {
 		args: msg`[objective | pause]`,
 		description: msg`Set, view, or pause the session goal.`,
 	},
-];
+};
+
+export const SLASH_COMMANDS: readonly SlashCommand[] = BUILTIN_SESSION_COMMANDS.map((name) => ({
+	name,
+	...commandHints[name],
+}));
 
 /**
  * The command and trimmed arguments of an exact `/<name> [args]` draft, or

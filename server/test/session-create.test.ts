@@ -9,6 +9,7 @@ import { Cluster } from "../src/cluster/cluster.ts";
 import { TaskGroups } from "../src/cluster/task-groups.ts";
 import { CallRunner } from "../src/extensions/call-runner.ts";
 import { MasterKey } from "../src/keys/master-key.ts";
+import { findLibraryByRef } from "../src/library/library.ts";
 import type { Db } from "../src/storage/db.ts";
 import { createUser } from "../src/users/service.ts";
 import { type App, call, login, makeApp } from "./helpers/api.ts";
@@ -58,6 +59,32 @@ const create = (body: Record<string, unknown>) => call(app, "/api/sessions", { c
 
 const sessionRows = (requestId: string) =>
 	db.selectFrom("sessions").selectAll().where("create_request_id", "=", requestId).execute();
+
+it("returns a fixed, prefix-filtered set of cached skill suggestions without consulting Library files", async () => {
+	const library = await findLibraryByRef(db, "user:creator");
+	if (!library) throw new Error("missing test Library");
+	const names = Array.from({ length: 23 }, (_, index) => `review-${String(index).padStart(2, "0")}`);
+	await db
+		.insertInto("library_skills")
+		.values(
+			[...names, "other"].map((name) => ({
+				library_id: library.row.id,
+				path: `skills/${name}/SKILL.md`,
+				sha256: "cached",
+				name,
+				description: `Description of ${name}`,
+				invalid: null,
+			})),
+		)
+		.execute();
+	const response = await call(app, "/api/me/skills?prefix=review", { cookie });
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({
+		skills: names.slice(0, 20).map((name) => ({ name, description: `Description of ${name}` })),
+	});
+	const narrow = await call(app, "/api/me/skills?prefix=review-22", { cookie });
+	expect(await narrow.json()).toEqual({ skills: [{ name: "review-22", description: "Description of review-22" }] });
+});
 
 it("creates the session and submits the message in one request, returning 201", async () => {
 	const requestId = "create-and-send";

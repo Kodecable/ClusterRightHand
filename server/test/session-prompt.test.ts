@@ -23,8 +23,9 @@ import { CallRunner } from "../src/extensions/call-runner.ts";
 import { MasterKey } from "../src/keys/master-key.ts";
 import { AGENTS_MD_MAX_BYTES } from "../src/library/agents-md.ts";
 import { createLibraryBackend, type LibraryBackend } from "../src/library/backend.ts";
-import { beginLibraryUpload } from "../src/library/files.ts";
+import { beginLibraryUpload, deleteLibraryFile } from "../src/library/files.ts";
 import { findLibraryByRef } from "../src/library/library.ts";
+import { skillSuggestions } from "../src/library/skills.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
@@ -35,6 +36,10 @@ import { waitSubmission } from "./helpers/runtime.ts";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const faux = fauxProvider();
+const tiny = fauxProvider({
+	provider: "skill-compaction-faux",
+	models: [{ id: "tiny", contextWindow: 64, maxTokens: 32 }],
+});
 const model = () => ({ provider: faux.provider.id, modelId: faux.getModel().id });
 
 let db: Db;
@@ -87,6 +92,7 @@ beforeAll(async () => {
 	const cluster = new Cluster(db, { audit, libraryBackend: backend });
 	const models = new ModelConfig(db, MasterKey.generate());
 	models.addProvider(faux.provider);
+	models.addProvider(tiny.provider);
 	await models.reload();
 	runtime = await AgentRuntime.open({
 		callRunner: new CallRunner(),
@@ -96,6 +102,7 @@ beforeAll(async () => {
 		cluster,
 		taskGroups: new TaskGroups(db, cluster, { audit }),
 		audit,
+		compaction: { keepRecentTokens: 1, backgroundTokens: 0 },
 	});
 	const user = await createUser(db, { username: "alice", kind: "member", password: "password-123" });
 	alice = { sessionId: "prompt", userId: user.id, username: user.username, kind: "member" };
@@ -232,6 +239,167 @@ it("ends each user message with its sent time in the sender's zone, and falls ba
 	// The earlier message is sent again exactly as stored.
 	const again = (captured[1] as TranscriptContext).messages.filter((message) => message.role === "user")[0];
 	expect(again?.content).toEqual(content);
+});
+
+it("loads a slash skill from the current Library file independently of cached suggestions", async () => {
+	const owner = await member("slash-owner");
+	const guest = await member("slash-guest");
+	const path = "skills/review-notes/SKILL.md";
+	const ownerRef = `user:${owner.username}`;
+	const header = "---\nname: review-notes\ndescription: Review notes\n---\n";
+	await uploadToLibrary(ownerRef, path, `${header}Use the owner's instructions.`);
+	await uploadToLibrary(`user:${guest.username}`, path, `${header}Use the guest's instructions.`);
+	const library = await findLibraryByRef(db, ownerRef);
+	if (!library) throw new Error("missing test Library");
+	const cached = await db
+		.deleteFrom("library_skills")
+		.where("library_id", "=", library.row.id)
+		.where("path", "=", path)
+		.returningAll()
+		.executeTakeFirstOrThrow();
+	expect(await skillSuggestions(db, owner.userId, "review")).toEqual([]);
+
+	const session = await runtime.createSession(owner, { title: "Slash skill", model: model(), rulePreset: "ask" });
+	const captured: TranscriptContext[] = [];
+	const text = "/review-notes\nReview these notes.";
+	await submitAndCapture(session.id, text, captured, { by: guest });
+	const withSkill = lastUserContent(captured[0] as TranscriptContext);
+	expect(withSkill[0]?.text).toBe(text);
+	expect(withSkill[1]?.text).toBe("The user is invoking the review-notes skill.");
+	expect(withSkill[2]?.text).toContain(`${header}Use the owner's instructions.`);
+	expect(withSkill[2]?.text).toContain("skills/review-notes/");
+	expect(withSkill[2]?.text).not.toContain("guest's instructions");
+	expect(withSkill[3]?.text).toMatch(/^\[Sent /);
+	const firstHistory = await runtime.entriesPage(session.id, undefined, 20);
+	expect(firstHistory.entries.find((entry) => entry.kind === "crh.user_input")?.data).toMatchObject({
+		skill: { libraryId: library.row.id, path },
+	});
+
+	await uploadToLibrary(ownerRef, path, `${header}Use the updated instructions.`);
+	const get = vi.spyOn(backend, "get");
+	try {
+		await submitAndCapture(session.id, text, captured, { by: owner });
+		expect(lastUserContent(captured.at(-1) as TranscriptContext)).toEqual([
+			{ type: "text", text },
+			{ type: "text", text: "The user is invoking the review-notes skill." },
+			{ type: "text", text: expect.stringMatching(/^\[Sent /) },
+		]);
+		expect(get).not.toHaveBeenCalled();
+	} finally {
+		get.mockRestore();
+	}
+
+	for (const draft of [" /review-notes", "try /review-notes", "/review-notes, now", "/review-notes/file"]) {
+		await submitAndCapture(session.id, draft, captured, { by: owner });
+		expect(lastUserContent(captured.at(-1) as TranscriptContext)).toHaveLength(2);
+	}
+
+	faux.setResponses([fauxAssistantMessage([fauxText("The user invoked review-notes earlier.")])]);
+	expect(await runtime.compact(session.id, owner)).toMatchObject({ outcome: "started" });
+	await runtime.waitForIdle();
+	await submitAndCapture(session.id, "/review-notes", captured, { by: owner });
+	expect(lastUserContent(captured.at(-1) as TranscriptContext)[2]?.text).toContain("Use the updated instructions.");
+
+	await deleteLibraryFile(db, backend, library.row.id, path);
+	await db.insertInto("library_skills").values(cached).execute();
+	expect(await skillSuggestions(db, owner.userId, "review")).toEqual([
+		{ name: "review-notes", description: "Review notes" },
+	]);
+	const fresh = await runtime.createSession(owner, { title: "Missing skill", model: model(), rulePreset: "ask" });
+	await submitAndCapture(fresh.id, "/review-notes", captured, { by: owner });
+	expect(lastUserContent(captured.at(-1) as TranscriptContext)).toHaveLength(2);
+});
+
+it("clips a skill on a UTF-8 boundary and gives read_file the line at the cutoff", async () => {
+	const owner = await member("long-skill-owner");
+	const header = "---\nname: long-skill\ndescription: Long instructions\n---\n";
+	const prefix = `${header}${"x".repeat(20 * 1024 - Buffer.byteLength(header) - 1)}`;
+	await uploadToLibrary(`user:${owner.username}`, "skills/long-skill/SKILL.md", `${prefix}界\nremainder`);
+	const session = await runtime.createSession(owner, { title: "Long skill", model: model(), rulePreset: "ask" });
+	const captured: TranscriptContext[] = [];
+	await submitAndCapture(session.id, "/long-skill", captured, { by: owner });
+	const body = lastUserContent(captured[0] as TranscriptContext)[2]?.text;
+	expect(body).toContain(`<skill-content library="user:${owner.username}" path="skills/long-skill/SKILL.md">\n`);
+	expect(body).toContain(`${prefix}\n</skill-content>\nThe skill above was truncated at 20 KiB.`);
+	expect(body).toContain("path skills/long-skill/SKILL.md, offset 5");
+	expect(body).toContain("Use list_dir to discover other files");
+	expect(body).not.toMatch(/界|�|remainder/);
+});
+
+it("loads a skill only once when two queued invocations are placed together", async () => {
+	const owner = await member("queued-skill-owner");
+	const path = "skills/queued-skill/SKILL.md";
+	await uploadToLibrary(`user:${owner.username}`, path, "Instructions from the queue.");
+	const session = await runtime.createSession(owner, { title: "Queued skill", model: model(), rulePreset: "ask" });
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const captured: TranscriptContext[] = [];
+	faux.setResponses([
+		async () => {
+			started.resolve();
+			await release.promise;
+			return fauxAssistantMessage("first run done");
+		},
+		(context) => {
+			captured.push(context);
+			return fauxAssistantMessage("queued run done");
+		},
+	]);
+	const first = await runtime.submit(session.id, owner, "start", "queue-start");
+	await started.promise;
+	const get = vi.spyOn(backend, "get");
+	try {
+		const one = await runtime.submit(session.id, owner, "/queued-skill one", "queue-one");
+		const two = await runtime.submit(session.id, owner, "/queued-skill two", "queue-two");
+		expect(get).not.toHaveBeenCalled();
+		release.resolve();
+		await Promise.all([first, one, two].map((id) => waitSubmission(runtime, session.id, id)));
+		expect(get).toHaveBeenCalledTimes(1);
+		const request = JSON.stringify(captured[0]?.messages);
+		expect(request.match(/Instructions from the queue\./g)).toHaveLength(1);
+		expect(request.match(/The user is invoking the queued-skill skill\./g)).toHaveLength(2);
+	} finally {
+		release.resolve();
+		get.mockRestore();
+	}
+});
+
+it("reloads a reused skill if blocking compaction removes its body before the request", async () => {
+	const owner = await member("blocking-skill-owner");
+	const ref = `user:${owner.username}`;
+	const path = "skills/blocking-skill/SKILL.md";
+	await uploadToLibrary(ref, path, "Original instructions.");
+	const session = await runtime.createSession(owner, {
+		title: "Blocking skill compaction",
+		model: { provider: tiny.provider.id, modelId: tiny.getModel().id },
+		rulePreset: "ask",
+	});
+	tiny.setResponses([fauxAssistantMessage("first result")]);
+	const load = await runtime.submit(session.id, owner, "/blocking-skill", "blocking-first");
+	expect((await waitSubmission(runtime, session.id, load)).status).toBe("done");
+	await uploadToLibrary(ref, path, "Updated instructions.");
+
+	const captured: TranscriptContext[] = [];
+	tiny.setResponses([
+		fauxAssistantMessage("Context before the current request was summarized."),
+		(context) => {
+			captured.push(context);
+			return fauxAssistantMessage("second result");
+		},
+	]);
+	const get = vi.spyOn(backend, "get");
+	try {
+		const reuse = await runtime.submit(session.id, owner, "/blocking-skill try again", "blocking-second");
+		expect((await waitSubmission(runtime, session.id, reuse)).status).toBe("done");
+		const request = JSON.stringify(captured[0]?.messages);
+		expect(request).toContain("Context before the current request was summarized.");
+		expect(request).toContain("Updated instructions.");
+		expect(request).not.toContain("Original instructions.");
+		expect(request.match(/The user is invoking the blocking-skill skill\./g)).toHaveLength(1);
+		expect(get).toHaveBeenCalledTimes(1);
+	} finally {
+		get.mockRestore();
+	}
 });
 
 it("appends the owner's AGENTS.md after the skills section and keeps it for that session", async () => {

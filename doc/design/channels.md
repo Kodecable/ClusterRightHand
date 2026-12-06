@@ -78,9 +78,10 @@ A conversation is one thread of a private chat, mapped to one session (`channel_
   extensions. The first ordinary message creates the session with the draft's settings, sends the
   notice, then submits the message. `/sessions` switching to a session discards the draft, and `/stop`
   or `/quota` on a draft reply that there is no running session.
-- **Commands are strict.** Any text that starts with `/`, including a file's caption, is a command; an
-  unknown one is answered with a hint instead of being sent to the session. Files attached to a command
-  are not downloaded or sent.
+- **Commands are strict.** Commands also work in a file's caption. A slash name that matches a
+  [Library skill](library.md#skills) is sent as a message with its attachments. Built-in chat
+  commands take precedence. An unknown command receives a hint. Files attached to built-in and
+  unknown commands are not downloaded or sent.
 - **A new session is announced.** `/new`, the first ordinary message in a chat or topic without a
   thread, and a thread whose session is archived or no longer the user's all send the same notice with
   the session's WebUI link. When the old session is archived or unavailable, the notice says so. It is

@@ -19,7 +19,7 @@ import { CallRunner } from "../src/extensions/call-runner.ts";
 import { decideExternalCall, externalCallId } from "../src/extensions/external-calls.ts";
 import { MasterKey } from "../src/keys/master-key.ts";
 import { createLibraryBackend, type LibraryBackend } from "../src/library/backend.ts";
-import { beginLibraryUpload, updateLibraryLimits } from "../src/library/files.ts";
+import { beginLibraryUpload, deleteLibraryFile, updateLibraryLimits } from "../src/library/files.ts";
 import { findUserLibrary } from "../src/library/library.ts";
 import { Scheduler } from "../src/scheduler/scheduler.ts";
 import { createSchedule, getRun, getSchedule } from "../src/scheduler/store.ts";
@@ -358,6 +358,38 @@ describe("channels", () => {
 		expect(plainText(reply)).toBe(
 			'Unknown command /nope. Send /help for the list of commands. To send a message that starts with "/", begin it with another character.',
 		);
+	});
+
+	it("sends a matched Library skill as a message from chat", async () => {
+		const userId = 9271;
+		await link(userId);
+		const library = await findUserLibrary(db, aliceId);
+		if (!library) throw new Error("missing test Library");
+		const path = "skills/review-notes/SKILL.md";
+		const upload = beginLibraryUpload(db, backend, { library: library.row, path, overwrite: true, createdBy: aliceId });
+		await upload.write(Buffer.from("---\nname: review-notes\ndescription: Review the notes\n---\nSkill instructions."));
+		await upload.commit();
+		try {
+			await db.deleteFrom("library_skills").where("library_id", "=", library.row.id).where("path", "=", path).execute();
+			faux.setResponses([fauxAssistantMessage("skill answer")]);
+			fake.text(userId, "/review-notes this draft");
+			await fake.waitForSent((sent) => plainText(sent).includes("skill answer"));
+			const thread = await threadFor(userId);
+			if (!thread) throw new Error("missing skill session");
+			const history = await runtime.entriesPage(thread.session_id, undefined, 20);
+			expect(history.entries.find((entry) => entry.kind === "crh.user_input")?.model?.[0]).toMatchObject({
+				role: "user",
+				content: [
+					{ type: "text", text: "/review-notes this draft" },
+					{ type: "text", text: "The user is invoking the review-notes skill." },
+					{ type: "text", text: expect.stringContaining("Skill instructions.") },
+					{ type: "text", text: expect.stringMatching(/^\[Sent /) },
+				],
+			});
+			await settle();
+		} finally {
+			await deleteLibraryFile(db, backend, library.row.id, path);
+		}
 	});
 
 	it("registers the Telegram command menu in English and Chinese", async () => {

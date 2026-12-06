@@ -338,7 +338,7 @@ describe("Composer", () => {
 		fireEvent.change(input(), { target: { value: "/co" } });
 		expect(within(screen.getByRole("listbox")).getByRole("option")).toHaveTextContent("/compact");
 
-		fireEvent.change(input(), { target: { value: "/x" } });
+		fireEvent.change(input(), { target: { value: "/X" } });
 		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 		expect(screen.getByTestId("slash-hint")).toHaveTextContent("Unknown command: it will be sent as a message.");
 	});

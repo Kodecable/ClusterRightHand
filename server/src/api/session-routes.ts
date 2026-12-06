@@ -604,7 +604,7 @@ export function sessionRoutes(db: Db, options: SessionRoutesOptions) {
 				: await resolveAttachments(db, options.cluster.libraryBackend, c.get("user"), inputs, attachmentLimits());
 		const { session, created } = await runtime.createSessionWithMessage(c.get("user"), {
 			requestId,
-			message,
+			message: body.message,
 			model: parseModelRef(body.model),
 			rulePreset: parseRulePreset(body.rulePreset ?? "ask"),
 			// The session records where its latest user message came from; the creator owns it, so the WebUI.
@@ -618,12 +618,8 @@ export function sessionRoutes(db: Db, options: SessionRoutesOptions) {
 			...(body.disabledExtensions === undefined
 				? {}
 				: { disabledExtensions: parseDisabledExtensions(body.disabledExtensions) }),
-			...(resolved
-				? {
-						content: attachmentContent(message, resolved.blocks),
-						attachments: resolved.attachments,
-					}
-				: {}),
+			content: attachmentContent(message, resolved?.blocks ?? []),
+			...(resolved ? { attachments: resolved.attachments } : {}),
 		});
 		return c.json({ session: await decorateOne(c, session) }, created ? 201 : 200);
 	});
@@ -780,13 +776,14 @@ export function sessionRoutes(db: Db, options: SessionRoutesOptions) {
 			inputs.length === 0
 				? undefined
 				: await resolveAttachments(db, options.cluster.libraryBackend, c.get("user"), inputs, attachmentLimits());
-		const submissionId = await runtime.submit(v.session.id, c.get("user"), text, requestId, {
+		const submissionId = await runtime.submit(v.session.id, c.get("user"), body.text, requestId, {
 			// A shared user's message counts as the WebUI, so notifications never follow their chat. This route
 			// is agent: "deny", so an in-process api_request never reaches it: the owner's null branch is
 			// defensive only, because only a scheduled run has no source.
 			lastUsedFrom: c.get("user").actor === undefined || v.session.ownerUserId !== c.get("user").userId ? "web" : null,
 			...(body.timeZone === undefined ? {} : { timeZone: body.timeZone }),
-			...(resolved ? { content: attachmentContent(text, resolved.blocks), attachments: resolved.attachments } : {}),
+			content: attachmentContent(text, resolved?.blocks ?? []),
+			...(resolved ? { attachments: resolved.attachments } : {}),
 		});
 		return c.json({ submissionId }, 202);
 	});

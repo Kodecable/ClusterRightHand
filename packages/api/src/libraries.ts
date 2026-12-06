@@ -16,6 +16,7 @@ import type {
 	LibraryResponseSchema,
 	LibraryUsageSchema,
 	LibraryViewSchema,
+	SkillSuggestionsResponseSchema,
 	SystemSettingsLibrarySchema,
 } from "./schemas/libraries.ts";
 
@@ -42,6 +43,9 @@ export type LibraryFile = z.infer<typeof LibraryFileSchema>;
 export type LibraryFilesResponse = z.infer<typeof LibraryFilesResponseSchema>;
 
 export type LibraryFileResponse = { file: LibraryFile };
+
+/** `GET /api/me/skills`: a bounded list of cached skill names and descriptions. */
+export type SkillSuggestionsResponse = z.infer<typeof SkillSuggestionsResponseSchema>;
 
 /** `PATCH /api/libraries/:ref/limits`; omitted fields keep their value. */
 export type LibraryLimitsPatch = z.infer<typeof LibraryLimitsPatchSchema>;

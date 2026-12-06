@@ -97,6 +97,7 @@ import {
 } from "./runtime-submissions.ts";
 import { SessionListHub } from "./session-list-hub.ts";
 import type { SessionState } from "./session-state.ts";
+import { skillInputSettings } from "./skill-input.ts";
 import { streamSessionId } from "./stream-session-id.ts";
 import {
 	jobNoticeBusy,
@@ -235,6 +236,7 @@ export class AgentRuntime {
 					// Every message queued for the current step is placed at the one boundary it reaches
 					// (doc/design/agent-runtime.md "Message delivery").
 					steeringMode: "all",
+					...skillInputSettings(options.db, options.cluster.libraryBackend),
 					...(options.retentionMs !== undefined
 						? { contextRetentionMs: options.retentionMs, documentRetentionMs: options.retentionMs }
 						: {}),

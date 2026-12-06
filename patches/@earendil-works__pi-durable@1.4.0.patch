@@ -1,34 +1,164 @@
+diff --git a/dist/harness/agent.js b/dist/harness/agent.js
+index 29cfac73c912687706e7d205225a297233f2bfa6..3091762f8a8cca4d76e91b190dcaf4add02d1916 100644
+--- a/dist/harness/agent.js
++++ b/dist/harness/agent.js
+@@ -53,6 +53,8 @@ export function resolveSettings(settings) {
+         toolExecution: settings?.toolExecution ?? "parallel",
+         steeringMode: settings?.steeringMode ?? "one-at-a-time",
+         followUpMode: settings?.followUpMode ?? "one-at-a-time",
++        resolveInput: settings?.resolveInput,
++        restoreInputContext: settings?.restoreInputContext,
+         contextRetentionMs: settings?.contextRetentionMs ?? DEFAULT_CONTEXT_RETENTION_MS,
+         documentRetentionMs: documentRetention(settings?.documentRetentionMs),
+         afterFailedRun: settings?.afterFailedRun ?? "keep",
+diff --git a/dist/harness/generation.js b/dist/harness/generation.js
+index d046232b140f91542879ecd60d05f5796449bf31..eff717a34ad2be8e16f2cce2f4acd6f27d2a3036 100644
+--- a/dist/harness/generation.js
++++ b/dist/harness/generation.js
+@@ -84,6 +84,22 @@ export const GenerationTask = defineTask({
+             }
+             await runtime.commit(async (tx) => {
+                 let cutoff = (await tx.scanEntries({ conversationId }, 1)).items[0]?.id;
++                if (compacted !== undefined && settings.restoreInputContext !== undefined) {
++                    const live = await tx.doc(LiveDoc, conversationId);
++                    const runInputIds = new Set();
++                    for (const submissionId of live.run?.inputs ?? []) {
++                        const submission = await tx.submission(submissionId);
++                        if (submission?.entry !== undefined)
++                            runInputIds.add(submission.entry);
++                    }
++                    const restored = await settings.restoreInputContext({
++                        conversationId,
++                        activeEntries: view.entries,
++                        runInputIds,
++                    });
++                    for (const entry of restored)
++                        cutoff = (await tx.appendEntry(conversationId, entry)).id;
++                }
+                 for (const entry of entries)
+                     cutoff = (await tx.appendEntry(SystemEntry, conversationId, entry)).id;
+                 if (cutoff === undefined)
 diff --git a/dist/harness/inbox.d.ts b/dist/harness/inbox.d.ts
-index 553a1655c75da4bc08e7051c41375aef701882a9..1ffa6af540a39e42b3d7b6a51d212c2974351868 100644
+index 553a1655c75da4bc08e7051c41375aef701882a9..d159c5380628333ca4f6b0299f861f788a905237 100644
 --- a/dist/harness/inbox.d.ts
 +++ b/dist/harness/inbox.d.ts
-@@ -49,8 +49,8 @@ export declare function prepareBoundary(tx: Tx, conversationId: ConversationId,
+@@ -20,7 +20,7 @@ export type InboxState = {
+ };
+ export declare const InboxDoc: import("../types.ts").ConversationDocToken<InboxState>;
+ /** The settings a boundary reads, on the Session line. */
+-export type QueueModes = Pick<Settings, "steeringMode" | "followUpMode">;
++export type QueueModes = Pick<Settings, "steeringMode" | "followUpMode" | "resolveInput">;
+ /** What a boundary reads before the commit's first table write, and the newest head it has seen so far. */
+ export type Boundary = {
+     readonly conversationId: ConversationId;
+@@ -29,6 +29,8 @@ export type Boundary = {
+     readonly followUpMode: QueueMode;
+     /** Start of the active range, the newest head marker's `head`; advanced by heads written in this commit. */
+     head: EntryId | undefined;
++    readonly resolveInput?: Settings["resolveInput"];
++    readonly activeEntries: EntryRecord[];
+ };
+ /** Selected user items, in ID order, and whether a `head: "self"` write (a reset) was placed. */
+ export type BoundaryResult = {
+@@ -39,7 +41,8 @@ export type BoundaryResult = {
+  * Read what a boundary needs. Table reads must precede the commit's first table write, so callers prepare the
+  * boundary at the start of their commit.
+  */
+-export declare function prepareBoundary(tx: Tx, conversationId: ConversationId, modes: QueueModes): Promise<Boundary>;
++export declare function prepareBoundary(tx: Tx, conversationId: ConversationId, modes: QueueModes, incoming?: InputEntry): Promise<Boundary>;
++export declare function placeInput(tx: Tx, boundary: Boundary, content: UserInput, entry: InputEntry | undefined, now: number, turnStart?: boolean): Promise<EntryRecord>;
+ /**
+  * Place the queued items a boundary selects (spec §6): every write, the first or all steers, and at `final` the first
+  * or all follow-ups. A selected reset turns a `postTools` boundary into `final`. Writes are placed first and user
+@@ -49,9 +52,9 @@ export declare function prepareBoundary(tx: Tx, conversationId: ConversationId,
   */
  export declare function applyBoundary(tx: Tx, boundary: Boundary, at: "postTools" | "final", now: number): Promise<BoundaryResult>;
  /** Append the entry an input is placed as: `entry`'s kind and data, or `pi.user`, with the user message of `content`. */
 -export declare function appendInput(tx: Tx, conversationId: ConversationId, content: UserInput, entry: InputEntry | undefined, now: number): Promise<EntryRecord>;
 -/** The kind and data of an input's entry as strict JSON, without other fields an untyped caller might pass. */
+-export declare function pickInputEntry({ kind, data }: InputEntry): JsonRepresentation<InputEntry>;
 +export declare function appendInput(tx: Tx, conversationId: ConversationId, content: UserInput, entry: InputEntry | undefined, now: number, turnStart?: boolean): Promise<EntryRecord>;
 +/** The supported fields of an input's entry as strict JSON, without other fields an untyped caller might pass. */
- export declare function pickInputEntry({ kind, data }: InputEntry): JsonRepresentation<InputEntry>;
++export declare function pickInputEntry({ kind, data, trackRunStart, resolveAtPlacement }: InputEntry): JsonRepresentation<InputEntry>;
  /**
   * Whether a write is display-only: it has no `model`, `head`, or `edits` (present counts, even if empty), so it changes
+  * nothing the model sees and needs no boundary.
 diff --git a/dist/harness/inbox.js b/dist/harness/inbox.js
-index 5ef33aa67d8435deecfb92dcbae0a987e8332976..28d969adf4183c5db7e94bd5f2b8dba20cd35f31 100644
+index 5ef33aa67d8435deecfb92dcbae0a987e8332976..666b92bd60a22f7ddd1bacd9e1da3620945d2c9e 100644
 --- a/dist/harness/inbox.js
 +++ b/dist/harness/inbox.js
-@@ -60,7 +60,7 @@ export async function applyBoundary(tx, boundary, at, now) {
+@@ -14,15 +14,33 @@ export const InboxDoc = defineDoc({
+  * Read what a boundary needs. Table reads must precede the commit's first table write, so callers prepare the
+  * boundary at the start of their commit.
+  */
+-export async function prepareBoundary(tx, conversationId, modes) {
+-    const head = (await tx.latestHeadMarker(conversationId))?.head;
++export async function prepareBoundary(tx, conversationId, modes, incoming) {
++    const marker = await tx.latestHeadMarker(conversationId);
++    const head = marker?.head;
+     const inbox = await tx.doc(InboxDoc, conversationId);
++    const resolveInput = incoming?.resolveAtPlacement || inbox.items.some((item) => item.mode !== "write" && item.entry?.resolveAtPlacement)
++        ? modes.resolveInput
++        : undefined;
++    const activeEntries = [];
++    if (resolveInput !== undefined) {
++        let cursor;
++        do {
++            const page = await tx.scanEntries({ conversationId, ...(head === undefined ? {} : { minEntryId: head }), order: "ascending" }, 200, cursor);
++            for (const entry of page.items) {
++                if (entry.head === undefined || entry.id === marker?.id)
++                    activeEntries.push(entry);
++            }
++            cursor = page.next;
++        } while (cursor !== undefined);
++    }
+     return {
+         conversationId,
+         inbox,
+         steeringMode: modes.steeringMode,
+         followUpMode: modes.followUpMode,
+         head,
++        resolveInput,
++        activeEntries,
+     };
+ }
+ /**
+@@ -55,12 +73,14 @@ export async function applyBoundary(tx, boundary, at, now) {
+         const entry = await tx.appendEntry(conversationId, draft);
+         if (draft.head !== undefined)
+             boundary.head = draft.head === "self" ? entry.id : draft.head;
++        if (boundary.resolveInput !== undefined)
++            boundary.activeEntries.push(entry);
+         tx.placeSubmission(item.id, entry.id);
+     }
      const placed = [];
      for (const index of users) {
          const item = items[index];
 -        const entry = await appendInput(tx, conversationId, item.content, item.entry, now);
-+        const entry = await appendInput(tx, conversationId, item.content, item.entry, now, final && placed.length === 0);
++        const entry = await placeInput(tx, boundary, item.content, item.entry, now, final && placed.length === 0);
          tx.placeSubmission(item.id, entry.id);
          placed.push(item.id);
      }
-@@ -70,15 +70,19 @@ export async function applyBoundary(tx, boundary, at, now) {
+@@ -69,16 +89,41 @@ export async function applyBoundary(tx, boundary, at, now) {
+         items.splice(index, 1);
      return { users: placed, reset };
  }
++export async function placeInput(tx, boundary, content, entry, now, turnStart = true) {
++    if (entry?.resolveAtPlacement && boundary.resolveInput !== undefined) {
++        const activeEntries = boundary.head === undefined
++            ? boundary.activeEntries
++            : boundary.activeEntries.filter((item) => item.id >= boundary.head);
++        const resolved = await boundary.resolveInput({ conversationId: boundary.conversationId, content, entry, activeEntries });
++        if (resolved !== undefined) {
++            content = resolved.content;
++            entry = { ...entry, data: resolved.data };
++        }
++    }
++    const placed = await appendInput(tx, boundary.conversationId, content, entry, now, turnStart);
++    if (boundary.resolveInput !== undefined)
++        boundary.activeEntries.push(placed);
++    return placed;
++}
  /** Append the entry an input is placed as: `entry`'s kind and data, or `pi.user`, with the user message of `content`. */
 -export function appendInput(tx, conversationId, content, entry, now) {
 +export function appendInput(tx, conversationId, content, entry, now, turnStart = true) {
@@ -46,26 +176,96 @@ index 5ef33aa67d8435deecfb92dcbae0a987e8332976..28d969adf4183c5db7e94bd5f2b8dba2
 -export function pickInputEntry({ kind, data }) {
 -    const picked = data === undefined ? { kind } : { kind, data };
 +/** The supported fields of an input's entry as strict JSON, without other fields an untyped caller might pass. */
-+export function pickInputEntry({ kind, data, trackRunStart }) {
-+    const picked = { kind, data, ...(trackRunStart === true ? { trackRunStart } : {}) };
++export function pickInputEntry({ kind, data, trackRunStart, resolveAtPlacement }) {
++    const picked = {
++        kind,
++        data,
++        ...(trackRunStart === true ? { trackRunStart } : {}),
++        ...(resolveAtPlacement === true ? { resolveAtPlacement } : {}),
++    };
      return copyJson(picked, { omitUndefinedProperties: true });
  }
  /**
+diff --git a/dist/harness/submissions.js b/dist/harness/submissions.js
+index 8496124ee10b4814b27b4b6316f27d2023bcf8e4..43a11544acda1c88663507a781a65bac5699ca76 100644
+--- a/dist/harness/submissions.js
++++ b/dist/harness/submissions.js
+@@ -3,7 +3,7 @@ import { withTelemetry } from "@earendil-works/chord/context";
+ import { createTypedSpanStarter, NOOP_TELEMETRY_CONTEXT, } from "@earendil-works/pi-telemetry";
+ import { ConversationBusy } from "../errors.js";
+ import { startRun } from "./generation.js";
+-import { appendInput, applyBoundary, hasQueuedReset, InboxDoc, isDisplayOnly, isStale, pickInputEntry, prepareBoundary, removeInboxItem, } from "./inbox.js";
++import { applyBoundary, hasQueuedReset, InboxDoc, isDisplayOnly, isStale, pickInputEntry, placeInput, prepareBoundary, removeInboxItem, } from "./inbox.js";
+ import { LiveDoc } from "./live.js";
+ import { DURABLE_TELEMETRY_SCHEMA } from "./telemetry.js";
+ import { closedError, Waiters } from "./util.js";
+@@ -177,7 +177,7 @@ export async function admitSubmission(tx, conversationId, draft, now, queueModes
+     if (busy && draft.type === "input" && draft.whenBusy === "reject")
+         throw new ConversationBusy(conversationId);
+     // A boundary reads the table, so it is prepared before the first table write; a busy one needs none.
+-    const boundary = busy ? undefined : await prepareBoundary(tx, conversationId, queueModes);
++    const boundary = busy ? undefined : await prepareBoundary(tx, conversationId, queueModes, draft.type === "input" ? draft.entry : undefined);
+     if (boundary === undefined || boundary.inbox.items.length > 0) {
+         const { id } = await tx.createSubmission({
+             ...fields,
+@@ -216,7 +216,7 @@ export async function admitSubmission(tx, conversationId, draft, now, queueModes
+         const write = { ...fields, type: "write", status: "done", entry: entry.id };
+         return { id: (await tx.createSubmission(write)).id, status: "done" };
+     }
+-    const entry = await appendInput(tx, conversationId, draft.content, draft.entry, now);
++    const entry = await placeInput(tx, boundary, draft.content, draft.entry, now);
+     const input = { ...fields, type: "input", status: "placed", entry: entry.id };
+     const { id } = await tx.createSubmission(input);
+     await startRun(tx, conversationId, live, [id]);
 diff --git a/dist/harness/types.d.ts b/dist/harness/types.d.ts
-index 192a9cce35ad4729009d2e3f75f475c8dffa16c8..9aec568a8935d2883eb2f56819a47c4b6d1f555e 100644
+index 192a9cce35ad4729009d2e3f75f475c8dffa16c8..e30d5ed6ede1d50c26316a928da996441a28b66e 100644
 --- a/dist/harness/types.d.ts
 +++ b/dist/harness/types.d.ts
-@@ -19,6 +19,8 @@ export type UserInput = UserMessage["content"];
+@@ -19,7 +19,22 @@ export type UserInput = UserMessage["content"];
  export type InputEntry = {
      readonly kind: string;
      readonly data?: JsonValue;
 +    /** With object data, stamp data.turnStart at placement using the actual run boundary. */
 +    readonly trackRunStart?: true;
++    /** Apply the host's input resolver when this input enters the active context. */
++    readonly resolveAtPlacement?: true;
  };
++type ResolveInput = (input: {
++    readonly conversationId: ConversationId;
++    readonly content: UserInput;
++    readonly entry: InputEntry;
++    readonly activeEntries: readonly EntryRecord[];
++}) => Promise<{ readonly content: UserInput; readonly data?: JsonValue } | undefined>;
++type RestoreInputContext = (input: {
++    readonly conversationId: ConversationId;
++    readonly activeEntries: readonly EntryRecord[];
++    readonly runInputIds: ReadonlySet<EntryId>;
++}) => Promise<readonly EntryDraft[]>;
  /** Host submission: user input that may start a run, or a passive entry write. */
  export type SubmissionDraft = {
+     readonly requestId?: string;
+@@ -494,6 +509,10 @@ export type HarnessSettings = {
+     readonly toolExecution?: ToolExecutionMode;
+     readonly steeringMode?: QueueMode;
+     readonly followUpMode?: QueueMode;
++    /** Resolve opted-in inputs in placement order after any queued context writes. Runs on the Session line. */
++    readonly resolveInput?: ResolveInput;
++    /** Repair model context for current inputs after blocking compaction, before pinning the request. */
++    readonly restoreInputContext?: RestoreInputContext;
+     /**
+      * How long an idle conversation keeps its last context read in memory, so its next run reads only newer entries.
+      * Busy conversations always keep it; `0` drops it once the conversation is idle.
+@@ -532,6 +551,8 @@ export type Settings = {
+     readonly toolExecution: ToolExecutionMode;
+     readonly steeringMode: QueueMode;
+     readonly followUpMode: QueueMode;
++    readonly resolveInput?: ResolveInput;
++    readonly restoreInputContext?: RestoreInputContext;
+     readonly contextRetentionMs: number;
+     readonly documentRetentionMs: number;
+     readonly afterFailedRun: AfterFailedRun;
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 43fd49438bb471b889e4d3c96726c34cc3c7e73c..0a29985eefd9155128181c3b180802542a660648 100644
+index 43fd49438bb471b889e4d3c96726c34cc3c7e73c..ef7378bc0f2dfcb80fd96f10585ea15530fe19ec 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -5,9 +5,9 @@ export { AgentDoc, configure, DEFAULT_COMPACTION_POLICY, DEFAULT_PROGRESS_POLICY
@@ -76,12 +276,12 @@ index 43fd49438bb471b889e4d3c96726c34cc3c7e73c..0a29985eefd9155128181c3b18080254
 +export { type GenerationCheckpoint, type GenerationInput, type GenerationResult, GenerationTask, startRun, } from "./harness/generation.ts";
  export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.ts";
 -export { InboxDoc, type InboxItem, type InboxState } from "./harness/inbox.ts";
-+export { appendInput, InboxDoc, type InboxItem, type InboxState } from "./harness/inbox.ts";
++export { appendInput, InboxDoc, type InboxItem, type InboxState, placeInput, prepareBoundary } from "./harness/inbox.ts";
  export { type CompactionFailure, type CompactionStatus, LiveDoc, type LiveState, type NestedToolSlot, type NestedToolSummary, type ToolSlot, } from "./harness/live.ts";
  export { ProviderDoc, type ProviderState } from "./harness/provider.ts";
  export { createRegistry } from "./harness/registry.ts";
 diff --git a/dist/index.js b/dist/index.js
-index f4a4de2fa903473cabc29942e0e44e5a032f415a..d5e1ff1ac6b934a9930a6ef18849672427936c2b 100644
+index f4a4de2fa903473cabc29942e0e44e5a032f415a..7488cd2e6a092c2b0e784d2a1d582dc493d54bab 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -5,9 +5,9 @@ export { AgentDoc, configure, DEFAULT_COMPACTION_POLICY, DEFAULT_PROGRESS_POLICY
@@ -92,7 +292,7 @@ index f4a4de2fa903473cabc29942e0e44e5a032f415a..d5e1ff1ac6b934a9930a6ef188496724
 +export { GenerationTask, startRun, } from "./harness/generation.js";
  export { DEFAULT_HARNESS_IDENTITY, Harness } from "./harness/harness.js";
 -export { InboxDoc } from "./harness/inbox.js";
-+export { appendInput, InboxDoc } from "./harness/inbox.js";
++export { appendInput, InboxDoc, placeInput, prepareBoundary } from "./harness/inbox.js";
  export { LiveDoc, } from "./harness/live.js";
  export { ProviderDoc } from "./harness/provider.js";
  export { createRegistry } from "./harness/registry.js";

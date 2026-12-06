@@ -4,14 +4,16 @@
  * transaction as its file row (library/files.ts), so the prompt reads one table.
  */
 
+import { BUILTIN_SESSION_COMMANDS, type SkillSuggestionsResponse } from "@crh/api";
 import type { Db } from "../storage/db.ts";
-import type { LibraryBackend } from "./backend.ts";
+import { type LibraryBackend, readObjectPrefix } from "./backend.ts";
 import { findUserLibrary } from "./library.ts";
 
 /** The frontmatter is read from this many leading bytes of `SKILL.md`. */
 export const SKILL_HEAD_BYTES = 16 * 1024;
 /** A description is cut to this many characters in the prompt. */
 const MAX_DESCRIPTION_CHARS = 500;
+const SKILL_SUGGESTION_LIMIT = 20;
 
 const SKILL_PATH = /^skills\/([^/]+)\/SKILL\.md$/;
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -25,21 +27,8 @@ export function isSkillPath(path: string): boolean {
 export type SkillHead = { name: string; description: string } | { invalid: string };
 
 /** Reads the first `SKILL_HEAD_BYTES` of an object. */
-export async function readSkillHead(backend: LibraryBackend, key: string): Promise<Buffer> {
-	const stream = backend.get(key);
-	const parts: Buffer[] = [];
-	let length = 0;
-	try {
-		for await (const chunk of stream) {
-			const bytes = Buffer.from(chunk as Uint8Array);
-			parts.push(bytes);
-			length += bytes.length;
-			if (length >= SKILL_HEAD_BYTES) break;
-		}
-	} finally {
-		stream.destroy();
-	}
-	return Buffer.concat(parts, length).subarray(0, SKILL_HEAD_BYTES);
+export function readSkillHead(backend: LibraryBackend, key: string): Promise<Buffer> {
+	return readObjectPrefix(backend, key, SKILL_HEAD_BYTES);
 }
 
 /**
@@ -169,6 +158,29 @@ export interface SkillEntry {
 export type SkillCatalog =
 	| { kind: "skills"; skills: SkillEntry[] }
 	| { kind: "too_many"; count: number; limit: number };
+
+/** Cached suggestions only. A direct invocation resolves the Library file independently. */
+export async function skillSuggestions(
+	db: Db,
+	userId: string,
+	prefix: string,
+): Promise<SkillSuggestionsResponse["skills"]> {
+	const library = await findUserLibrary(db, userId);
+	if (!library) return [];
+	const rows = await db
+		.selectFrom("library_skills")
+		.select(["name", "description"])
+		.where("library_id", "=", library.row.id)
+		.where("invalid", "is", null)
+		.where("name", "like", `${prefix}%`)
+		.where("name", "not in", BUILTIN_SESSION_COMMANDS)
+		.where("description", "is not", null)
+		.orderBy("name")
+		.limit(SKILL_SUGGESTION_LIMIT)
+		.$narrowType<{ name: string; description: string }>()
+		.execute();
+	return rows.map(({ name, description }) => ({ name, description: description.slice(0, MAX_DESCRIPTION_CHARS) }));
+}
 
 /** The owner's skills: valid ones sorted by name, or the count when there are more `SKILL.md` files than `limit`. */
 export async function skillCatalog(db: Db, userId: string, limit: number): Promise<SkillCatalog> {

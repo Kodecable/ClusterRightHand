@@ -788,6 +788,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Ap
 		if (path === "/api/sessions/stream") return;
 		if (path === "/api/me")
 			return state.loggedIn ? json({ user: state.user }) : json({ error: "unauthenticated" }, 401);
+		if (path === "/api/me/skills") return json({ skills: [] });
 		if (path === "/api/auth/login" && method === "POST") {
 			const login = body as { username?: string; password?: string };
 			if (login.username === "ops" && login.password === "secret") {

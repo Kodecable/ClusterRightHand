@@ -428,10 +428,11 @@ with the ordinary file tools; there is no skill tool.
   is left out of the prompt. The frontmatter is read from the file's first 16 KiB. crhs reads the subset
   of YAML skills use, top-level plain, quoted and block (`|`, `>`) scalars, with no dependency; nested
   values are skipped.
-- **Catalog.** `library_skills` holds one row per `skills/<name>/SKILL.md`: its SHA-256 and either its
-  name and description or why it is not a skill. The row is written in the same transaction as the file
-  row by every library write (an upload, an overwrite, a copy or pull into the library, a move, a
-  delete), so it is never stale. An upload reads the frontmatter from the bytes as they pass; a move reads
+- **Catalog.** `library_skills` caches metadata from `skills/<name>/SKILL.md`: its SHA-256 and either its
+  name and description or why it is not a skill. Library writes (an upload, an overwrite, a copy or pull
+  into the library, a move, a delete) maintain the cache in the same transaction as the file row.
+  Manual invocation uses the Library file even if the cache is incomplete or stale.
+  An upload reads the frontmatter from the bytes as they pass; a move reads
   it before its transaction and goes ahead only if the file is still those bytes. A session reads
   the table once, when its system prompt is assembled at its first request, so a skill added or changed
   later appears in sessions started afterwards
@@ -444,6 +445,15 @@ with the ordinary file tools; there is no skill tool.
 - **In the prompt**, each skill is its name and description, the description cut to 500 characters,
   with one line saying where the skills are and that a skill's other files are relative to its
   directory ([Session system prompt](agent-runtime.md#session-system-prompt)).
+- **Slash completion.** `GET /api/me/skills?prefix=rev` returns at most 20 names and descriptions
+  from the caller's cached personal Library catalog, ordered by name. There is no pagination.
+- **Manual invocation.** A typed user message starting with `/<name>`, followed by whitespace or
+  the end of the message, selects `skills/<name>/SKILL.md` in the session owner's personal library.
+  Built-in commands keep their names. A missing file leaves the text as an ordinary message.
+  When the message enters the active context, the server adds an invocation note. It adds up to
+  20 KiB of the file in a fenced block only if the active context lacks that skill's loaded content.
+  The entry identifies loaded content by Library ID and path. The block identifies the file, gives
+  the resource directory, and tells the model how to read any truncated remainder with `read_file`.
 - A skill is the owner's own instruction, stored where the agent can write: an agent that copies a file
   into `skills/` changes later sessions, as a node note does. Library writes are audited
   ([Prompt injection](agent-runtime.md#prompt-injection)).

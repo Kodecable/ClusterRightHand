@@ -30,6 +30,8 @@ import type {
 	TodoItemSchema,
 } from "./schemas/sessions.ts";
 
+export const BUILTIN_SESSION_COMMANDS = ["compact", "goal"] as const;
+
 /**
  * The longest session title, counted in Unicode code points
  * (doc/design/agent-runtime.md "Title generation"). Generated titles are cut to it, and a user-set title

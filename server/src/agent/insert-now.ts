@@ -1,15 +1,17 @@
 import { copyJson } from "@earendil-works/chord";
 import {
-	appendInput,
 	type Conversation,
 	defineDoc,
 	InboxDoc,
 	type InboxItem,
 	LiveDoc,
+	placeInput,
+	prepareBoundary,
 	startRun,
 	type UserInput,
 } from "@earendil-works/pi-durable";
 import type { RuntimeHost } from "./runtime-core.ts";
+import { skillInputSettings } from "./skill-input.ts";
 
 type QueuedMessage = Exclude<InboxItem, { mode: "write" }>;
 
@@ -66,7 +68,17 @@ export async function finishInterruption(
 		const inbox = await tx.doc(InboxDoc, conversation.id);
 		const live = await tx.doc(LiveDoc, conversation.id);
 		if (live.run) throw new Error("cannot resume an interrupted conversation before its run stops");
-		const entry = await appendInput(tx, conversation.id, first.content as UserInput, first.entry, Date.now());
+		const boundary = await prepareBoundary(
+			tx,
+			conversation.id,
+			{
+				steeringMode: "all",
+				followUpMode: "one-at-a-time",
+				resolveInput: skillInputSettings(host.db, host.cluster.libraryBackend).resolveInput,
+			},
+			first.entry,
+		);
+		const entry = await placeInput(tx, boundary, first.content as UserInput, first.entry, Date.now());
 		tx.placeSubmission(first.id, entry.id);
 		inbox.items = [...rest, ...(copyJson(inbox.items) as InboxItem[])];
 		await startRun(tx, conversation.id, live, [first.id]);

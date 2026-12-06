@@ -40,6 +40,12 @@ export function handleComposerKey(
 	send();
 }
 
+/** Keep leading whitespace on slash drafts so the server can distinguish a literal slash from an invocation. */
+export function composerMessage(draft: string): string {
+	const text = draft.trim();
+	return text.startsWith("/") ? draft.trimEnd() : text;
+}
+
 /**
  * The composer's frame shared by the session and the draft page: the form, the
  * bordered box with the textarea's hidden label, and whatever follows the box

@@ -178,7 +178,7 @@ overrides:
   '@tufjs/models>minimatch': 11.0.1
 
 patchedDependencies:
-  '@earendil-works/pi-durable@1.4.0': 4bc6918c2a238d666be841312fe2d4ed3a74e1a68bebe92f0e74ae706104d278
+  '@earendil-works/pi-durable@1.4.0': 9ed0b6f2330d95ced9d01492fa0e4d9c0de48f2958fb3c481a38946b5068a4c6
 
 importers:
 
@@ -236,7 +236,7 @@ importers:
         version: 1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
       '@earendil-works/pi-durable':
         specifier: 1.4.0
-        version: 1.4.0(patch_hash=4bc6918c2a238d666be841312fe2d4ed3a74e1a68bebe92f0e74ae706104d278)(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
+        version: 1.4.0(patch_hash=9ed0b6f2330d95ced9d01492fa0e4d9c0de48f2958fb3c481a38946b5068a4c6)(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.14)
@@ -5327,7 +5327,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-durable@1.4.0(patch_hash=4bc6918c2a238d666be841312fe2d4ed3a74e1a68bebe92f0e74ae706104d278)(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)':
+  '@earendil-works/pi-durable@1.4.0(patch_hash=9ed0b6f2330d95ced9d01492fa0e4d9c0de48f2958fb3c481a38946b5068a4c6)(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)':
     dependencies:
       '@earendil-works/chord': 1.4.0
       '@earendil-works/pi-ai': 1.4.0(@aws-sdk/credential-provider-node@3.972.88)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(undici@8.12.3)(ws@8.22.0)(zod@4.6.7)
