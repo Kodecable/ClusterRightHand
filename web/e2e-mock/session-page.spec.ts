@@ -577,17 +577,20 @@ test("long job actions stay inside the background popover and the mobile sheet",
 	expect(desktop?.viewport).toBe(1440);
 });
 
-test("with no active jobs the bar reads 0 background jobs and shows no todo side", async ({ page }) => {
+test("keeps jobs, todo and goal in one row when the lists are empty", async ({ page }) => {
 	await openFooterPage(page);
-	const bar = page.getByTestId("background-bar");
-	await expect(bar).toHaveText("0 background jobs");
-	await expect(bar).toHaveAttribute("data-empty", "true");
-	await bar.click();
+	const columns = page.getByTestId("background-bar-content").locator(":scope > [data-testid]");
+	await expect(columns).toHaveText(["0 background jobs", "No to-dos", "Goal"]);
+	const jobs = page.getByTestId("background-bar");
+	await expect(jobs).toHaveAttribute("data-empty", "true");
+	await jobs.click();
 	await expect(page.getByTestId("background-popover")).toHaveCount(0);
-	await expect(page.getByTestId("todo-bar")).toHaveCount(0);
+	await expect(page.getByTestId("todo-bar")).toHaveAttribute("data-empty", "true");
+	await page.getByTestId("goal-bar").click();
+	await expect(page.getByTestId("goal-popover")).toContainText("No session goal.");
 });
 
-test("the two-sided bar keeps long job actions and long todo items inside the viewport", async ({ page }) => {
+test("the background bar keeps long job actions and long todo items inside the viewport", async ({ page }) => {
 	const longAction = `systemctl restart ${"a-very-long-service-name-".repeat(10)}`;
 	const longTodo = `Roll out ${"the-new-nginx-configuration-".repeat(10)} to every node`;
 	const root = sessionListItem({ id: "s1", title: "Parent", updatedAt: new Date().toISOString() });
