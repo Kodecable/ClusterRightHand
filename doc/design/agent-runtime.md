@@ -564,12 +564,10 @@ Every session has a stored run state, so lists can filter and sort in SQL withou
   a wait held by a live job is not one of them, because the background work it belongs to still needs it.
   Tasks that belong to no session are not affected; their signature waits expire after 24 hours
   ([Waiting for signatures](privilege.md#waiting-for-signatures)).
-- **A task the Harness gives up on.** A crash, or a write that keeps failing, cuts off a running task; after
-  `restartLimit` restarts pi-durable parks it. On startup and reopen, crhs checks the persisted task state
-  and stops the affected foreground run. It aborts a parked background task without stopping the session.
-  When the Harness watch ends, the WebUI stream closes so the browser can reconnect for a fresh snapshot.
-  The runtime keeps a bounded set of recent `task_failed` notices in memory so reconnecting clients can
-  still see why the run stopped (runtime-host/session-signals.ts). New input clears the notice.
+- **A task the Harness gives up on.** A crash or a failed write cuts off running work. Durable 1.8
+  bounds recovery with the request retry policy and `restartLimit`, and settles work once it gives up.
+  When the Harness watch ends, the browser reconnects for a fresh snapshot. The stream reads the latest
+  run failure from the persisted `pi.live` document, which Durable clears when a new run starts.
 
 ### Foreground and background
 
@@ -697,3 +695,9 @@ upgrade can compile and still be wrong: a storage change can break persistence, 
 charge the wrong calls or lose timings. An upgrade therefore runs the storage conformance suite on both
 databases, the metering and statistics tests, the agent end-to-end tests and the performance suite
 ([Agent runtime tests](testing/server.md#agent-runtime-tests)), not just the type check.
+
+With Durable 1.8, CRH projects its existing session events from `Conversation.watch()`. That watch
+folds changes while a listener is busy and keeps a bounded transcript window. The adapter pages any
+gap before emitting entries in order. Persistence groups have sequential receipts after commit.
+The SQLite migration and the PostgreSQL port's schema v3 decode indexed identities to plain text.
+Use a database snapshot taken before the upgrade to roll back to Durable 1.4.

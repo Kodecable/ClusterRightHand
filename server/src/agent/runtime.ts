@@ -227,7 +227,7 @@ export class AgentRuntime {
 						ref.current?.compactionStreamId(providerSessionId) ?? streamSessionId(providerSessionId, "compaction"),
 				),
 				registry,
-				onReport: (error, info) => console.error(`agent runtime: ${info.type}:`, info, error),
+				onReport: (report) => console.error(`agent runtime: ${report.kind}:`, report),
 				identity: CLIENT_IDENTITY,
 				settings: {
 					// pi's coding-agent defaults (doc/design/agent-runtime.md "Defaults").
@@ -397,7 +397,6 @@ export class AgentRuntime {
 		// Resume only now: a resumed run finds the runtime (compaction and tool metering look it up) and the
 		// review hooks above, so it cannot create a marked request nobody reviews.
 		runtime.#supervise();
-		await runtime.#reconcileParkedTasks(runtime.#harness);
 		await runtime.#host.goals.recover(runtime.#host);
 		await recoverInterruptions(runtime.#host);
 		runtime.#harness.resume(); // runs and tool calls the last process left unfinished
@@ -418,83 +417,10 @@ export class AgentRuntime {
 		return runtime;
 	}
 
-	/**
-	 * pi-durable counts interrupted attempts when the Harness opens. CRH uses fixed Harness settings,
-	 * so its restart limit can be reached only at open or reopen. Inspect persisted state to recover
-	 * tasks parked on earlier opens, which the Harness does not report again. Recheck pi-durable's
-	 * scheduler semantics when upgrading the dependency or enabling dynamic restart limits.
-	 */
-	async #reconcileParkedTasks(harness: Harness): Promise<void> {
-		let inspection: Awaited<ReturnType<Harness["inspect"]>>;
-		try {
-			inspection = await harness.inspect(this.#host.context);
-		} catch (err) {
-			console.error("agent runtime: inspecting parked tasks failed:", err);
-			return;
-		}
-		const attemptedSessions = new Set<string>();
-		for (const { record, state } of inspection.tasks) {
-			if (state.kind !== "blocked" || state.reason !== "restart_limit") continue;
-			// Parking means the Harness exhausted its restart budget. Stop the affected run once per pass
-			// and leave recovery of any committed cancellation to the Harness.
-			try {
-				await this.#stopParkedTask(harness, record, attemptedSessions);
-			} catch (err) {
-				console.error("agent runtime: stopping the session of a parked task failed:", err);
-			}
-		}
-	}
-
-	async #stopParkedTask(
-		harness: Harness,
-		task: Awaited<ReturnType<Harness["inspect"]>>["tasks"][number]["record"],
-		attemptedSessions: Set<string>,
-	): Promise<void> {
-		const row = await this.#host.db
-			.selectFrom("sessions")
-			.select("id")
-			.where("conversation_id", "=", String(task.conversationId))
-			.executeTakeFirst();
-		if (this.#closing || this.#harness !== harness) return;
-		const current = await harness.getTask(task.id, this.#host.context);
-		if (
-			!current ||
-			current.state.status === "terminal" ||
-			current.abortRequested ||
-			current.restarts !== task.restarts
-		) {
-			return;
-		}
-		if (!row || task.background) {
-			await harness.abortTask(task.id, this.#host.context);
-			return;
-		}
-		if (attemptedSessions.has(row.id)) return;
-		attemptedSessions.add(row.id);
-		console.error(
-			`agent runtime: task ${task.id} (${task.kind}) was cut off too many times and is parked; ` +
-				`stopping session ${row.id}, whose run cannot finish`,
-		);
-		const notify = (message: string) =>
-			this.#host.signals.publish(row.id, {
-				type: "task_failed",
-				taskId: Number(task.id),
-				kind: task.kind,
-				message,
-			});
-		try {
-			await abort(this.#host, row.id, undefined, { source: "internal" });
-		} catch (err) {
-			notify("The task was parked after repeated restarts. The server could not finish stopping the run.");
-			throw err;
-		}
-		notify("The run was stopped after repeated restarts. Send the message again to retry.");
-	}
-
 	/** Reopens a Harness that failed; commits are atomic, so the store is consistent and work resumes. */
 	#supervise(): void {
 		void this.#harness.closed.then(async (end) => {
-			if (end.reason !== "failed" || this.#closing || typeof this.#options.storage !== "function") return;
+			if (end.kind !== "failed" || this.#closing || typeof this.#options.storage !== "function") return;
 			console.error("agent runtime: the Harness failed, reopening:", end.error);
 			for (let attempt = 0; !this.#closing; attempt++) {
 				await new Promise((r) => setTimeout(r, Math.min(30_000, 500 * 2 ** attempt)));
@@ -517,7 +443,6 @@ export class AgentRuntime {
 				// armed any more. Correct the states and re-arm the watches exactly as open() does, and end the
 				// waits of the sessions whose run is over: nothing can decide them any more.
 				try {
-					await this.#reconcileParkedTasks(this.#harness);
 					await this.#host.goals.recover(this.#host);
 					await recoverInterruptions(this.#host);
 					this.#harness.resume();

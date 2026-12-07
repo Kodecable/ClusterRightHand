@@ -1,17 +1,16 @@
 import type { SessionEntriesPage, SessionOutlinePage, SessionOutlineTurn, TurnUsage } from "@crh/api";
-import { withAbortSignal } from "@earendil-works/chord/context";
+import { type Context, withAbortSignal, withCancel } from "@earendil-works/chord/context";
+import type { JsonObject as PiJsonObject } from "@earendil-works/pi-ai";
 import {
-	type AgentEvent,
 	type Conversation,
-	type ConversationId,
+	type ConversationView,
 	type Cursor,
 	type EntryId,
 	type EntryRecord as PiEntryRecord,
-	type SnapshotEvent as PiSnapshotEvent,
 	type TaskId,
 	ToolTask,
+	type ToolTaskCheckpoint,
 	type ToolTaskInput,
-	watchEvents,
 } from "@earendil-works/pi-durable";
 import type { SessionRow } from "../sessions/session-chain.ts";
 import { encodeCursor } from "../util/cursor.ts";
@@ -20,7 +19,14 @@ import { pendingInputs } from "./pending-inputs.ts";
 import { type ReviewHistoryEntry, type ReviewToolCallRecord, reviewHistoryEntries } from "./review-history.ts";
 import type { RuntimeHost, SessionEvent } from "./runtime-core.ts";
 import { conversationOf, loadConversation, loadSession } from "./runtime-core.ts";
-import { toEntryRecord, toSessionEvent, toSnapshotEvent } from "./session-events.ts";
+import {
+	conversationFailure,
+	conversationInbox,
+	startingTools,
+	toConversationEvents,
+	toEntryRecord,
+	toSnapshotEvent,
+} from "./session-events.ts";
 import { isFinalAssistantEntry, isTurnStart, MAX_TURN_USAGE_ENTRIES, turnUsageOfEntries } from "./turn-usage.ts";
 
 /** Entries a snapshot carries; older ones are paged through `GET /api/sessions/:id/entries`. */
@@ -37,28 +43,6 @@ function isShownEntry(entry: { readonly model?: readonly { readonly role?: strin
 }
 
 /**
- * Whether a live pi event may reach the WebUI. The snapshot drops unseen entries; a live event that carries a
- * message or a full entry must apply the same rule here, or the system prompt would leak onto the live path only.
- */
-function isShownEvent(event: AgentEvent): boolean {
-	switch (event.type) {
-		case "message_start":
-			// `message_start` carries only the entry's first message (pi-durable emits `entry.model[0]`) while
-			// `message_end` is judged on the whole entry; with today's one-message entries (the system prompt is
-			// its own entry) they agree. If an entry ever mixed a shown first message with a later system
-			// message, the start would pass while the end is dropped.
-			return isShownMessage(event.message);
-		case "message_end":
-		case "entry_appended":
-			return isShownEntry(event.entry);
-		case "tool_execution_end":
-			return event.entry === undefined || isShownEntry(event.entry);
-		default:
-			return true;
-	}
-}
-
-/**
  * Streams the session's events: `onEvents` first gets a snapshot event, then batches as commits land.
  * Returns a function that stops the stream.
  */
@@ -70,55 +54,134 @@ export async function watch(
 	onWatchEnded?: () => void,
 ) {
 	const { row, conversation } = await loadConversation(host, sessionId);
-	const context = signal ? withAbortSignal(signal, host.context) : host.context;
-	const stream = await watchEvents(host.harness(), Number(row.conversation_id) as unknown as ConversationId, context);
+	const { context, cancel } = withCancel(signal ? withAbortSignal(signal, host.context) : host.context);
+	const stream = await conversation.watch(context, { min: SNAPSHOT_ENTRIES, max: SNAPSHOT_ENTRIES * 2 });
+	let previous = stream.value;
 	let unsubscribe: (() => void) | undefined;
 	const stop = () => {
 		unsubscribe?.();
 		void stream.stop();
+		cancel();
 	};
-	if (onWatchEnded) {
-		void stream.closed.then((end) => {
-			if (end.reason !== "stopped" && end.reason !== "cancelled") onWatchEnded();
-		});
-	}
+	void stream.closed.then((end) => {
+		unsubscribe?.();
+		cancel();
+		if (end.kind !== "stopped" && end.kind !== "aborted") onWatchEnded?.();
+	});
 	try {
-		await onEvents([await snapshotEvent(host, row, conversation, stream.snapshot)]);
-		if (signal?.aborted) {
-			stop();
-			return stop;
-		}
+		const snapshot = await snapshotEvent(host, row, conversation, previous, context);
+		if (context.abortSignal?.aborted) return stop;
+		const failure = conversationFailure(previous);
+		await onEvents(failure === undefined ? [snapshot] : [snapshot, failure]);
+		if (context.abortSignal?.aborted) return stop;
 		unsubscribe = host.signals.subscribe(sessionId, (event) => {
 			void Promise.resolve()
-				.then(() => onEvents([event]))
+				.then(() => {
+					if (!context.abortSignal?.aborted) return onEvents([event]);
+				})
 				.catch(() => {});
 		});
 		const goal = await host.goals.get(host, sessionId);
+		if (context.abortSignal?.aborted) return stop;
 		if (goal) await onEvents([{ type: "goal.changed", goal }]);
-		const recent = host.signals.latest(sessionId);
-		if (recent) await onEvents([recent]);
-		if (signal?.aborted) {
-			stop();
-			return stop;
-		}
-		stream.start(async (events) => {
-			const turnUsages = await liveTurnUsages(host, conversation, row, events);
-			// The inbox's text and entry are not in the event: a batch that changes it carries the transcript's
-			// pending inputs read from the conversation's view (doc/design/agent-runtime.md "Message delivery").
-			const pending = events.some((event) => event.type === "inbox_update")
-				? await pendingInputs(host, conversation)
-				: undefined;
-			const converted = events
-				.filter(isShownEvent)
-				.map((event) => toSessionEvent(event, turnUsages, pending))
-				.filter((event): event is SessionEvent => event !== null);
-			if (converted.length > 0) await onEvents(converted);
+		if (context.abortSignal?.aborted) return stop;
+		stream.start(async (change) => {
+			// A failed view is followed by a root replacement. Keep our last delivered view for backfill.
+			if (change.kind !== "value" || context.abortSignal?.aborted) return;
+			try {
+				const view = change.value;
+				const entries = (await appendedEntries(conversation, previous, view, context)).filter(isShownEntry);
+				const turnUsages = await liveTurnUsages(conversation, row, entries, context);
+				const inbox = conversationInbox(view);
+				const pending = inbox !== conversationInbox(previous) ? pendingInputs(inbox) : undefined;
+				const toolArgs = await startingToolArgs(host.harness(), previous, view, entries, context);
+				const events = toConversationEvents({
+					before: previous,
+					after: view,
+					entries,
+					ops: change.ops,
+					turnUsages,
+					pending,
+					toolArgs,
+				});
+				previous = view;
+				if (!context.abortSignal?.aborted && events.length > 0) await onEvents(events);
+			} catch (error) {
+				if (!context.abortSignal?.aborted) throw error;
+			}
 		});
 		return stop;
-	} catch (err) {
+	} catch (error) {
+		const cancelled = context.abortSignal?.aborted;
 		stop();
-		throw err;
+		if (cancelled) return stop;
+		throw error;
 	}
+}
+
+async function startingToolArgs(
+	harness: ReturnType<RuntimeHost["harness"]>,
+	before: ConversationView,
+	after: ConversationView,
+	entries: readonly PiEntryRecord[],
+	context: Context,
+): Promise<Map<string, PiJsonObject>> {
+	context.abortSignal?.throwIfAborted();
+	const args = new Map<string, PiJsonObject>();
+	await Promise.all(
+		startingTools(before, after).map(async (slot) => {
+			if (slot.taskId === undefined) return;
+			const task = await harness.getTask(slot.taskId, context);
+			if (task?.kind !== ToolTask.definition.name) return;
+			const checkpoint =
+				"checkpoint" in task.state ? (task.state.checkpoint as ToolTaskCheckpoint | undefined) : undefined;
+			if (checkpoint?.phase === "execute" || checkpoint?.phase === "parked") {
+				args.set(slot.callId, checkpoint.arguments);
+				return;
+			}
+			const input = task.input as ToolTaskInput;
+			if (input.kind === "nested") {
+				args.set(slot.callId, input.call.arguments);
+				return;
+			}
+			// A folded frame can move the originating assistant message out of the window.
+			const assistant =
+				after.entries.find((entry) => entry.id === input.assistant) ??
+				entries.find((entry) => entry.id === input.assistant);
+			const call = assistant?.model
+				?.flatMap((message) => (message.role === "assistant" ? message.content : []))
+				.find((block) => block.type === "toolCall" && block.id === input.callId);
+			if (call?.type === "toolCall") args.set(slot.callId, call.arguments);
+		}),
+	);
+	return args;
+}
+
+/** A folded frame may have dropped entries from the bounded watch window. Read just that gap. */
+async function appendedEntries(
+	conversation: Conversation,
+	before: ConversationView,
+	after: ConversationView,
+	context: Context,
+): Promise<PiEntryRecord[]> {
+	const last = before.entries.at(-1)?.id ?? before.before;
+	const entries: PiEntryRecord[] = [];
+	if (after.before !== undefined && (last === undefined || last < after.before)) {
+		let cursor: Cursor | undefined = last === undefined ? undefined : { after: Number(last), order: "ascending" };
+		do {
+			context.abortSignal?.throwIfAborted();
+			const page = await conversation.entries(
+				{ order: "ascending", maxEntryId: after.before },
+				SNAPSHOT_ENTRIES,
+				cursor,
+				context,
+			);
+			entries.push(...page.items);
+			cursor = page.next;
+		} while (cursor !== undefined);
+	}
+	entries.push(...after.entries.filter((entry) => last === undefined || entry.id > last));
+	return entries;
 }
 
 /** Entries one backward read asks for while completing the turn that starts before a page. */
@@ -130,10 +193,10 @@ const TURN_USAGE_READ_PAGE = 100;
  * entries, up to `MAX_TURN_USAGE_ENTRIES`; a longer turn gets no badge. Subagent sessions get none.
  */
 async function turnUsageByEntry(
-	host: RuntimeHost,
 	conversation: Conversation,
 	row: SessionRow,
 	entries: readonly PiEntryRecord[],
+	context: Context,
 ): Promise<Map<number, TurnUsage>> {
 	const result = new Map<number, TurnUsage>();
 	if (row.parent_session_id !== null || entries.length === 0) return result;
@@ -156,7 +219,8 @@ async function turnUsageByEntry(
 			? { after: Number(segment.entries[0]?.id), order: "descending" }
 			: undefined;
 		while (!complete && turnEntries.length <= MAX_TURN_USAGE_ENTRIES) {
-			const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, host.context);
+			context.abortSignal?.throwIfAborted();
+			const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, context);
 			for (const entry of page.items) {
 				if (!isShownEntry(entry)) continue;
 				if (isTurnStart(entry)) {
@@ -184,17 +248,18 @@ async function turnUsageByEntry(
 
 /** One final reply's turn usage, reading backwards from it to the turn's start (bounded by the cap). */
 async function liveTurnUsage(
-	host: RuntimeHost,
 	conversation: Conversation,
 	row: SessionRow,
 	final: PiEntryRecord,
+	context: Context,
 ): Promise<TurnUsage | undefined> {
 	if (row.parent_session_id !== null || !isFinalAssistantEntry(final)) return undefined;
 	const entries: PiEntryRecord[] = [final];
 	let cursor: Cursor | undefined = { after: Number(final.id), order: "descending" };
 	for (;;) {
 		if (entries.length > MAX_TURN_USAGE_ENTRIES) return undefined;
-		const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, host.context);
+		context.abortSignal?.throwIfAborted();
+		const page = await conversation.entries({ order: "descending" }, TURN_USAGE_READ_PAGE, cursor, context);
 		for (const entry of page.items) {
 			if (!isShownEntry(entry)) continue;
 			if (isTurnStart(entry)) return turnUsageOfEntries(entries);
@@ -208,20 +273,17 @@ async function liveTurnUsage(
 
 /** The turn usage for final replies in one live event batch, so their badge appears without a reload. */
 async function liveTurnUsages(
-	host: RuntimeHost,
 	conversation: Conversation,
 	row: SessionRow,
-	events: readonly AgentEvent[],
+	entries: readonly PiEntryRecord[],
+	context: Context,
 ): Promise<Map<number, TurnUsage>> {
 	const result = new Map<number, TurnUsage>();
 	if (row.parent_session_id !== null) return result;
-	for (const event of events) {
-		if (event.type !== "message_end" && event.type !== "entry_appended") continue;
-		if (!isFinalAssistantEntry(event.entry)) continue;
-		const id = Number(event.entry.id);
-		if (result.has(id)) continue;
-		const usage = await liveTurnUsage(host, conversation, row, event.entry);
-		if (usage !== undefined) result.set(id, usage);
+	for (const entry of entries) {
+		if (!isFinalAssistantEntry(entry)) continue;
+		const usage = await liveTurnUsage(conversation, row, entry, context);
+		if (usage !== undefined) result.set(Number(entry.id), usage);
 	}
 	return result;
 }
@@ -236,38 +298,29 @@ async function snapshotEvent(
 	host: RuntimeHost,
 	row: SessionRow,
 	conversation: Conversation,
-	snapshot: PiSnapshotEvent,
+	view: ConversationView,
+	context: Context,
 ): Promise<SessionEvent> {
-	const entries = snapshot.entries.filter(isShownEntry);
-	const kept = entries.slice(-SNAPSHOT_ENTRIES);
-	let historyCursor: string | null = null;
-	if (entries.length > SNAPSHOT_ENTRIES) {
-		// The kept page starts inside the snapshot: the entries before its oldest one are the next page.
-		const oldestKept = kept[0];
-		if (oldestKept) historyCursor = encodeCursor([], Number(oldestKept.id));
-	} else {
-		// Everything shown in the snapshot is here; history can only start before the whole snapshot.
-		const oldestEntry = snapshot.entries[0];
-		if (oldestEntry && (await hasEntryBefore(host, conversation, Number(oldestEntry.id)))) {
-			historyCursor = encodeCursor([], Number(oldestEntry.id));
-		}
+	const entries = view.entries.filter(isShownEntry);
+	const first = view.entries[0]?.id;
+	let cursor: Cursor | undefined =
+		view.before !== undefined && first !== undefined && entries.length <= SNAPSHOT_ENTRIES
+			? { after: Number(first), order: "descending" }
+			: undefined;
+	while (cursor !== undefined && entries.length <= SNAPSHOT_ENTRIES) {
+		context.abortSignal?.throwIfAborted();
+		const page = await conversation.entries({ order: "descending" }, SNAPSHOT_ENTRIES, cursor, context);
+		entries.unshift(...page.items.filter(isShownEntry).reverse());
+		cursor = page.next;
 	}
-	const ordered = [...kept].sort((a, b) => Number(a.id) - Number(b.id));
-	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
-	const event = toSnapshotEvent(snapshot, kept, historyCursor, turnUsages, await pendingInputs(host, conversation));
+	const kept = entries.slice(-SNAPSHOT_ENTRIES);
+	const oldest = kept[0];
+	const historyCursor =
+		oldest !== undefined && entries.length > kept.length ? encodeCursor([], Number(oldest.id)) : null;
+	const turnUsages = await turnUsageByEntry(conversation, row, kept, context);
+	const event = toSnapshotEvent(view, kept, historyCursor, turnUsages, pendingInputs(conversationInbox(view)));
 	event.snapshot.goal = await host.goals.get(host, row.id);
 	return event;
-}
-
-/** Whether the conversation has any record (shown or not) older than `entryId`; one indexed read. */
-async function hasEntryBefore(host: RuntimeHost, conversation: Conversation, entryId: number): Promise<boolean> {
-	const page = await conversation.entries(
-		{ order: "descending" },
-		1,
-		{ after: entryId, order: "descending" },
-		host.context,
-	);
-	return page.items.length > 0;
 }
 
 /**
@@ -295,7 +348,7 @@ export async function entriesPage(
 	const pageEntries = collected.slice(0, limit);
 	const oldest = pageEntries[pageEntries.length - 1];
 	const ordered = [...pageEntries].reverse();
-	const turnUsages = await turnUsageByEntry(host, conversation, row, ordered);
+	const turnUsages = await turnUsageByEntry(conversation, row, ordered, host.context);
 	return {
 		entries: ordered.map((entry) => toEntryRecord(entry, turnUsages.get(Number(entry.id)))),
 		historyCursor: collected.length > limit && oldest ? encodeCursor([], Number(oldest.id)) : null,

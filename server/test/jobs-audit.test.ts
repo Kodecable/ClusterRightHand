@@ -591,7 +591,6 @@ describe("waiting for a quiet session", () => {
 		await db.updateTable("sessions").set({ state: "running" }).where("id", "=", sessionId).execute();
 		const conversation = {
 			waitForIdle: async () => {},
-			viewState: async () => ({ value: { docs: {} }, dispose: () => {} }),
 		};
 		const noticeActivity = new NoticeActivity();
 		const host = {

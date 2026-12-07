@@ -1,11 +1,4 @@
-/**
- * The session-event boundary: pi-durable's agent events converted to the WebUI's wire types from `@crh/api`.
- *
- * Everything the WebUI receives from a session passes through here, field by field, so pi types never leave
- * server/src/agent/ and an extra pi field cannot leak onto the wire. The `switch` in `toSessionEvent` is exhaustive
- * over pi's event union: a new or renamed pi event is a compile error here, not a silently missing WebUI update.
- */
-
+/* Project the Durable conversation view onto the CRH wire protocol. Provider and task metadata stay server-side. */
 import type {
 	Block,
 	EntryRecord,
@@ -22,6 +15,7 @@ import type {
 	Usage,
 	UsageState,
 } from "@crh/api";
+import type { Op, Path } from "@earendil-works/chord/delta";
 import type {
 	AssistantMessage,
 	ImageContent,
@@ -32,131 +26,363 @@ import type {
 	TextContent,
 } from "@earendil-works/pi-ai";
 import type {
-	AgentEvent,
 	CompactionStatus,
+	ConversationView,
+	InboxState,
+	LiveRun,
+	LiveState,
+	NestedToolSlot,
 	EntryRecord as PiEntryRecord,
-	MessageChange as PiMessageChange,
-	SnapshotEvent as PiSnapshotEvent,
 	ToolSlot as PiToolSlot,
 	UsageState as PiUsageState,
 } from "@earendil-works/pi-durable";
+import { isTurnStart } from "./turn-usage.ts";
 
-/**
- * One pi agent event as the WebUI sees it. `null` means the WebUI's reducer ignores this event today, so it is
- * dropped at the boundary: `agent_changed`, `submission` and `deferred_poll` update no client state (an agent
- * config change is covered by `snapshot`, a submission by `inbox_update`/`message_*`, and a deferred poll by the
- * generation partial the stream already sends).
- */
-export function toSessionEvent(
-	event: AgentEvent,
-	turnUsages?: ReadonlyMap<number, TurnUsage>,
-	pending?: PendingInput[],
-): SessionEvent | null {
-	switch (event.type) {
-		case "snapshot":
-			return toSnapshotEvent(event, undefined, undefined, undefined, pending);
-		case "run_start":
-		case "run_end":
-			return { type: event.type, inputs: [...event.inputs] };
-		case "turn_start":
-		case "turn_end":
-			return { type: event.type };
-		case "message_start":
-			return { type: "message_start", message: toMessage(event.message) };
-		case "message_update":
-			return { type: "message_update", usage: toUsage(event.usage), changes: event.changes.map(toMessageChange) };
-		case "message_end":
-			return { type: "message_end", entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) };
-		case "tool_execution_start":
-			return {
-				type: "tool_execution_start",
-				toolCallId: event.toolCallId,
-				toolName: event.toolName,
-				args: toJsonObject(event.args),
-				...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-			};
-		case "tool_execution_update":
-			return {
-				type: "tool_execution_update",
-				toolCallId: event.toolCallId,
-				toolName: event.toolName,
-				...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-				...(event.output === undefined ? {} : { output: toToolOutput(event.output) }),
-				...(event.details === undefined ? {} : { details: toJson(event.details) }),
-			};
-		case "tool_execution_end":
-			return {
-				type: "tool_execution_end",
-				toolCallId: event.toolCallId,
-				toolName: event.toolName,
-				...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-				...(event.entry === undefined
-					? {}
-					: { entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) }),
-			};
-		case "inbox_update":
-			return {
-				type: "inbox_update",
-				items: event.items.map((item) => ({ id: item.id, mode: item.mode })),
-				...(pending === undefined ? {} : { pending }),
-			};
-		case "entry_appended":
-			return { type: "entry_appended", entry: toEntryRecord(event.entry, turnUsages?.get(Number(event.entry.id))) };
-		case "usage_changed":
-			return { type: "usage_changed", usage: toUsageState(event.usage) };
-		case "auto_retry_start":
-			return { type: "auto_retry_start", attempt: event.attempt, at: event.at, errorMessage: event.errorMessage };
-		case "auto_retry_end":
-			return { type: "auto_retry_end", attempt: event.attempt };
-		case "task_failed":
-			return { type: "task_failed", taskId: event.taskId, kind: event.kind, message: event.message };
-		case "compaction_start":
-			return { type: "compaction_start", taskId: event.taskId, reason: event.reason, blocking: event.blocking };
-		case "compaction_end":
-			return {
-				type: "compaction_end",
-				taskId: event.taskId,
-				reason: event.reason,
-				...(event.error === undefined ? {} : { error: event.error }),
-			};
-		// The WebUI's reducer has no case for these three; dropping them changes nothing it renders.
-		case "agent_changed":
-		case "submission":
-		case "deferred_poll":
-			return null;
-		default: {
-			// A pi upgrade added an event type: map it here (or drop it deliberately) instead of sending it raw.
-			const _exhaustive: never = event;
-			throw new Error(`unhandled pi agent event: ${JSON.stringify(_exhaustive)}`);
-		}
-	}
+const EMPTY_USAGE: PiUsageState = { models: {}, tools: {} };
+
+function liveState(view: ConversationView): LiveState {
+	return (view.docs["pi.live"] as LiveState | undefined) ?? {};
 }
 
-/**
- * The snapshot event a watch starts with (and the form an overflowing stream sends mid-connection). The caller
- * may pass the newest page it selected and its history cursor; otherwise the whole snapshot and no cursor are used.
- */
+export function conversationFailure(view: ConversationView): SessionEvent | undefined {
+	const failure = liveState(view).runFailure;
+	if (failure === undefined || failure.reason === "aborted" || failure.reason === "reset") return undefined;
+	return {
+		type: "task_failed",
+		taskId: failure.taskId,
+		kind: "pi.generation",
+		message: failure.detail ?? failure.reason,
+	};
+}
+
+export function conversationInbox(view: ConversationView): InboxState | undefined {
+	return view.docs["pi.inbox"] as InboxState | undefined;
+}
+
+function conversationUsage(view: ConversationView): PiUsageState | undefined {
+	return view.docs["pi.usage"] as PiUsageState | undefined;
+}
+
+function inboxItems(view: ConversationView): SnapshotState["inbox"] {
+	return conversationInbox(view)?.items.map(({ id, mode }) => ({ id, mode })) ?? [];
+}
+
 export function toSnapshotEvent(
-	snapshot: PiSnapshotEvent,
-	entries: readonly PiEntryRecord[] = snapshot.entries,
-	historyCursor?: string | null,
-	turnUsages?: ReadonlyMap<number, TurnUsage>,
-	pending?: PendingInput[],
+	view: ConversationView,
+	entries: readonly PiEntryRecord[],
+	historyCursor: string | null,
+	turnUsages: ReadonlyMap<number, TurnUsage>,
+	pending: PendingInput[],
 ): SnapshotEvent {
+	const live = liveState(view);
 	return {
 		type: "snapshot",
 		snapshot: {
-			entries: entries.map((entry) => toEntryRecord(entry, turnUsages?.get(Number(entry.id)))),
-			...(historyCursor === undefined ? {} : { historyCursor }),
-			...(snapshot.run === undefined ? {} : { run: { inputs: [...snapshot.run.inputs] } }),
-			...(snapshot.generation === undefined ? {} : { generation: toGeneration(snapshot.generation) }),
-			tools: snapshot.tools.map(toToolSlot),
-			inbox: snapshot.inbox.map((item) => ({ id: item.id, mode: item.mode })),
-			...(pending === undefined ? {} : { pending }),
-			usage: toUsageState(snapshot.usage),
-			compactions: snapshot.compactions.map(toSnapshotCompaction),
+			entries: entries.map((entry) => toEntryRecord(entry, turnUsages.get(Number(entry.id)))),
+			historyCursor,
+			...(live.run === undefined ? {} : { run: { inputs: [...live.run.inputs] } }),
+			...(live.generation === undefined ? {} : { generation: toGeneration(live.generation) }),
+			tools: (live.tools ?? []).map(toToolSlot),
+			inbox: inboxItems(view),
+			pending,
+			usage: toUsageState(conversationUsage(view) ?? EMPTY_USAGE),
+			compactions: (live.compactions ?? []).map(toSnapshotCompaction),
 		},
 	};
+}
+
+type Slot = PiToolSlot | NestedToolSlot;
+
+function slotMap(live: LiveState): ReadonlyMap<string, Slot> {
+	return new Map([...(live.tools ?? []), ...(live.nestedTools ?? [])].map((slot) => [slot.callId, slot]));
+}
+
+function slotEvent(slot: Slot) {
+	return {
+		toolCallId: slot.callId,
+		toolName: slot.name,
+		...("parentCallId" in slot ? { parentToolCallId: slot.parentCallId } : {}),
+	};
+}
+
+function isSameRun(prev: LiveRun | undefined, next: LiveRun | undefined): boolean {
+	// The generation task can hand off and afterRun can empty its inputs. The first entry stays fixed.
+	return (
+		prev !== undefined &&
+		next !== undefined &&
+		(prev.taskId === next.taskId ||
+			(prev.first !== undefined && prev.first === next.first) ||
+			(prev.inputs[0] !== undefined && prev.inputs[0] === next.inputs[0]))
+	);
+}
+
+function previousToolSlot(slot: Slot, prevSlot: Slot | undefined): Slot | undefined {
+	// A model can reuse a call id for a different task even inside one run.
+	return prevSlot?.taskId === slot.taskId ? prevSlot : undefined;
+}
+
+function toolStarted(slot: Slot, prevSlot: Slot | undefined): boolean {
+	return slot.status === "running" && prevSlot?.status !== "running";
+}
+
+export function startingTools(before: ConversationView, after: ConversationView): PiToolSlot[] {
+	const prevLive = liveState(before);
+	const live = liveState(after);
+	const prevTools = isSameRun(prevLive.run, live.run)
+		? new Map(prevLive.tools?.map((slot) => [slot.callId, slot]))
+		: undefined;
+	return live.tools?.filter((slot) => toolStarted(slot, previousToolSlot(slot, prevTools?.get(slot.callId)))) ?? [];
+}
+
+type ConversationChanges = {
+	before: ConversationView;
+	after: ConversationView;
+	entries: readonly PiEntryRecord[];
+	ops: readonly Op[];
+	turnUsages: ReadonlyMap<number, TurnUsage>;
+	pending?: PendingInput[];
+	toolArgs?: ReadonlyMap<string, PiJsonObject>;
+};
+
+export function toConversationEvents({
+	before,
+	after,
+	entries,
+	ops,
+	turnUsages,
+	pending,
+	toolArgs,
+}: ConversationChanges): SessionEvent[] {
+	const events: SessionEvent[] = [];
+	const prevLive = liveState(before);
+	const live = liveState(after);
+	const prevSlots = slotMap(prevLive);
+	const slots = slotMap(live);
+	const prevRun = prevLive.run;
+	const run = live.run;
+	const sameRun = isSameRun(prevRun, run);
+	const prevGeneration = prevLive.generation;
+	const resultCalls = new Set<string>();
+	let activeInputs = prevRun?.inputs;
+	let currentRunAnnounced = sameRun;
+	let hasStreamedAssistant = prevGeneration?.message !== undefined;
+	let appendedAssistant = false;
+	const endRun = () => {
+		if (activeInputs === undefined) return;
+		events.push({ type: "turn_end" }, { type: "run_end", inputs: [...activeInputs] });
+		activeInputs = undefined;
+		hasStreamedAssistant = false;
+	};
+	const startRun = (inputs: LiveRun["inputs"]) => {
+		endRun();
+		activeInputs = inputs;
+		events.push({ type: "run_start", inputs: [...inputs] }, { type: "turn_start" });
+	};
+	for (const entry of entries) {
+		if (!currentRunAnnounced && run?.first !== undefined && entry.id >= run.first) {
+			startRun(run.inputs);
+			currentRunAnnounced = true;
+		} else if (!currentRunAnnounced && isTurnStart(entry) && entry.id !== prevRun?.first) {
+			// A whole run can fit inside a folded frame. Its input still marks the boundary.
+			startRun([]);
+		}
+		const wire = toEntryRecord(entry, turnUsages.get(Number(entry.id)));
+		const message = entry.model?.[0];
+		if (message?.role === "toolResult") {
+			const slot = slots.get(message.toolCallId) ?? prevSlots.get(message.toolCallId);
+			events.push({
+				type: "tool_execution_end",
+				toolCallId: message.toolCallId,
+				toolName: message.toolName,
+				...(slot && "parentCallId" in slot ? { parentToolCallId: slot.parentCallId } : {}),
+				entry: wire,
+			});
+			resultCalls.add(message.toolCallId);
+		}
+		if (message !== undefined) {
+			if (message.role !== "assistant" || !hasStreamedAssistant) {
+				events.push({ type: "message_start", message: toMessage(message) });
+			}
+			if (message.role === "assistant") {
+				appendedAssistant = true;
+				hasStreamedAssistant = false;
+			}
+		}
+		events.push({ type: message === undefined ? "entry_appended" : "message_end", entry: wire });
+	}
+
+	for (const [callId, slot] of prevSlots) {
+		const next = slots.get(callId);
+		if (
+			slot.status !== "done" &&
+			!resultCalls.has(callId) &&
+			(next === undefined || next.status === "done" || previousToolSlot(next, slot) === undefined)
+		) {
+			events.push({ type: "tool_execution_end", ...slotEvent(slot) });
+		}
+	}
+	if (!currentRunAnnounced) {
+		if (run === undefined) endRun();
+		else startRun(run.inputs);
+	}
+
+	events.push(...toolProgressEvents(slots, sameRun ? prevSlots : undefined, toolArgs));
+	const changedRun = !sameRun && (run !== undefined || prevRun !== undefined);
+	events.push(...generationEvents(prevGeneration, live.generation, changedRun || appendedAssistant, ops));
+	events.push(...compactionEvents(prevLive, live));
+	if (prevLive.runFailure?.taskId !== live.runFailure?.taskId) {
+		const failure = conversationFailure(after);
+		if (failure !== undefined) events.push(failure);
+	}
+	if (pending !== undefined) events.push({ type: "inbox_update", items: inboxItems(after), pending });
+	const usage = conversationUsage(after);
+	if (usage !== conversationUsage(before))
+		events.push({ type: "usage_changed", usage: toUsageState(usage ?? EMPTY_USAGE) });
+	return events;
+}
+
+function toolProgressEvents(
+	slots: ReadonlyMap<string, Slot>,
+	prevSlots: ReadonlyMap<string, Slot> | undefined,
+	toolArgs: ConversationChanges["toolArgs"],
+): SessionEvent[] {
+	const events: SessionEvent[] = [];
+	for (const [callId, slot] of slots) {
+		const prevSlot = previousToolSlot(slot, prevSlots?.get(callId));
+		if (slot.status === "done") continue;
+		if (toolStarted(slot, prevSlot)) {
+			const args = toolArgs?.get(callId) ?? ("arguments" in slot ? slot.arguments : {});
+			events.push({ type: "tool_execution_start", ...slotEvent(slot), args: toJsonObject(args) });
+		}
+		if (slot.output !== prevSlot?.output || slot.details !== prevSlot?.details) {
+			const output = slot.output ?? "";
+			const prevOutput = prevSlot?.output ?? "";
+			events.push({
+				type: "tool_execution_update",
+				...slotEvent(slot),
+				...(slot.output === prevSlot?.output
+					? {}
+					: {
+							output:
+								prevOutput !== "" && output.startsWith(prevOutput)
+									? { trimStart: 0, append: output.slice(prevOutput.length) }
+									: { set: output },
+						}),
+				...(slot.details === prevSlot?.details ? {} : { details: toJson(slot.details ?? null) }),
+			});
+		}
+	}
+	return events;
+}
+
+function generationEvents(
+	prevGeneration: LiveState["generation"],
+	generation: LiveState["generation"],
+	resetPartial: boolean,
+	ops: readonly Op[],
+): SessionEvent[] {
+	const events: SessionEvent[] = [];
+	const partial = generation?.message;
+	const prevPartial = resetPartial ? undefined : prevGeneration?.message;
+	if (partial !== undefined && prevPartial === undefined) {
+		events.push({ type: "message_start", message: toMessage(partial) });
+	} else if (partial !== undefined && prevPartial !== undefined && partial !== prevPartial) {
+		events.push({
+			type: "message_update",
+			usage: toUsage(partial.usage),
+			changes: messageChanges(ops, prevPartial, partial),
+		});
+	}
+	if (generation?.retry === undefined) {
+		if (prevGeneration?.retry !== undefined) events.push({ type: "auto_retry_end", attempt: prevGeneration.attempt });
+	} else if (generation.retry !== prevGeneration?.retry) {
+		events.push({
+			type: "auto_retry_start",
+			attempt: generation.attempt,
+			at: generation.retry.at,
+			errorMessage: generation.retry.error,
+		});
+	}
+	return events;
+}
+
+function compactionEvents(prevLive: LiveState, live: LiveState): SessionEvent[] {
+	const events: SessionEvent[] = [];
+	for (const compaction of prevLive.compactions ?? []) {
+		if (live.compactions?.some((item) => item.taskId === compaction.taskId)) continue;
+		const failure = live.compactionFailure;
+		events.push({
+			type: "compaction_end",
+			taskId: compaction.taskId,
+			reason: compaction.trigger,
+			...(failure?.taskId === compaction.taskId ? { error: failure.error } : {}),
+		});
+	}
+	for (const compaction of live.compactions ?? []) {
+		if (!prevLive.compactions?.some((item) => item.taskId === compaction.taskId)) {
+			events.push({
+				type: "compaction_start",
+				taskId: compaction.taskId,
+				reason: compaction.trigger,
+				blocking: compaction.blocking,
+			});
+		}
+	}
+	return events;
+}
+
+const MESSAGE_PATH: Path = ["docs", "pi.live", "generation", "message"];
+
+function startsWith(path: Path, prefix: Path): boolean {
+	return prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
+}
+
+/** Forward append operations as deltas even when the watch folded multiple commits. */
+function messageChanges(ops: readonly Op[], previous: AssistantMessage, message: AssistantMessage): MessageChange[] {
+	const replacement = (): MessageChange[] => [{ type: "message", message: toMessage(message) }];
+	const changes = new Map<number, MessageChange[]>();
+	const whole = new Set<number>();
+	let length = previous.content.length;
+	for (const op of ops) {
+		if (op[0] === "r") return replacement();
+		const path = op[1];
+		if (!startsWith(path, MESSAGE_PATH)) {
+			if (startsWith(MESSAGE_PATH, path)) return replacement();
+			continue;
+		}
+		const [prop, index, field, ...tail] = path.slice(MESSAGE_PATH.length);
+		if (prop === "usage") continue;
+		if (prop !== "content") return replacement();
+		if (index === undefined) {
+			if (op[0] !== "p" || op[2] !== length || op[3] !== 0) return replacement();
+			length += op[4].length;
+			for (let i = op[2]; i < op[2] + op[4].length; i++) {
+				const block = message.content[i];
+				if (block === undefined) return replacement();
+				const type =
+					block.type === "text" ? "text_start" : block.type === "thinking" ? "thinking_start" : "toolcall_start";
+				changes.set(i, [{ type, contentIndex: i, block: toBlock(block) }]);
+				whole.add(i);
+			}
+			continue;
+		}
+		if (typeof index !== "number") return replacement();
+		if (whole.has(index)) continue;
+		const deltas = changes.get(index) ?? [];
+		if (op[0] === "a" && tail.length === 0 && (field === "text" || field === "thinking")) {
+			deltas.push({ type: field === "text" ? "text_delta" : "thinking_delta", contentIndex: index, delta: op[2] });
+		} else if (op[0] === "a" && field === "arguments") {
+			deltas.push({ type: "toolcall_delta", contentIndex: index, path: tail, delta: op[2] });
+		} else {
+			const block = message.content[index];
+			if (block === undefined) return replacement();
+			changes.set(index, [{ type: "block", contentIndex: index, block: toBlock(block) }]);
+			whole.add(index);
+			continue;
+		}
+		changes.set(index, deltas);
+	}
+	return [...changes.values()].flat();
 }
 
 /** One pi entry as the WebUI's EntryRecord: identity, kind, model messages, data and the turn's usage only. */
@@ -216,7 +442,7 @@ export function toMessage(message: PiMessage): Message {
 	}
 }
 
-type PiGeneration = NonNullable<PiSnapshotEvent["generation"]>;
+type PiGeneration = NonNullable<LiveState["generation"]>;
 
 function toGeneration(generation: PiGeneration): NonNullable<SnapshotState["generation"]> {
 	return {
@@ -224,33 +450,6 @@ function toGeneration(generation: PiGeneration): NonNullable<SnapshotState["gene
 		...(generation.message === undefined ? {} : { message: toMessage(generation.message) }),
 		...(generation.retry === undefined ? {} : { retry: { at: generation.retry.at, error: generation.retry.error } }),
 	};
-}
-
-function toMessageChange(change: PiMessageChange): MessageChange {
-	switch (change.type) {
-		case "text_start":
-		case "thinking_start":
-		case "toolcall_start":
-			return { type: change.type, contentIndex: change.contentIndex, block: toBlock(change.block) };
-		case "text_delta":
-		case "thinking_delta":
-			return { type: change.type, contentIndex: change.contentIndex, delta: change.delta };
-		case "toolcall_delta":
-			return {
-				type: "toolcall_delta",
-				contentIndex: change.contentIndex,
-				path: [...change.path],
-				delta: change.delta,
-			};
-		case "block":
-			return { type: "block", contentIndex: change.contentIndex, block: toBlock(change.block) };
-		case "message":
-			return { type: "message", message: toMessage(change.message) };
-		default: {
-			const _exhaustive: never = change;
-			throw new Error(`unhandled pi message change: ${JSON.stringify(_exhaustive)}`);
-		}
-	}
 }
 
 /** One assistant content block; an unknown pi block type becomes the wire's open `{ type: string }` form. */
@@ -320,7 +519,7 @@ function toToolSlot(slot: PiToolSlot): SnapshotState["tools"][number] {
 	return {
 		callId: slot.callId,
 		name: slot.name,
-		status: slot.status,
+		status: slot.status === "sleeping" || slot.status === "waiting" ? "pending" : slot.status,
 		...(slot.output === undefined ? {} : { output: slot.output }),
 		...(slot.details === undefined ? {} : { details: toJson(slot.details) }),
 		...(slot.entry === undefined ? {} : { entry: slot.entry }),
@@ -330,15 +529,11 @@ function toToolSlot(slot: PiToolSlot): SnapshotState["tools"][number] {
 function toSnapshotCompaction(compaction: CompactionStatus): SnapshotCompaction {
 	return {
 		taskId: compaction.taskId,
-		reason: compaction.reason,
+		reason: compaction.trigger,
 		blocking: compaction.blocking,
 		attempt: compaction.attempt,
 		...(compaction.retry === undefined ? {} : { retry: { at: compaction.retry.at, error: compaction.retry.error } }),
 	};
-}
-
-function toToolOutput(output: NonNullable<Extract<AgentEvent, { type: "tool_execution_update" }>["output"]>) {
-	return "set" in output ? { set: output.set } : { trimStart: output.trimStart, append: output.append };
 }
 
 /** A pi JSON value as the wire's JSON: a fresh tree, never a pi object the caller could still mutate. */

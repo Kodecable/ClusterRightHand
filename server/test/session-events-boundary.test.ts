@@ -1,20 +1,27 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { AssistantMessage, Message as PiMessage, Usage as PiUsage } from "@earendil-works/pi-ai";
 import type {
-	AgentEvent,
 	CompactionStatus,
 	ConversationId,
+	ConversationView,
 	EntryId,
+	LiveState,
 	EntryRecord as PiEntryRecord,
-	SnapshotEvent as PiSnapshotEvent,
 	ToolSlot as PiToolSlot,
 	SubmissionId,
 	TaskId,
 } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { toEntryRecord, toSessionEvent } from "../src/agent/session-events.ts";
+import {
+	startingTools,
+	toConversationEvents,
+	toEntryRecord,
+	toMessage,
+	toSnapshotEvent,
+} from "../src/agent/session-events.ts";
 
 /** A pi assistant message with every field an upgrade could add to the wire; only the WebUI's fields survive. */
-const piUsage: PiUsage = {
+const piUsage = {
 	input: 3,
 	output: 4,
 	cacheRead: 5,
@@ -23,9 +30,9 @@ const piUsage: PiUsage = {
 	reasoning: 2,
 	totalTokens: 18,
 	cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
-};
+} satisfies PiUsage;
 
-const piAssistant: AssistantMessage = {
+const piAssistant = {
 	role: "assistant",
 	content: [
 		{ type: "text", text: "hi", textSignature: "text-signature" },
@@ -53,7 +60,7 @@ const piAssistant: AssistantMessage = {
 	endTurn: true,
 	timestamp: 10,
 	durationMs: 5,
-};
+} satisfies AssistantMessage;
 
 const wireUsage = {
 	input: 3,
@@ -103,7 +110,7 @@ const piToolSlot: PiToolSlot = {
 
 const piCompaction: CompactionStatus = {
 	taskId: 9 as CompactionStatus["taskId"],
-	reason: "manual",
+	trigger: "manual",
 	blocking: false,
 	attempt: 1,
 	retry: { at: 100, error: "again" },
@@ -120,34 +127,46 @@ const NESTED_TOOL = {
 	output: "nested",
 };
 
-/** The snapshot event pi's watch starts with, with fields the WebUI must never see. */
-function piSnapshot(): PiSnapshotEvent {
+function view(live: LiveState = {}, entries: ConversationView["entries"] = []): ConversationView {
 	return {
-		type: "snapshot",
-		entries: [piEntry],
-		run: { inputs: [1 as SubmissionId] },
-		generation: {
-			attempt: 1,
-			message: piAssistant,
-			retry: { at: 2, error: "retrying" },
-			deferred: { pollAt: 3 },
-		},
-		tools: [piToolSlot],
-		nestedTools: [NESTED_TOOL],
-		compactions: [piCompaction],
-		compactionFailure: { taskId: 9 as CompactionStatus["taskId"], reason: "manual", error: "failed" },
-		inbox: [{ id: 2 as SubmissionId, mode: "steer" }],
-		agent: { model: { provider: "faux", modelId: "faux/model" } },
-		usage: { models: { "faux/model": piUsage }, tools: {} },
+		conversation: { id: 7 as ConversationId },
+		entries,
+		docs: { "pi.live": live as Record<string, JsonValue> },
 	};
 }
 
-describe("toSessionEvent", () => {
-	it("wraps a pi snapshot and copies only the wire fields", () => {
-		expect(toSessionEvent(piSnapshot())).toEqual({
+describe("conversation view projection", () => {
+	it("wraps a Pi view and copies only the wire fields", () => {
+		const state = view(
+			{
+				run: { taskId: 3 as TaskId, inputs: [1 as SubmissionId], turns: 0 },
+				generation: {
+					attempt: 1,
+					message: piAssistant,
+					retry: { at: 2, error: "retrying" },
+					deferred: { pollAt: 3 },
+				},
+				tools: [piToolSlot],
+				nestedTools: [NESTED_TOOL],
+				compactions: [piCompaction],
+				compactionFailure: { taskId: piCompaction.taskId, trigger: "manual", error: "failed" },
+			},
+			[piEntry],
+		);
+		const current = {
+			...state,
+			docs: {
+				...state.docs,
+				"pi.inbox": { items: [{ id: 2, mode: "steer" }] },
+				"pi.agent": { model: { provider: "faux", modelId: "faux/model" } },
+				"pi.usage": { models: { "faux/model": piUsage }, tools: {} },
+			},
+		};
+		expect(toSnapshotEvent(current, current.entries, null, new Map(), [])).toEqual({
 			type: "snapshot",
 			snapshot: {
 				entries: [{ id: 42, kind: "pi.assistant", model: [wireAssistant], data: { nested: [1, { ok: true }] } }],
+				historyCursor: null,
 				run: { inputs: [1] },
 				generation: { attempt: 1, message: wireAssistant, retry: { at: 2, error: "retrying" } },
 				tools: [
@@ -161,6 +180,7 @@ describe("toSessionEvent", () => {
 					},
 				],
 				inbox: [{ id: 2, mode: "steer" }],
+				pending: [],
 				usage: { models: { "faux/model": wireUsage }, tools: {} },
 				compactions: [{ taskId: 9, reason: "manual", blocking: false, attempt: 1, retry: { at: 100, error: "again" } }],
 			},
@@ -176,69 +196,60 @@ describe("toSessionEvent", () => {
 			],
 			timestamp: 5,
 		};
-		expect(toSessionEvent({ type: "message_start", message: user })).toEqual({
-			type: "message_start",
-			message: { role: "user", content: [{ type: "text", text: "look" }, { type: "image" }], timestamp: 5 },
+		expect(toMessage(user)).toEqual({
+			role: "user",
+			content: [{ type: "text", text: "look" }, { type: "image" }],
+			timestamp: 5,
 		});
-
-		const event = toSessionEvent({ type: "message_start", message: piAssistant });
-		if (event?.type !== "message_start" || event.message.role !== "assistant")
-			throw new Error("not an assistant start");
-		expect(event.message).toEqual(wireAssistant);
-		expect(event.message.content[0]).not.toHaveProperty("textSignature");
-		expect(event.message.content[1]).not.toHaveProperty("thinkingSignature");
-		expect(event.message.content[2]).not.toHaveProperty("thoughtSignature");
-		expect(event.message.content[2]).not.toHaveProperty("namespace");
+		expect(toMessage(piAssistant)).toEqual(wireAssistant);
 	});
 
-	it("copies tool events without pi's task ids or diagnostics", () => {
-		const start: AgentEvent = {
-			type: "tool_execution_start",
-			toolCallId: "call-1",
-			toolName: "exec",
-			args: { cmd: "true" },
-			taskId: 4 as TaskId,
-			parentTaskId: 5 as TaskId,
-		};
-		expect(toSessionEvent(start)).toEqual({
-			type: "tool_execution_start",
-			toolCallId: "call-1",
-			toolName: "exec",
-			args: { cmd: "true" },
+	it("copies running tool events without task ids or diagnostics", () => {
+		const events = toConversationEvents({
+			before: view(),
+			after: view({ tools: [piToolSlot] }),
+			entries: [],
+			ops: [],
+			turnUsages: new Map(),
+			toolArgs: new Map([["call-1", { cmd: "true" }]]),
 		});
-
-		const update: AgentEvent = {
-			type: "tool_execution_update",
-			toolCallId: "call-1",
-			toolName: "exec",
-			taskId: 4 as TaskId,
-			output: { trimStart: 3, append: "more" },
-			details: { state: "working" },
-			diagnostics: [{ severity: "error", message: "bad" }],
-		};
-		expect(toSessionEvent(update)).toEqual({
-			type: "tool_execution_update",
-			toolCallId: "call-1",
-			toolName: "exec",
-			output: { trimStart: 3, append: "more" },
-			details: { state: "working" },
-		});
+		expect(events).toEqual([
+			{ type: "tool_execution_start", toolCallId: "call-1", toolName: "exec", args: { cmd: "true" } },
+			{
+				type: "tool_execution_update",
+				toolCallId: "call-1",
+				toolName: "exec",
+				output: { set: "line" },
+				details: { state: "working" },
+			},
+		]);
 	});
 
-	it("drops the events the WebUI ignores", () => {
-		expect(toSessionEvent({ type: "agent_changed", agent: {} })).toBeNull();
-		expect(toSessionEvent({ type: "deferred_poll", pollAt: 1 })).toBeNull();
+	it.each(["same run", "next run"])("loads arguments when a different task reuses a call id in the %s", (scope) => {
+		const run = { taskId: 3 as TaskId, inputs: [1 as SubmissionId], turns: 0 };
+		const before = view({ run, tools: [piToolSlot] });
+		const nextSlot = { ...piToolSlot, taskId: 5 as TaskId };
+		const after = view({
+			run: scope === "same run" ? run : { ...run, taskId: 6 as TaskId, inputs: [2 as SubmissionId] },
+			tools: [nextSlot],
+		});
+		expect(startingTools(before, before)).toEqual([]);
+		expect(startingTools(before, after)).toEqual([nextSlot]);
 		expect(
-			toSessionEvent({
-				type: "submission",
-				record: {
-					type: "input",
-					status: "queued",
-					id: 1 as SubmissionId,
-					conversationId: 1 as ConversationId,
-				},
+			toConversationEvents({
+				before,
+				after,
+				entries: [],
+				ops: [],
+				turnUsages: new Map(),
+				toolArgs: new Map([[nextSlot.callId, { cmd: "second" }]]),
 			}),
-		).toBeNull();
+		).toContainEqual({
+			type: "tool_execution_start",
+			toolCallId: nextSlot.callId,
+			toolName: nextSlot.name,
+			args: { cmd: "second" },
+		});
 	});
 
 	it("converts an entry's model messages and data explicitly", () => {
@@ -250,48 +261,48 @@ describe("toSessionEvent", () => {
 		});
 	});
 
-	it("maps every remaining event type without throwing", () => {
-		const events: AgentEvent[] = [
-			{ type: "run_start", inputs: [1 as SubmissionId] },
-			{ type: "run_end", inputs: [] },
-			{ type: "turn_start" },
-			{ type: "turn_end" },
-			{ type: "message_end", entry: piEntry },
-			{ type: "inbox_update", items: [{ id: 2 as SubmissionId, mode: "steer" }] },
-			{ type: "entry_appended", entry: piEntry },
-			{ type: "usage_changed", usage: { models: {}, tools: {} } },
-			{ type: "auto_retry_start", attempt: 1, at: 2, errorMessage: "again" },
-			{ type: "auto_retry_end", attempt: 1 },
-			{ type: "task_failed", taskId: 3 as TaskId, kind: "pi.generation", message: "boom" },
-			{ type: "compaction_start", taskId: 4 as TaskId, reason: "manual", blocking: true },
-			{ type: "compaction_end", taskId: 4 as TaskId, reason: "manual", error: "boom" },
-		];
-		expect(events.map((event) => toSessionEvent(event)?.type)).toEqual(events.map((event) => event.type));
+	it("projects folded text deltas and falls back to an explicit sanitized message on replacement", () => {
+		const before = view({ generation: { attempt: 1, message: piAssistant } });
+		const message = {
+			...piAssistant,
+			content: [{ type: "text", text: "hi again", textSignature: "secret" }, ...piAssistant.content.slice(1)],
+		} satisfies AssistantMessage;
+		const after = view({ generation: { attempt: 1, message } });
+		const ops = [["a", ["docs", "pi.live", "generation", "message", "content", 0, "text"], " again"]] as const;
+		expect(toConversationEvents({ before, after, entries: [], ops, turnUsages: new Map() })).toEqual([
+			{ type: "message_update", usage: wireUsage, changes: [{ type: "text_delta", contentIndex: 0, delta: " again" }] },
+		]);
+		expect(toConversationEvents({ before, after, entries: [], ops: [["r", {}]], turnUsages: new Map() })).toEqual([
+			{ type: "message_update", usage: wireUsage, changes: [{ type: "message", message: toMessage(message) }] },
+		]);
 	});
 
-	it("converts every message-change form", () => {
-		expect(
-			toSessionEvent({
-				type: "message_update",
-				usage: piUsage,
-				changes: [
-					{ type: "text_start", contentIndex: 0, block: { type: "text", text: "", textSignature: "sig" } },
-					{ type: "text_delta", contentIndex: 0, delta: "hi" },
-					{ type: "toolcall_delta", contentIndex: 1, path: ["a", 0], delta: "x" },
-					{ type: "block", contentIndex: 2, block: { type: "thinking", thinking: "t", thinkingSignature: "sig" } },
-					{ type: "message", message: piAssistant },
-				],
-			}),
-		).toEqual({
-			type: "message_update",
-			usage: wireUsage,
-			changes: [
-				{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } },
-				{ type: "text_delta", contentIndex: 0, delta: "hi" },
-				{ type: "toolcall_delta", contentIndex: 1, path: ["a", 0], delta: "x" },
-				{ type: "block", contentIndex: 2, block: { type: "thinking", thinking: "t" } },
-				{ type: "message", message: wireAssistant },
-			],
+	it("settles a streamed reply before ending its run and ignores otherwise unused document changes", () => {
+		const before = view({
+			run: { taskId: 3 as TaskId, inputs: [1 as SubmissionId], turns: 0 },
+			generation: { attempt: 1, message: piAssistant },
 		});
+		const after = { ...view(), docs: { "pi.agent": {}, "some.private.document": { secret: true } } };
+		expect(
+			toConversationEvents({ before, after, entries: [piEntry], ops: [], turnUsages: new Map() }).map(
+				(event) => event.type,
+			),
+		).toEqual(["message_end", "turn_end", "run_end"]);
+	});
+
+	it("keeps complete runs in order when a single frame folds multiple run boundaries", () => {
+		const input: PiEntryRecord = { id: 40 as EntryId, conversationId: piEntry.conversationId, kind: "crh.user_input" };
+		const nextInput = { ...input, id: 50 as EntryId };
+		const nextReply = { ...piEntry, id: 51 as EntryId };
+		const codes = toConversationEvents({
+			before: view(),
+			after: view(),
+			entries: [input, piEntry, nextInput, nextReply],
+			ops: [],
+			turnUsages: new Map(),
+		})
+			.filter((event) => event.type === "run_start" || event.type === "run_end" || event.type === "message_end")
+			.map((event) => (event.type === "message_end" ? event.entry.id : event.type));
+		expect(codes).toEqual(["run_start", 42, "run_end", "run_start", 51, "run_end"]);
 	});
 });

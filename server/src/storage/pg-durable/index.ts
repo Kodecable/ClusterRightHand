@@ -25,15 +25,16 @@
 //   (JSONB would reject lone-surrogate escapes and reorder keys).
 // - The schema history starts at version 1 with the final SQLite layout (including the `sleeping` task status).
 // - `open()` takes a session-level advisory lock on a dedicated connection; a second owner is refused.
-// - Commits are serialized in-process and each runs in its own transaction on a pooled client; reads use the pool and
-//   observe every batch whose commit has resolved. `document()` reads in one REPEATABLE READ snapshot.
+// - Commit groups are serialized on a pooled client and report their receipts after COMMIT. `document()` reads
+//   in one REPEATABLE READ snapshot.
 // - The pool belongs to the caller: `close()` releases the lock connection but does not end the pool.
 //
 // The port is split by concern: schema.ts (layout, migrations, ownership keys), sql.ts (query plumbing, scans),
 // reads.ts and commit.ts; PgStorage below owns admission, commit serialization and the ownership lock.
 
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type {
+	CommitResult,
 	ConversationId,
 	ConversationQuery,
 	ConversationRecord,
@@ -59,7 +60,7 @@ import type {
 	TaskQuery,
 } from "@earendil-works/pi-durable";
 import pg from "pg";
-import { candidateNextId, commitBatch, prepareDocumentActions } from "./commit.ts";
+import { CommitRefused, candidateNextId, commitBatch, prepareDocumentActions } from "./commit.ts";
 import {
 	findDocument,
 	materializeDocument,
@@ -176,25 +177,46 @@ export class PgStorage implements Storage {
 		}
 	}
 
-	commit(writes: readonly StorageWrite[], _context: Context): Promise<Seq> {
+	commit(
+		batches: readonly (readonly StorageWrite[])[],
+		receive: (index: number, seq: Seq) => void,
+		_context: Context,
+	): Promise<CommitResult> {
 		return this.admit(() => {
-			const result = this.commitTail.then(() => this.commitNow(writes));
+			const result = this.commitTail.then(() => this.commitNow(batches, receive));
 			this.commitTail = result.catch(() => undefined);
 			return result;
 		});
 	}
 
 	/** Runs once the previous commit settled; a commit admitted before `close()` still runs, as on SQLite. */
-	private async commitNow(writes: readonly StorageWrite[]): Promise<Seq> {
+	private async commitNow(
+		batches: readonly (readonly StorageWrite[])[],
+		receive: (index: number, seq: Seq) => void,
+	): Promise<CommitResult> {
 		this.assertOwned();
-		const documentActions = prepareDocumentActions(writes);
-		const nextId = candidateNextId(this.nextId, writes);
+		const receipts: Seq[] = [];
+		let nextId = this.nextId;
 		return inTransaction(
 			this.pool,
 			"BEGIN",
-			(transaction) => commitBatch(transaction, this.schema, writes, documentActions, nextId),
+			async (transaction): Promise<CommitResult> => {
+				for (const writes of batches) {
+					const candidate = candidateNextId(nextId, writes);
+					try {
+						const documents = prepareDocumentActions(writes);
+						receipts.push(await commitBatch(transaction, this.schema, writes, documents, candidate));
+						nextId = candidate;
+					} catch (error) {
+						if (!(error instanceof CommitRefused)) throw error;
+						return { kind: "refused", stored: receipts.length, refused: error };
+					}
+				}
+				return { kind: "stored", stored: receipts.length };
+			},
 			() => {
 				this.nextId = Math.max(this.nextId, nextId);
+				for (const [index, seq] of receipts.entries()) receive(index, seq);
 			},
 		);
 	}

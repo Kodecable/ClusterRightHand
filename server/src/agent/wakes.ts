@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { withAbortSignal } from "@earendil-works/chord/context";
-import type { InputSubmissionDraft } from "@earendil-works/pi-durable";
+import { type InputSubmissionDraft, LiveDoc } from "@earendil-works/pi-durable";
 import { jobNoticeOf, jobNoticesText } from "../jobs/notices.ts";
 import type { JobRow } from "../jobs/types.ts";
 import { parentOf, type SessionRow } from "../sessions/session-chain.ts";
@@ -79,9 +79,7 @@ async function wake(
 	if (!row) return;
 	const conversation = await conversationOf(host, row);
 	if (!conversation) return;
-	const state = await conversation.viewState(host.context);
-	const live = state.value.docs["pi.live"] as { run?: unknown } | undefined;
-	state.dispose();
+	const live = await host.harness().snapshot(LiveDoc, conversation.id, host.context);
 	if (live?.run) {
 		// The handler is running; afterTool shows the request. If it ends without handling it, flush the wake.
 		host.wakes.queue(handlerId, requestId, { content, data });
@@ -157,9 +155,7 @@ async function flushWakes(host: RuntimeHost, handlerId: string): Promise<void> {
 		host.wakes.dropAll(handlerId);
 		return;
 	}
-	const state = await conversation.viewState(host.context);
-	const live = state.value.docs["pi.live"] as { run?: unknown } | undefined;
-	state.dispose();
+	const live = await host.harness().snapshot(LiveDoc, conversation.id, host.context);
 	if (live?.run) {
 		// A new run started between idle and the flush; wait for that one too.
 		watchIdle(host, handlerId);
@@ -216,9 +212,7 @@ async function deliverJobNoticesLocked(host: RuntimeHost, sessionId: string): Pr
 		if (pending.length === 0) return;
 		const conversation = await conversationOf(host, row);
 		if (!conversation) return;
-		const state = await conversation.viewState(host.context);
-		const live = state.value.docs["pi.live"] as { run?: unknown } | undefined;
-		state.dispose();
+		const live = await host.harness().snapshot(LiveDoc, conversation.id, host.context);
 		if (live?.run) {
 			host.wakes.queue(sessionId, JOB_NOTICE_QUEUE_KEY, {
 				content: "",

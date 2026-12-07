@@ -194,5 +194,3 @@ These are not implemented, but the design leaves room for them:
   the owner again.
 - **A privileged task request can block for about 30 seconds** when the node's privileged mode does not
   answer.
-- **pi-durable is pinned** until an upstream fix to its subscription push rate is released
-  ([Dependency versioning](agent-runtime.md#dependency-versioning)).

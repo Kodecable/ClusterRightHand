@@ -86,6 +86,7 @@ export async function openAgentSqliteDatabase(path: string): Promise<AgentSqlite
 	return {
 		exec: (sql) => lock.run(() => database.exec(sql)),
 		run: (sql, ...parameters) => lock.run(() => database.run(sql, ...parameters)),
+		runCounted: (sql, ...parameters) => lock.run(() => database.runCounted(sql, ...parameters)),
 		get: <T extends object>(sql: string, ...parameters: SqliteValue[]) =>
 			lock.run(() => database.get<T>(sql, ...parameters)),
 		all: <T extends object>(sql: string, ...parameters: SqliteValue[]) =>

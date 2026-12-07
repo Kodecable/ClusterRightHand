@@ -64,9 +64,8 @@ async function hideTools(
 	tools: readonly ToolRegistration[],
 ): Promise<void> {
 	if (tools.length === 0) return;
-	const state = await host.harness().documentState(AgentDoc, conversation.id, host.context);
-	const stored = state?.value?.tools;
-	state?.dispose();
+	const state = await host.harness().snapshot(AgentDoc, conversation.id, host.context);
+	const stored = state?.tools;
 	// `configure` takes tool objects, not names: resolve them from the conversation's selected extensions,
 	// including tools an earlier filter already removed from the model's list, and from the tools this call hides.
 	const agent = await conversation.agent(host.context);

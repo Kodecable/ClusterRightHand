@@ -1,8 +1,9 @@
 // Reads of the PostgreSQL port of pi-durable's storage; see index.ts for origin and license. Each read takes the pool
 // (or, for `document()`, a snapshot transaction) and the table layout; admission stays with PgStorage.
 
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { apply, type Op } from "@earendil-works/chord/delta";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
 	type ConversationId,
 	type ConversationQuery,
@@ -35,7 +36,6 @@ import {
 	cursorId,
 	type EntryJsonRow,
 	type Executor,
-	encodeIndexedString,
 	getRow,
 	type JsonRow,
 	page,
@@ -67,10 +67,10 @@ const scopeColumns = (scope: DocumentRecord["scope"]): ScopeColumns => {
 export const addressParts = (address: DocumentAddress | DocumentCreate | DocumentRecord) => {
 	const scope = scopeColumns(address.scope);
 	return {
-		kind: encodeIndexedString(address.kind),
+		kind: address.kind,
 		...scope,
 		family: address.key === undefined ? 0 : 1,
-		keyValue: encodeIndexedString(address.key ?? ""),
+		keyValue: address.key ?? "",
 	};
 };
 
@@ -290,7 +290,7 @@ export async function scanTasks(
 	}
 	if (query.kind !== undefined) {
 		clauses.push("kind = ?");
-		params.push(encodeIndexedString(query.kind));
+		params.push(query.kind);
 	}
 	if (query.status !== undefined) {
 		clauses.push("status = ?");
@@ -368,7 +368,7 @@ export async function readSubmissionByRequest(
 		pool,
 		`SELECT record FROM ${schema.tables.submissions} WHERE conversation_id = ? AND request_id = ?`,
 		conversationId,
-		encodeIndexedString(requestId),
+		requestId,
 	);
 	return row === undefined ? undefined : parseJson<SubmissionRecord>(row.record);
 }
@@ -407,7 +407,7 @@ export async function scanDocuments(
 	const params: SqlValue[] = [scope.scopeKind, scope.ownerId, cursorId(cursor) ?? -1];
 	if (query.kind !== undefined) {
 		clauses.push("kind = ?");
-		params.push(encodeIndexedString(query.kind));
+		params.push(query.kind);
 	}
 	if (query.at === "current") {
 		clauses.push("retired_at IS NULL");

@@ -1,10 +1,25 @@
 import type { SessionEvent } from "@crh/api";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import {
+	type Conversation,
+	type ConversationId,
+	createRegistry,
+	Harness,
+	LiveDoc,
+	MemoryStorage,
+	ToolTask,
+} from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { SSEStreamingApi } from "hono/streaming";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { GoalRuntime } from "../src/agent/goals.ts";
 import { ModelConfig } from "../src/agent/models.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
+import type { RuntimeHost } from "../src/agent/runtime-core.ts";
+import { watch } from "../src/agent/runtime-history.ts";
+import { SessionSignals } from "../src/agent/runtime-host/session-signals.ts";
 import { RequestDrain } from "../src/api/drain.ts";
 import { SessionStreams } from "../src/api/session-events-routes.ts";
 import { Audit } from "../src/audit/audit.ts";
@@ -436,3 +451,160 @@ it("never streams a system-role message_end on the live path", async () => {
 	}
 	expect(events.some((event) => event.type === "message_start" && event.message.role === "system")).toBe(false);
 });
+
+/** Drive the event adapter with real Durable commits through the storage boundary. */
+async function withWatchFixture(
+	run: (fixture: {
+		sessionId: string;
+		host: RuntimeHost;
+		conversation: Conversation;
+		storage: MemoryStorage;
+	}) => Promise<void>,
+): Promise<void> {
+	const session = await runtime.createSession(owner, { model: model(), rulePreset: "yolo", title: "slow watcher" });
+	const row = await db
+		.selectFrom("sessions")
+		.select("conversation_id")
+		.where("id", "=", session.id)
+		.executeTakeFirstOrThrow();
+	const id = Number(row.conversation_id) as ConversationId;
+	const storage = new MemoryStorage();
+	await commitWrites(storage, [{ type: "conversation", value: { id } }], BACKGROUND_CONTEXT);
+	const harness = await Harness.open(
+		storage,
+		{ models: createModels(), registry: createRegistry() },
+		BACKGROUND_CONTEXT,
+	);
+	try {
+		const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+		if (!conversation) throw new Error("no conversation");
+		const host = {
+			db,
+			context: BACKGROUND_CONTEXT,
+			harness: () => harness,
+			goals: new GoalRuntime(),
+			signals: new SessionSignals(),
+		} as RuntimeHost;
+		await run({ sessionId: session.id, host, conversation, storage });
+	} finally {
+		await harness.close(BACKGROUND_CONTEXT);
+	}
+}
+
+function appendWindowEntries(conversation: Conversation, start: number, end: number) {
+	return conversation.commit(async (tx) => {
+		for (let index = start; index < end; index++) {
+			await tx.appendEntry(conversation.id, { kind: "crh.test_window", data: index });
+		}
+	}, BACKGROUND_CONTEXT);
+}
+
+it("fills the gap and recovers tool arguments when a listener falls behind the Durable history window", () =>
+	withWatchFixture(async ({ sessionId, host, conversation }) => {
+		const release = Promise.withResolvers<void>();
+		const seen: number[] = [];
+		const toolEvents: SessionEvent[] = [];
+		const stop = await watch(host, sessionId, async (batch) => {
+			for (const event of batch) {
+				if (event.type === "tool_execution_start") toolEvents.push(event);
+				if (event.type !== "entry_appended" || event.entry.kind !== "crh.test_window") continue;
+				seen.push(Number(event.entry.data));
+				if (seen.length === 1) await release.promise;
+			}
+		});
+		try {
+			await appendWindowEntries(conversation, 0, 1);
+			await vi.waitFor(() => expect(seen).toEqual([0]));
+			const assistant = await conversation.commit(
+				(tx) =>
+					tx.appendEntry(conversation.id, {
+						kind: "pi.assistant",
+						model: [
+							fauxAssistantMessage([fauxToolCall("list_nodes", { filter: "retained" }, { id: "folded-call" })], {
+								stopReason: "toolUse",
+							}),
+						],
+					}),
+				BACKGROUND_CONTEXT,
+			);
+			await appendWindowEntries(conversation, 1, 81);
+			await appendWindowEntries(conversation, 81, 161);
+			await appendWindowEntries(conversation, 161, 241);
+			await conversation.commit(async (tx) => {
+				const live = await tx.doc(LiveDoc, conversation.id);
+				const taskId = await tx.createTask(
+					ToolTask,
+					{ kind: "model", assistant: assistant.id, callId: "folded-call" },
+					{
+						ownership: { kind: "conversation" },
+					},
+				);
+				live.tools = [{ callId: "folded-call", name: "list_nodes", taskId, status: "running" }];
+			}, BACKGROUND_CONTEXT);
+			release.resolve();
+			await vi.waitFor(() => {
+				expect(seen).toEqual(Array.from({ length: 241 }, (_, index) => index));
+				expect(toolEvents).toContainEqual({
+					type: "tool_execution_start",
+					toolCallId: "folded-call",
+					toolName: "list_nodes",
+					args: { filter: "retained" },
+				});
+			});
+		} finally {
+			release.resolve();
+			stop();
+		}
+	}));
+
+it.each(["disconnect", "stop"] as const)("stops paging through a folded gap on %s", (reason) =>
+	withWatchFixture(async ({ sessionId, host, conversation, storage }) => {
+		const releaseListener = Promise.withResolvers<void>();
+		const releasePage = Promise.withResolvers<void>();
+		const firstPage = Promise.withResolvers<{ signal: AbortSignal | undefined; hasNext: boolean }>();
+		const controller = new AbortController();
+		const events: SessionEvent[] = [];
+		let gapReads = 0;
+		const read = storage.scanEntries.bind(storage);
+		const scan = vi.spyOn(storage, "scanEntries").mockImplementation(async (query, limit, cursor, context) => {
+			const page = await read(query, limit, cursor, context);
+			if (query.order === "ascending" && query.maxEntryId !== undefined && ++gapReads === 1) {
+				firstPage.resolve({ signal: context.abortSignal, hasNext: page.next !== undefined });
+				await releasePage.promise;
+			}
+			return page;
+		});
+		const stop = await watch(
+			host,
+			sessionId,
+			async (batch) => {
+				events.push(...batch);
+				if (events.length === 2) await releaseListener.promise;
+			},
+			controller.signal,
+		);
+		try {
+			await appendWindowEntries(conversation, 0, 1);
+			await vi.waitFor(() => expect(events).toHaveLength(2));
+			for (let start = 1; start < 401; start += 80) {
+				await appendWindowEntries(conversation, start, start + 80);
+			}
+			releaseListener.resolve();
+			await vi.waitFor(() => expect(gapReads).toBe(1));
+			const { signal, hasNext } = await firstPage.promise;
+			expect(hasNext).toBe(true);
+			if (reason === "disconnect") controller.abort();
+			else stop();
+			expect(signal?.aborted).toBe(true);
+			releasePage.resolve();
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(gapReads).toBe(1);
+			expect(events).toHaveLength(2);
+		} finally {
+			releaseListener.resolve();
+			releasePage.resolve();
+			stop();
+			scan.mockRestore();
+		}
+	}),
+);

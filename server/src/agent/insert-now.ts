@@ -1,4 +1,4 @@
-import { copyJson } from "@earendil-works/chord";
+import { copyJson } from "@earendil-works/chord/json";
 import {
 	type Conversation,
 	defineDoc,
@@ -81,7 +81,7 @@ export async function finishInterruption(
 		const entry = await placeInput(tx, boundary, first.content as UserInput, first.entry, Date.now());
 		tx.placeSubmission(first.id, entry.id);
 		inbox.items = [...rest, ...(copyJson(inbox.items) as InboxItem[])];
-		await startRun(tx, conversation.id, live, [first.id]);
+		await startRun(tx, conversation.id, live, { inputs: [first.id], first: entry.id });
 		delete interruptions.queues[sessionId];
 	}, host.context);
 }

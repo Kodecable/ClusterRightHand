@@ -27,8 +27,6 @@ export interface Executor {
 
 export const parseJson = <T>(value: string): T => JSON.parse(value) as T;
 export const encodeJson = (value: unknown): string => JSON.stringify(value) as string;
-// PostgreSQL TEXT cannot hold lone UTF-16 surrogates or NUL. JSON encoding keeps indexed identities lossless.
-export const encodeIndexedString = (value: string): string => JSON.stringify(value);
 
 /** int8 columns arrive as strings; every ID and sequence stays within JavaScript's safe integers. */
 export const toInt = (value: Int8): number => {

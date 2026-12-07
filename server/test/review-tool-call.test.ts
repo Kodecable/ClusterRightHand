@@ -10,6 +10,7 @@ import {
 	type StorageWrite,
 	type TaskId,
 } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { ModelConfig, saveModelProvider } from "../src/agent/models.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
@@ -149,7 +150,8 @@ async function commitToolCallEntry(
 ): Promise<EntryId> {
 	const conversationId = await conversationIdOf(sessionId);
 	const entryId = await storage.mintId<EntryId>();
-	await storage.commit(
+	await commitWrites(
+		storage,
 		[
 			{
 				type: "entry",
@@ -175,7 +177,8 @@ async function commitToolCallEntry(
 /** Records a user instruction entry, as the transcript stores it. */
 async function commitUserEntry(sessionId: string, text: string): Promise<void> {
 	const conversationId = await conversationIdOf(sessionId);
-	await storage.commit(
+	await commitWrites(
+		storage,
 		[
 			{
 				type: "entry",
@@ -195,7 +198,8 @@ async function commitUserEntry(sessionId: string, text: string): Promise<void> {
 async function commitToolTask(sessionId: string, assistant: EntryId, callId: string): Promise<string> {
 	const conversationId = await conversationIdOf(sessionId);
 	const taskRecordId = await storage.mintId<TaskId>();
-	await storage.commit(
+	await commitWrites(
+		storage,
 		[
 			{
 				type: "task",

@@ -288,6 +288,15 @@ export function createMigrations(schema: PgSchema): readonly Migration[] {
 	return [
 		{ version: 1, statements: [...initialSchema, ...entrySearchText] },
 		{ version: 2, statements: [searchTextFunction("CREATE OR REPLACE FUNCTION", escapedDocument)] },
+		{
+			version: 3,
+			// Match Durable's plain-text keys. Invalid legacy identities abort the migration transaction.
+			statements: [
+				`UPDATE ${tables.tasks} SET kind = kind::jsonb #>> '{}'`,
+				`UPDATE ${tables.submissions} SET request_id = request_id::jsonb #>> '{}' WHERE request_id IS NOT NULL`,
+				`UPDATE ${tables.documents} SET kind = kind::jsonb #>> '{}', key_value = key_value::jsonb #>> '{}'`,
+			],
+		},
 	];
 }
 

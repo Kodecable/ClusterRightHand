@@ -7,6 +7,7 @@ import {
 	type StorageWrite,
 	type TaskId,
 } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { ModelConfig } from "../src/agent/models.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
@@ -143,7 +144,8 @@ async function recordToolCall(name: string, args: Record<string, unknown>, callI
 	const conversationId = Number(row.conversation_id) as ConversationId;
 	const entryId = await storage.mintId<EntryId>();
 	const toolTaskId = await storage.mintId<TaskId>();
-	await storage.commit(
+	await commitWrites(
+		storage,
 		[
 			{
 				type: "entry",

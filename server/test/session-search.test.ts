@@ -9,6 +9,7 @@ import {
 	type Storage,
 	type StorageWrite,
 } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { sql } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -373,7 +374,7 @@ describeBackends("session search", (backend) => {
 					},
 				})),
 			] as unknown as StorageWrite[];
-			await storage.commit(writes, BACKGROUND_CONTEXT);
+			await commitWrites(storage, writes, BACKGROUND_CONTEXT);
 		}
 
 		async function searchTextOf(entryId: number): Promise<string | null | undefined> {
@@ -699,7 +700,7 @@ describe.skipIf(!pgUrl)("pg-durable search schema", () => {
 		try {
 			const layout = createSchema(schema, "pi_");
 			const migrations = createMigrations(layout);
-			expect(migrations.map(({ version }) => version)).toEqual([1, 2]);
+			expect(migrations.map(({ version }) => version)).toEqual([1, 2, 3]);
 			// Create the schema under the same DDL lock openTestDb uses, so no Kysely migrator in a
 			// parallel test file introspects the schema mid-creation.
 			await withDdlLock(async () => {
@@ -739,7 +740,7 @@ describe.skipIf(!pgUrl)("pg-durable search schema", () => {
 				const version = await pool.query<{ version: number }>(
 					`select version from ${layout.tables.durableSchema} where singleton = 1`,
 				);
-				expect(version.rows[0]?.version).toBe(2);
+				expect(version.rows[0]?.version).toBe(3);
 				const fn = await pool.query<{ text: string | null }>(`select ${layout.functions.entrySearchText}($1) as text`, [
 					JSON.stringify({
 						kind: "pi.assistant",
@@ -765,9 +766,9 @@ describe.skipIf(!pgUrl)("pg-durable search schema", () => {
 			}
 
 			// A database newer than this binary is refused instead of being opened.
-			await pool.query(`update ${layout.tables.durableSchema} set version = 3 where singleton = 1`);
+			await pool.query(`update ${layout.tables.durableSchema} set version = 4 where singleton = 1`);
 			await expect(withDdlLockOn("postgres", () => PgStorage.open(pool, { prefix: "pi_" }))).rejects.toThrow(
-				/newer than supported version 2/,
+				/newer than supported version 3/,
 			);
 		} finally {
 			await pool.end();

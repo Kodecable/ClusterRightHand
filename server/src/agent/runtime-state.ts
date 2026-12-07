@@ -499,10 +499,15 @@ export async function reconcileSessionStates(host: RuntimeHost): Promise<void> {
 	for (const row of stale) candidates.set(row.id, row);
 	// Candidate 2: queued and placed submissions are durable's one answer to "what has not settled"; map
 	// them back to their sessions through `last_submission_id`, in chunks, never with a query per row.
-	const { submissions } = await host.harness().inspect(host.context);
-	const unsettled = new Set(
-		submissions.flatMap((submission) => (submission.type === "input" ? [String(submission.id)] : [])),
-	);
+	const unsettled = new Set<string>();
+	try {
+		const { submissions } = await host.harness().inspect(host.context);
+		for (const submission of submissions) {
+			if (submission.type === "input") unsettled.add(String(submission.id));
+		}
+	} catch (error) {
+		console.error("agent runtime: inspecting unsettled submissions failed:", error);
+	}
 	const unresolved = [...unsettled];
 	for (let start = 0; start < unresolved.length; start += RECONCILE_CHUNK) {
 		const rows = await sessionsWithSubmissions(host.db, unresolved.slice(start, start + RECONCILE_CHUNK)).execute();

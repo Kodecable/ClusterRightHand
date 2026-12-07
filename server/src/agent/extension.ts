@@ -463,9 +463,8 @@ export async function syncSessionExtensions(
 	);
 	const wanted = sessionExtensionNames(names);
 	const conversationId = Number(row.conversation_id) as unknown as ConversationId;
-	const stored = await host.harness().documentState(AgentDoc, conversationId, host.context);
-	const selection = stored?.value?.extensions;
-	stored?.dispose();
+	const stored = await host.harness().snapshot(AgentDoc, conversationId, host.context);
+	const selection = stored?.extensions;
 	// Sessions made by crh store an explicit name list; anything else is rewritten once below.
 	if (
 		Array.isArray(selection) &&

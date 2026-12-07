@@ -1,10 +1,8 @@
 import type { PendingInput } from "@crh/api";
-import { type Conversation, InboxDoc } from "@earendil-works/pi-durable";
-import type { RuntimeHost } from "./runtime-core.ts";
+import type { InboxState } from "@earendil-works/pi-durable";
 
 /** The owner's steers shown in the transcript until the next boundary places them. */
-export async function pendingInputs(host: RuntimeHost, conversation: Conversation): Promise<PendingInput[]> {
-	const inbox = await host.harness().snapshot(InboxDoc, conversation.id, host.context);
+export function pendingInputs(inbox: InboxState | undefined): PendingInput[] {
 	const pending: PendingInput[] = [];
 	for (const input of inbox?.items ?? []) {
 		if (input.mode !== "steer") continue;

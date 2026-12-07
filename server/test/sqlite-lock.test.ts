@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Db, openAgentStorage, openDb } from "../src/storage/db.ts";
@@ -53,7 +54,7 @@ describe("SQLite connections", () => {
 			await sleep(20);
 			await sql`insert into lock_probe (v) values ('kysely')`.execute(trx);
 		});
-		const committed = storage.storage.commit(conversation(1), context);
+		const committed = commitWrites(storage.storage, conversation(1), context);
 		await expect(Promise.all([transaction, committed])).resolves.toBeDefined();
 		expect(await probeRows()).toEqual(["kysely"]);
 	});
@@ -71,7 +72,7 @@ describe("SQLite connections", () => {
 		// Let the transaction take the write lock before the storage starts its own.
 		await sleep(10);
 		const started = Date.now();
-		const committed = storage.storage.commit(conversation(2), context);
+		const committed = commitWrites(storage.storage, conversation(2), context);
 		await sleep(50);
 		release();
 		await expect(committed).resolves.toBeGreaterThan(0);
@@ -89,7 +90,7 @@ describe("SQLite connections", () => {
 			}),
 		);
 		const commits = Array.from({ length: rounds }, (_, index) =>
-			storage.storage.commit(conversation(100 + index), context),
+			commitWrites(storage.storage, conversation(100 + index), context),
 		);
 		await Promise.all([...writes, ...commits]);
 		expect(await probeRows()).toHaveLength(rounds);

@@ -515,7 +515,7 @@ interface PiTaskRow {
  *
  * This writes outside pi-durable's storage contract: pi-durable has no deletion API, and only this sweep
  * deletes these rows. It is therefore deliberately conservative and relies on these invariants of pi-durable
- * 1.4.0 (re-check all of them when pi-durable is upgraded, or use an official API if one appears):
+ * 1.8.0 (re-check all of them when pi-durable is upgraded, or use an official API if one appears):
  *
  * - Restart recovery and the task graph only scan LIVE_STATUSES (pending, running, waiting, sleeping,
  *   completing), so deleting a terminal row cannot remove work; `completing` is live and never deleted here.

@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, EntryId, Storage } from "@earendil-works/pi-durable";
-import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
+import { commitWrites, registerStorageConformance } from "@earendil-works/pi-durable/testing";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { PgStorage } from "../src/storage/pg-durable/index.ts";
+import { advisoryKey, applyMigrations, createMigrations, createSchema } from "../src/storage/pg-durable/schema.ts";
 
 // Opening a schema runs the migrator or creates tables under the shared DDL lock; in the full parallel
 // PostgreSQL suite the wait for it can pass Vitest's 5s test and 10s hook defaults. These cases open one or
@@ -85,10 +86,11 @@ suite("PgStorage", () => {
 			const minted: number[] = [];
 			await withOpen(await PgStorage.open(pool, {}), async (storage) => {
 				expect(await storage.mintId()).toBe(2);
-				await storage.commit([{ type: "conversation", value: { id: ROOT } }], context);
+				await commitWrites(storage, [{ type: "conversation", value: { id: ROOT } }], context);
 				const entryId = await storage.mintId<EntryId>();
 				minted.push(entryId);
-				await storage.commit(
+				await commitWrites(
+					storage,
 					[
 						{
 							type: "entry",
@@ -99,7 +101,8 @@ suite("PgStorage", () => {
 				);
 				// Minted but never stored; the next commit persists the counter past it.
 				minted.push(await storage.mintId());
-				await storage.commit(
+				await commitWrites(
+					storage,
 					[
 						{
 							type: "entry",
@@ -115,24 +118,64 @@ suite("PgStorage", () => {
 				expect(stored?.entry).toMatchObject({ id: minted[0], data: { text: "hi" } });
 				expect(stored?.commitSeq).toBe(2);
 				expect(await storage.mintId()).toBe(501);
-				// An empty commit still persists the minted counter.
-				expect(await storage.commit([], context)).toBe(4);
+				// A later nonempty commit also persists the minted counter.
+				expect(
+					await commitWrites(
+						storage,
+						[{ type: "entry", value: { id: 501 as EntryId, conversationId: ROOT, kind: "message" } }],
+						context,
+					),
+				).toBe(4);
 			});
 			await withOpen(await PgStorage.open(pool, {}), async (storage) => {
 				expect(await storage.mintId()).toBe(502);
 			});
 		}));
 
-	it("sets pi_entries.record to lz4 on open, and reopening leaves it there", () =>
+	it("sets pi_entries.record to lz4 on open when the server supports it", () =>
 		withSchema(async (pool, schema) => {
+			const { rows } = await pool.query<{ enumvals: string[] }>(
+				"SELECT enumvals FROM pg_settings WHERE name = 'default_toast_compression'",
+			);
+			const compression = rows[0]?.enumvals.includes("lz4") ? "l" : "";
 			await withOpen(await PgStorage.open(pool, {}), async () => {
-				expect(await recordCompression(pool, schema, "pi_entries")).toBe("l");
+				expect(await recordCompression(pool, schema, "pi_entries")).toBe(compression);
 				// Only the entries table: the other pi tables keep their record column at the default.
 				expect(await recordCompression(pool, schema, "pi_tasks")).toBe("");
 			});
-			// The second open finds 'l' and does nothing.
+			// The second open leaves the column in the same state.
 			await withOpen(await PgStorage.open(pool, {}), async () => {
-				expect(await recordCompression(pool, schema, "pi_entries")).toBe("l");
+				expect(await recordCompression(pool, schema, "pi_entries")).toBe(compression);
+			});
+		}));
+
+	it("migrates the indexed identities from JSON literals to plain PostgreSQL text", () =>
+		withSchema(async (pool, schema) => {
+			const layout = createSchema(schema, "pi_");
+			await applyMigrations(pool, layout, createMigrations(layout).slice(0, 2), advisoryKey("migrate", schema, "pi_"));
+			const legacyKind = 'custom."task"';
+			const requestId = 'request\\"1😀';
+			const record = { id: 2, conversationId: 1, type: "input", status: "done", requestId };
+			await pool.query(
+				`INSERT INTO pi_submissions (id, conversation_id, request_id, status, record) VALUES (2, 1, $1, 'done', $2)`,
+				[JSON.stringify(requestId), JSON.stringify(record)],
+			);
+			await pool.query(
+				`INSERT INTO pi_tasks (id, conversation_id, kind, status, abort_requested, background, record)
+				 VALUES (3, 1, $1, 'terminal', 0, 0, '{}')`,
+				[JSON.stringify(legacyKind)],
+			);
+			await pool.query(
+				`INSERT INTO pi_documents (id, kind, family, key_value, scope_kind, owner_id, created_at, record)
+				 VALUES (4, $1, 1, $2, 'session', 0, 1, '{}')`,
+				[JSON.stringify('doc."family"'), JSON.stringify(requestId)],
+			);
+			await withOpen(await PgStorage.open(pool), async (storage) => {
+				expect(await storage.submissionByRequest(ROOT, requestId, context)).toEqual(record);
+				expect((await pool.query("SELECT kind FROM pi_tasks")).rows).toEqual([{ kind: legacyKind }]);
+				expect((await pool.query("SELECT kind, key_value FROM pi_documents")).rows).toEqual([
+					{ kind: 'doc."family"', key_value: requestId },
+				]);
 			});
 		}));
 
@@ -141,13 +184,12 @@ suite("PgStorage", () => {
 			const a = await PgStorage.open(pool, { schema, prefix: "a_" });
 			const b = await PgStorage.open(pool, { schema, prefix: "b_" });
 			try {
-				await a.commit([{ type: "conversation", value: { id: ROOT } }], context);
-				await a.commit([{ type: "conversation", value: { id: 7 as ConversationId } }], context);
+				await commitWrites(a, [{ type: "conversation", value: { id: ROOT } }], context);
+				await commitWrites(a, [{ type: "conversation", value: { id: 7 as ConversationId } }], context);
 				expect(await a.conversation(ROOT, context)).toEqual({ id: ROOT });
 				expect(await b.conversation(ROOT, context)).toBeUndefined();
 				expect(await b.mintId()).toBe(2);
-				expect(await b.commit([], context)).toBe(1);
-				await b.commit([{ type: "conversation", value: { id: ROOT } }], context);
+				expect(await commitWrites(b, [{ type: "conversation", value: { id: ROOT } }], context)).toBe(1);
 			} finally {
 				await a.close(context);
 				await b.close(context);

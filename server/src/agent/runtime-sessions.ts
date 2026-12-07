@@ -834,7 +834,6 @@ async function resumeInterruption(
 	// The latest submission is still pending. Restore the row before scheduling the new run so that a fast
 	// answer's completion watcher can settle it normally, including on a Harness reopened after failure.
 	await setSessionState(host.db, sessionId, "running", null);
-	host.signals.clear(sessionId);
 	await finishInterruption(host, conversation, sessionId);
 	host.sessionList.publishSession(sessionId);
 	host.stateChanged?.(sessionId);

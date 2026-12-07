@@ -1,12 +1,5 @@
 import type { SessionGoal, SessionGoalCommand } from "@crh/api";
-import {
-	appendInput,
-	type Conversation,
-	InboxDoc,
-	LiveDoc,
-	type SubmissionId,
-	startRun,
-} from "@earendil-works/pi-durable";
+import { type Conversation, InboxDoc, LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { sql } from "kysely";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { Db } from "../storage/db.ts";
@@ -349,26 +342,16 @@ export class GoalRuntime {
 				const live = await tx.doc(LiveDoc, conversation.id);
 				const inbox = await tx.doc(InboxDoc, conversation.id);
 				if (live.run || inbox.items.length > 0 || host.closing()) return undefined;
-				const entry = await appendInput(
-					tx,
-					conversation.id,
-					"Continue the current goal.",
-					{
-						kind: GOAL_ROUND_ENTRY,
-						data: { goalId: goal.id, revision: goal.revision, round: pending.round },
-						trackRunStart: true,
-					},
-					Date.now(),
-				);
-				const submission = await tx.createSubmission({
-					conversationId: conversation.id,
+				return conversation.admit(tx, {
 					requestId: pending.request_id,
 					type: "input",
-					status: "placed",
-					entry: entry.id,
+					content: "Continue the current goal.",
+					whenBusy: "reject",
+					entry: {
+						kind: GOAL_ROUND_ENTRY,
+						data: { goalId: goal.id, revision: goal.revision, round: pending.round },
+					},
 				});
-				await startRun(tx, conversation.id, live, [submission.id]);
-				return submission.id;
 			}, host.context);
 			if (id === undefined) {
 				await host.db.deleteFrom("session_goal_rounds").where("request_id", "=", pending.request_id).execute();

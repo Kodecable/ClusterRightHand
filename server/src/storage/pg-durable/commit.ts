@@ -15,7 +15,6 @@ import { addressParts, isCurrentOnly, materializeDocument } from "./reads.ts";
 import type { PgSchema } from "./schema.ts";
 import {
 	type Executor,
-	encodeIndexedString,
 	encodeJson,
 	getRow,
 	type IdRow,
@@ -28,6 +27,8 @@ import {
 	toInt,
 	type VersionRow,
 } from "./sql.ts";
+
+export class CommitRefused extends Error {}
 
 export type DocumentAction = {
 	create?: DocumentCreate;
@@ -106,11 +107,13 @@ async function checkGlobalIds(executor: Executor, schema: PgSchema, writes: read
 		)?.record_type;
 		const earlier = claimed.get(id);
 		if (table === "conversation" || table === "entry" || table === "document") {
-			if (existing !== undefined) throw new Error(`ID ${id} already belongs to ${existing}`);
-			if (earlier !== undefined) throw new Error(`ID ${id} is written more than once`);
+			if (existing !== undefined) throw new CommitRefused(`ID ${id} already belongs to ${existing}`);
+			if (earlier !== undefined) throw new CommitRefused(`ID ${id} is written more than once`);
 		} else {
-			if (existing !== undefined && existing !== table) throw new Error(`ID ${id} already belongs to ${existing}`);
-			if (earlier !== undefined && earlier !== table) throw new Error(`ID ${id} is written as two record types`);
+			if (existing !== undefined && existing !== table)
+				throw new CommitRefused(`ID ${id} already belongs to ${existing}`);
+			if (earlier !== undefined && earlier !== table)
+				throw new CommitRefused(`ID ${id} is written as two record types`);
 		}
 		claimed.set(id, table);
 	}
@@ -136,26 +139,26 @@ export function prepareDocumentActions(writes: readonly StorageWrite[]): Map<Doc
 		switch (write.type) {
 			case "document.create":
 				if (action.create !== undefined || action.content !== undefined || action.copy !== undefined) {
-					throw new Error(`Document ${id} has more than one content command`);
+					throw new CommitRefused(`Document ${id} has more than one content command`);
 				}
 				action.create = write.record;
 				action.content = write.content;
 				break;
 			case "document.copy":
 				if (action.create !== undefined || action.content !== undefined || action.copy !== undefined) {
-					throw new Error(`Document ${id} has more than one content command`);
+					throw new CommitRefused(`Document ${id} has more than one content command`);
 				}
 				action.create = write.record;
 				action.copy = write.source;
 				break;
 			case "document.change":
 				if (action.content !== undefined || action.copy !== undefined) {
-					throw new Error(`Document ${id} has more than one content command`);
+					throw new CommitRefused(`Document ${id} has more than one content command`);
 				}
 				action.content = write.content;
 				break;
 			case "document.retire":
-				if (action.retire) throw new Error(`Document ${id} is retired more than once`);
+				if (action.retire) throw new CommitRefused(`Document ${id} is retired more than once`);
 				action.retire = true;
 				break;
 		}
@@ -171,26 +174,44 @@ async function checkDocumentActions(
 	const liveCounts = new Map<string, number>();
 	for (const [id, action] of actions) {
 		if (action.copy !== undefined && actions.has(action.copy.id)) {
-			throw new Error(`Document copy ${id} source is changed in the copy batch`);
+			throw new CommitRefused(`Document copy ${id} source is changed in the copy batch`);
 		}
 		const row = await getRow<JsonRow>(executor, `SELECT record FROM ${schema.tables.documents} WHERE id = ?`, id);
 		const existing = row === undefined ? undefined : parseJson<DocumentRecord>(row.record);
-		if (action.create === undefined && existing === undefined) throw new Error(`Unknown document: ${id}`);
-		if (action.create !== undefined && existing !== undefined) throw new Error(`Document ${id} already exists`);
-		if (existing?.retiredAt !== undefined) throw new Error(`Document ${id} is retired`);
+		if (action.create === undefined && existing === undefined) throw new CommitRefused(`Unknown document: ${id}`);
+		if (action.create !== undefined && existing !== undefined) throw new CommitRefused(`Document ${id} already exists`);
+		if (existing?.retiredAt !== undefined) throw new CommitRefused(`Document ${id} is retired`);
 		if (action.content?.kind === "delta") {
 			const previous = await getRow<VersionRow>(
 				executor,
 				`SELECT version FROM ${schema.tables.documentRevisions} WHERE document_id = ? ORDER BY seq DESC LIMIT 1`,
 				id,
 			);
-			if (previous === undefined) throw new Error(`Document ${id} delta has no base`);
+			if (previous === undefined) throw new CommitRefused(`Document ${id} delta has no base`);
 			if (toInt(previous.version) !== action.content.version) {
-				throw new Error(`Document ${id} version transition requires a base`);
+				throw new CommitRefused(`Document ${id} version transition requires a base`);
 			}
 		}
 		const record = action.create ?? existing;
-		if (record === undefined) throw new Error(`Unknown document: ${id}`);
+		if (record === undefined) throw new CommitRefused(`Unknown document: ${id}`);
+		if (action.copy !== undefined) {
+			const stored = await materializeDocument(executor, schema, action.copy.id, action.copy.at);
+			if (stored === undefined) {
+				throw new CommitRefused(`Fork source document ${action.copy.id} cannot be read`);
+			}
+			if (
+				stored.record.scope.kind !== "conversation" ||
+				record.scope.kind !== "conversation" ||
+				stored.record.kind !== record.kind ||
+				stored.record.key !== record.key ||
+				stored.record.history !== record.history ||
+				stored.record.fork !== record.fork
+			) {
+				throw new CommitRefused(`Fork source document ${action.copy.id} does not match the copied record`);
+			}
+			// Resolve the copy while all checks still precede this batch's first write.
+			action.content = { kind: "base", version: stored.version, value: stored.value };
+		}
 		const key = addressKey(record);
 		let live = liveCounts.get(key);
 		if (live === undefined) live = (await currentDocumentId(executor, schema, record)) === undefined ? 0 : 1;
@@ -199,7 +220,7 @@ async function checkDocumentActions(
 		liveCounts.set(key, live);
 	}
 	for (const live of liveCounts.values()) {
-		if (live > 1) throw new Error("Document address already has a current incarnation");
+		if (live > 1) throw new CommitRefused("Document address already has a current incarnation");
 	}
 }
 
@@ -262,7 +283,7 @@ async function applyTableWrite(executor: Executor, schema: PgSchema, write: Stor
 					background = excluded.background, record = excluded.record`,
 				write.value.id,
 				write.value.conversationId,
-				encodeIndexedString(write.value.kind),
+				write.value.kind,
 				write.value.state.status,
 				write.value.abortRequested ? 1 : 0,
 				write.value.background ? 1 : 0,
@@ -278,7 +299,7 @@ async function applyTableWrite(executor: Executor, schema: PgSchema, write: Stor
 					request_id = excluded.request_id, status = excluded.status, record = excluded.record`,
 				write.value.id,
 				write.value.conversationId,
-				write.value.requestId === undefined ? null : encodeIndexedString(write.value.requestId),
+				write.value.requestId ?? null,
 				write.value.status,
 				encodeJson(write.value),
 			);
@@ -307,28 +328,7 @@ async function applyDocumentActions(
 	seq: Seq,
 ): Promise<void> {
 	for (const [id, action] of actions) {
-		let content = action.content;
-		if (action.copy !== undefined) {
-			try {
-				const stored = await materializeDocument(executor, schema, action.copy.id, action.copy.at);
-				if (stored === undefined) throw new Error(`Fork source document ${action.copy.id} cannot be read`);
-				const create = action.create;
-				if (
-					create === undefined ||
-					stored.record.scope.kind !== "conversation" ||
-					create.scope.kind !== "conversation" ||
-					stored.record.kind !== create.kind ||
-					stored.record.key !== create.key ||
-					stored.record.history !== create.history ||
-					stored.record.fork !== create.fork
-				) {
-					throw new Error(`Fork source document ${action.copy.id} does not match the copied record`);
-				}
-				content = { kind: "base", version: stored.version, value: stored.value };
-			} catch (error) {
-				throw new Error(`Document copy ${id} was rejected`, { cause: error });
-			}
-		}
+		const content = action.content;
 		let record: DocumentRecord;
 		if (action.create !== undefined) {
 			record = {

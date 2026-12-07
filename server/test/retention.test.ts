@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonValue } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type {
 	ConversationId,
@@ -14,6 +14,7 @@ import type {
 	TaskRecord,
 	TaskState,
 } from "@earendil-works/pi-durable";
+import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { sql } from "kysely";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -353,7 +354,7 @@ describeBackends("retention sweep", (backend) => {
 	const ROOT = 1 as ConversationId;
 
 	const commit = async (...writes: StorageWrite[]): Promise<void> => {
-		await opened.storage.commit(writes, BACKGROUND_CONTEXT);
+		await commitWrites(opened.storage, writes, BACKGROUND_CONTEXT);
 	};
 
 	type SeedStatus = "pending" | "running" | "waiting" | "sleeping" | "completing" | "terminal";
@@ -862,7 +863,7 @@ describeBackends("durable task retention and the agent runtime", (backend) => {
 					// The kind column holds the JSON-encoded string (both storages encode indexed identities).
 					const rows = await sql<{ count: number | string }>`
 						select count(*) as count from pi_tasks
-						where kind = ${JSON.stringify("pi.compaction")} and status = 'terminal'`.execute(db);
+						where kind = ${"pi.compaction"} and status = 'terminal'`.execute(db);
 					expect(Number(rows.rows[0]?.count ?? 0)).toBeGreaterThan(0);
 				},
 				{ timeout: 15_000, interval: 50 },
