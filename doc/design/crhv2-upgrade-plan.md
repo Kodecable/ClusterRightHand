@@ -1,5 +1,7 @@
 # CRH v2 upgrade plan
 
+**Status:** Draft. Not yet implemented. 
+
 CRH v2 replaces Noise with post-quantum mutual TLS inside WebSocket, upgrades protocol
 digests and server authorization signatures, and gives the `crha` account a separate home
 directory. Upgrade `crhs` first. During the transition, it serves `crh.2` and the `crh.1`
