@@ -553,8 +553,8 @@ func TestForwardTrustReports(t *testing.T) {
 	a := forwardAgent(t, Options{PrivilegedSocket: env.socket})
 	serveForward(t, a, w, nil)
 
-	report := waitSummaryWhere(t, w, "the unavailable report", func(r protocol.TrustReport) bool {
-		return r.Kind == protocol.TrustReportUnavailable
+	report := waitSummaryWhere(t, w, "the socket connection failure report", func(r protocol.TrustReport) bool {
+		return r.Kind == protocol.TrustReportUnavailable && r.Message != forwardNotConnected
 	})
 	if !strings.Contains(report.Message, "priv.sock") {
 		t.Fatalf("unavailable message %q does not name the socket", report.Message)
