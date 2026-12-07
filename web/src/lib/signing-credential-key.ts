@@ -70,7 +70,7 @@ function readCborHeader(bytes: Uint8Array, state: { offset: number }, expectedMa
 	if (info === 26) {
 		if (state.offset + 4 > bytes.length) return undefined;
 		const v =
-			((bytes[state.offset] as number) * 0x1000000) +
+			(bytes[state.offset] as number) * 0x1000000 +
 			(((bytes[state.offset + 1] as number) << 16) |
 				((bytes[state.offset + 2] as number) << 8) |
 				(bytes[state.offset + 3] as number));

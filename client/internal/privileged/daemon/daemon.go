@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"os/signal"
@@ -28,6 +29,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/state"
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/taskrun"
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/termhost"
+	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/wire"
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
 )
 
@@ -115,6 +117,9 @@ func New(cfg *config.Config, opts Options) (*Server, error) {
 	}
 	if opts.Log == nil {
 		return nil, errors.New("daemon: no local log")
+	}
+	if err := validateTrustSummaryFrames(*cfg.Summary()); err != nil {
+		return nil, err
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -403,14 +408,16 @@ func (s *Server) reload() {
 		return
 	}
 	next, err := config.Load(s.opts.ConfigPath)
+	var summary *protocol.TrustSummary
+	if err == nil {
+		summary = next.Summary()
+		err = validateTrustSummaryFrames(*summary)
+	}
 	if err != nil {
 		s.log.Error("configuration reload failed, keeping the current one", "err", err)
 		_ = s.opts.Log.Log(audit.Record{Event: "config.reload_failed", Detail: err.Error()})
 		return
 	}
-	// A window that the new configuration can no longer back is closed before the digest is
-	// computed, so the pushed summary already reflects the closed state.
-	s.closeWindowForReload(next)
 	old := s.cfg.Load()
 	oldSummary := old.Summary()
 	oldSummary.LocalWindow = s.windowState()
@@ -419,7 +426,8 @@ func (s *Server) reload() {
 		s.log.Error("cannot digest the current trust summary", "err", err)
 		return
 	}
-	summary := next.Summary()
+	// Close a window the new configuration can no longer back before computing its digest.
+	s.closeWindowForReload(next)
 	summary.LocalWindow = s.windowState()
 	digest, err := protocol.TrustDigest(summary)
 	if err != nil {
@@ -450,6 +458,34 @@ func (s *Server) reload() {
 		// that connection.
 		c.enqueue(protocol.EventTrustSummary, report)
 	}
+}
+
+// validateTrustSummaryFrames reserves enough space for a future open window and any request ID.
+// A reload checks this bound before changing the current approval window or trust configuration.
+func validateTrustSummaryFrames(summary protocol.TrustSummary) error {
+	summary.LocalWindow = protocol.WindowState{Kind: protocol.WindowStateOpen, Opened: &protocol.OpenWindow{
+		OpenedAtMS:  protocol.MaxSafeInteger - 1,
+		OpenedByUID: math.MaxUint32,
+		UntilMS:     protocol.MaxSafeInteger,
+	}}
+	body, err := protocol.Marshal(&summary)
+	if err != nil {
+		return fmt.Errorf("encode trust.query response body: %w", err)
+	}
+	query := protocol.Frame{Kind: protocol.FrameResponse, Name: wire.CmdTrustQuery, ID: protocol.MaxSafeInteger, OK: true, Body: body}
+	if _, err := query.Encode(); err != nil {
+		return fmt.Errorf("encode trust.query response: %w", err)
+	}
+	report := protocol.TrustReport{Kind: protocol.TrustReportOK, Summary: &summary}
+	body, err = protocol.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("encode trust.summary event body: %w", err)
+	}
+	event := protocol.Frame{Kind: protocol.FrameEvent, Name: protocol.EventTrustSummary, Body: body}
+	if _, err := event.Encode(); err != nil {
+		return fmt.Errorf("encode trust.summary event: %w", err)
+	}
+	return nil
 }
 
 // peerCredential returns the uid and gid of the peer of a unix connection (SO_PEERCRED).

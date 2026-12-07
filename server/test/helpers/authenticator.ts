@@ -149,7 +149,10 @@ export class SoftwareAuthenticator {
 	}
 
 	/** The browser's creation response; `challenge` is the base64url challenge from the options. */
-	registrationResponse(challenge: string, options: { origin?: string; flags?: number } = {}): RegistrationResponseJSON {
+	registrationResponse(
+		challenge: string,
+		options: { origin?: string; flags?: number; coseKey?: Uint8Array } = {},
+	): RegistrationResponseJSON {
 		const clientDataJson = JSON.stringify({
 			type: "webauthn.create",
 			challenge,
@@ -163,7 +166,7 @@ export class SoftwareAuthenticator {
 			new Uint8Array(16), // aaguid
 			u16(this.credentialId.length),
 			this.credentialId,
-			this.coseKey,
+			options.coseKey ?? this.coseKey,
 		);
 		const attestationObject = encodeCbor(
 			new Map<string, unknown>([

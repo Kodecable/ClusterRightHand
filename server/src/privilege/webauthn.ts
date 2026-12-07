@@ -17,11 +17,18 @@ import {
 	verifyAuthenticationResponse,
 	verifyRegistrationResponse,
 } from "@simplewebauthn/server";
+import { cose, decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import type { WebauthnConfig } from "../config.ts";
 import { errorText } from "../util/errors.ts";
 
-/** The COSE algorithms crhs registers (doc/design/protocol.md "Authorization object"): ES256, EdDSA/Ed25519, RS256, ML-DSA-44, ML-DSA-65, ML-DSA-87. */
-export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-7, -8, -257, -48, -49, -50];
+const ML_DSA_PUBLIC_KEY_BYTES = new Map<cose.COSEALG, number>([
+	[cose.COSEALG.ML_DSA_44, 1312],
+	[cose.COSEALG.ML_DSA_65, 1952],
+	[cose.COSEALG.ML_DSA_87, 2592],
+]);
+
+/** The COSE algorithms crhs registers (doc/design/protocol.md "Authorization object"). */
+export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-7, -8, -257, ...ML_DSA_PUBLIC_KEY_BYTES.keys()];
 
 /** How long a registration challenge stays valid. */
 export const REGISTRATION_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -187,9 +194,8 @@ export async function verifyRegistration(input: {
 	challenge: string;
 	rp: WebauthnRp;
 }): Promise<VerifiedRegistration> {
-	let result: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
 	try {
-		result = await verifyRegistrationResponse({
+		const result = await verifyRegistrationResponse({
 			response: input.response,
 			expectedChallenge: input.challenge,
 			expectedOrigin: input.rp.origins,
@@ -198,16 +204,31 @@ export async function verifyRegistration(input: {
 			// UV is a trust-entry decision (require_uv), like the FIDO flags of an sk-* SSH key.
 			requireUserVerification: false,
 		});
+		if (!result.verified) throw new WebauthnError("the registration response did not verify");
+		const credential = result.registrationInfo.credential;
+		validateRegistrationKey(credential.publicKey);
+		return {
+			credentialId: credential.id,
+			coseKey: Uint8Array.from(credential.publicKey),
+			userVerified: result.registrationInfo.userVerified,
+		};
 	} catch (err) {
+		if (err instanceof WebauthnError) throw err;
 		throw new WebauthnError(errorText(err));
 	}
-	if (!result.verified) throw new WebauthnError("the registration response did not verify");
-	const credential = result.registrationInfo.credential;
-	return {
-		credentialId: credential.id,
-		coseKey: Uint8Array.from(credential.publicKey),
-		userVerified: result.registrationInfo.userVerified,
-	};
+}
+
+/** For none attestation, the library checks the algorithm ID without importing the key. */
+function validateRegistrationKey(publicKey: Uint8Array<ArrayBuffer>): void {
+	const key = decodeCredentialPublicKey(publicKey);
+	const alg = key.get(cose.COSEKEYS.alg);
+	const expectedLength = alg === undefined ? undefined : ML_DSA_PUBLIC_KEY_BYTES.get(alg);
+	if (expectedLength === undefined) return;
+	if (!cose.isCOSEPublicKeyAKP(key)) throw new WebauthnError("an ML-DSA credential must use the AKP key type");
+	const pub = key.get(cose.COSEKEYS.pub);
+	if (!(pub instanceof Uint8Array) || pub.byteLength !== expectedLength) {
+		throw new WebauthnError(`an ML-DSA credential must have a ${expectedLength}-byte public key`);
+	}
 }
 
 /** A stored WebAuthn credential, as signing_credentials keeps it. */

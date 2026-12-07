@@ -1,4 +1,5 @@
 import { buildTrustConfig, type SigningCredentialView } from "@crh/api";
+import { encode as encodeCbor } from "@crh/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Audit } from "../src/audit/audit.ts";
 import { bindMasterKey, MasterKey } from "../src/keys/master-key.ts";
@@ -41,14 +42,10 @@ describe("signing credentials API", () => {
 	const auditRows = (action: string) =>
 		db.selectFrom("audit_events").selectAll().where("action", "=", action).orderBy("seq").execute();
 
-	const registerPasskey = async (
-		authenticator: SoftwareAuthenticator,
-		name: string | undefined,
-		withCookie = cookie,
-	) => {
+	const registerPasskey = async (authenticator: SoftwareAuthenticator, name: string, coseKey?: Uint8Array) => {
 		const optionsRes = await call(app, "/api/me/signing-credentials/webauthn/options", {
 			method: "POST",
-			cookie: withCookie,
+			cookie,
 			body: {},
 			headers: BROWSER,
 		});
@@ -56,12 +53,12 @@ describe("signing credentials API", () => {
 		const { options } = (await optionsRes.json()) as {
 			options: { challenge: string; pubKeyCredParams: { alg: number }[] };
 		};
-		const response = authenticator.registrationResponse(options.challenge);
+		const response = authenticator.registrationResponse(options.challenge, { coseKey });
 		return {
 			options,
 			res: await call(app, "/api/me/signing-credentials/webauthn", {
 				method: "POST",
-				cookie: withCookie,
+				cookie,
 				body: { name, response },
 				headers: BROWSER,
 			}),
@@ -295,6 +292,28 @@ describe("signing credentials API", () => {
 		expect(((await again.res.json()) as { error: string }).error).toMatch(/already registered/);
 		await audit.flush();
 		expect(await auditRows("signing_credential.added")).toHaveLength(2);
+	});
+
+	it("rejects invalid ML-DSA credential keys before saving them", async () => {
+		const authenticator = new SoftwareAuthenticator({ alg: "ML-DSA-44" });
+		const cases = [
+			{ name: "wrong key type", kty: 1, alg: -48, pub: new Uint8Array(1312), error: /AKP key type/ },
+			{ name: "missing public key", kty: 7, alg: -48, error: /1312-byte public key/ },
+			{ name: "public key is text", kty: 7, alg: -49, pub: "not bytes", error: /1952-byte public key/ },
+			{ name: "wrong parameter set", kty: 7, alg: -50, pub: new Uint8Array(1952), error: /2592-byte public key/ },
+		];
+		for (const { name, kty, alg, pub, error } of cases) {
+			const fields = new Map<number, unknown>([
+				[1, kty],
+				[3, alg],
+			]);
+			if (pub !== undefined) fields.set(-1, pub);
+			const { res } = await registerPasskey(authenticator, name, encodeCbor(fields));
+			expect(res.status, name).toBe(400);
+			expect(((await res.json()) as { error: string }).error, name).toMatch(error);
+		}
+		const listed = await call(app, "/api/me/signing-credentials", { cookie });
+		expect(await listed.json()).toEqual({ signingCredentials: [] });
 	});
 
 	it("consumes a registration challenge once and refuses an unknown one", async () => {

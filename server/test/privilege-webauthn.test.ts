@@ -394,63 +394,60 @@ describe("Passkey authorization submission", () => {
 		expect(wire.signatures[0]?.kind).toBe("webauthn");
 	});
 
-	it.each(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] as const)(
-		"registers and signs with a %s Passkey",
-		async (alg) => {
-			const mldsaAuth = new SoftwareAuthenticator({ alg });
-			const optionsRes = await call(app, "/api/me/signing-credentials/webauthn/options", {
-				method: "POST",
-				cookie,
-				body: {},
-				headers: BROWSER,
-			});
-			const options = ((await optionsRes.json()) as { options: { challenge: string } }).options;
-			const registered = await call(app, "/api/me/signing-credentials/webauthn", {
-				method: "POST",
-				cookie,
-				body: { name: `${alg.toLowerCase()}-key`, response: mldsaAuth.registrationResponse(options.challenge) },
-				headers: BROWSER,
-			});
-			expect(registered.status).toBe(201);
-			const entry: TrustEntry = {
-				...webauthnEntry,
-				key: {
-					kind: "webauthn",
-					credentialId: mldsaAuth.credentialId,
-					coseKey: mldsaAuth.coseKey,
-					rpId: mldsaAuth.rpId,
-					origins: [mldsaAuth.origin],
-				},
-			};
-			const { node, crha } = await connect(`passkey-${alg.toLowerCase()}`, [entry]);
-			const task = await cluster.createTask({
-				nodeId: node.id,
-				spec: EXEC,
-				privileged: true,
-				actor: { type: "user", id: userId, onBehalfOfUserId: userId },
-			});
-			await waitFor("awaiting_authorization", async () => {
-				const view = await cluster.getTask(task.id);
-				return view?.state === "awaiting_authorization";
-			});
-			const pending = signOf(
-				(
-					(await (await call(app, `/api/tasks/${task.id}/authorization`, { cookie })).json()) as {
-						authorization: Record<string, unknown>;
-					}
-				).authorization,
-			);
-			const payload = new Uint8Array(Buffer.from(pending.payload, "base64"));
-			const res = await call(app, "/api/authorizations", {
-				cookie,
-				body: { payload: pending.payload, webauthn: mldsaAuth.assertionResponse(payload) },
-			});
-			expect(res.status).toBe(200);
-			await waitFor("task.start", () => crha.starts.length === 1);
-			const wire = authorizationCodec.decode(decodeCbor(crha.starts[0]?.authorizations[0] as Uint8Array));
-			expect(wire.signatures[0]?.kind).toBe("webauthn");
-		},
-	);
+	it.each(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"] as const)("registers and signs with a %s Passkey", async (alg) => {
+		const mldsaAuth = new SoftwareAuthenticator({ alg });
+		const optionsRes = await call(app, "/api/me/signing-credentials/webauthn/options", {
+			method: "POST",
+			cookie,
+			body: {},
+			headers: BROWSER,
+		});
+		const options = ((await optionsRes.json()) as { options: { challenge: string } }).options;
+		const registered = await call(app, "/api/me/signing-credentials/webauthn", {
+			method: "POST",
+			cookie,
+			body: { name: `${alg.toLowerCase()}-key`, response: mldsaAuth.registrationResponse(options.challenge) },
+			headers: BROWSER,
+		});
+		expect(registered.status).toBe(201);
+		const entry: TrustEntry = {
+			...webauthnEntry,
+			key: {
+				kind: "webauthn",
+				credentialId: mldsaAuth.credentialId,
+				coseKey: mldsaAuth.coseKey,
+				rpId: mldsaAuth.rpId,
+				origins: [mldsaAuth.origin],
+			},
+		};
+		const { node, crha } = await connect(`passkey-${alg.toLowerCase()}`, [entry]);
+		const task = await cluster.createTask({
+			nodeId: node.id,
+			spec: EXEC,
+			privileged: true,
+			actor: { type: "user", id: userId, onBehalfOfUserId: userId },
+		});
+		await waitFor("awaiting_authorization", async () => {
+			const view = await cluster.getTask(task.id);
+			return view?.state === "awaiting_authorization";
+		});
+		const pending = signOf(
+			(
+				(await (await call(app, `/api/tasks/${task.id}/authorization`, { cookie })).json()) as {
+					authorization: Record<string, unknown>;
+				}
+			).authorization,
+		);
+		const payload = new Uint8Array(Buffer.from(pending.payload, "base64"));
+		const res = await call(app, "/api/authorizations", {
+			cookie,
+			body: { payload: pending.payload, webauthn: mldsaAuth.assertionResponse(payload) },
+		});
+		expect(res.status).toBe(200);
+		await waitFor("task.start", () => crha.starts.length === 1);
+		const wire = authorizationCodec.decode(decodeCbor(crha.starts[0]?.authorizations[0] as Uint8Array));
+		expect(wire.signatures[0]?.kind).toBe("webauthn");
+	});
 
 	it("refuses a Passkey assertion over another payload or for a credential that is not registered", async () => {
 		const { node } = await connect("passkey-2");

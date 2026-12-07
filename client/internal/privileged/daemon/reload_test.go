@@ -1,11 +1,19 @@
 package daemon
 
 import (
+	"crypto/mldsa"
+	"encoding/base64"
+	"fmt"
+	"math"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
+
+	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/config"
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/wire"
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
 )
@@ -90,6 +98,107 @@ func TestReloadFailureKeepsConfiguration(t *testing.T) {
 	case report := <-forward.summaries:
 		t.Fatalf("unexpected trust.summary after a failed reload: %+v", report)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestOversizedTrustSummaryRejectedAtStartupAndReload(t *testing.T) {
+	keys := newTestKeys(t)
+	env := localEnv(t, keys)
+	forward := dialForward(t, env.paths.Socket)
+	local := dialLocal(t, env.paths.Socket)
+	ctx := requestContext(t)
+	window, err := local.Open(ctx, 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := forward.waitSummary(10 * time.Second)
+	if before.Summary == nil || before.Summary.LocalWindow.Kind != protocol.WindowStateOpen {
+		t.Fatalf("initial trust report = %+v", before)
+	}
+	beforeDigest, err := protocol.TrustDigest(before.Summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env.writeConfig(func(p envPaths) string {
+		var cfg strings.Builder
+		cfg.WriteString(baseConfig(p, os.Getuid()))
+		// Omit the local entry, so applying this configuration would also close the window.
+		cfg.WriteString(sshTrust("crhs", "crhs", keys.crhsLine, `["execute"]`, ""))
+		for i := range 24 {
+			key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+			if err != nil {
+				t.Fatal(err)
+			}
+			coseKey, err := cbor.Marshal(map[int]any{1: 7, 3: -50, -1: key.PublicKey().Bytes()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&cfg, `
+[[trust]]
+name = "passkey-%d"
+role = "user"
+format = "webauthn"
+key = "cose:%s"
+credential_id = %q
+rp_id = "crh.example.com"
+origins = ["https://crh.example.com"]
+kinds = ["execute"]
+`, i, base64.RawURLEncoding.EncodeToString(coseKey), base64.RawURLEncoding.EncodeToString([]byte{byte(i)}))
+		}
+		return cfg.String()
+	})
+	cfg, err := config.Load(env.paths.Config)
+	if err != nil {
+		t.Fatalf("load oversized configuration: %v", err)
+	}
+	if _, err := New(cfg, Options{Log: env.log}); err == nil || !strings.Contains(err.Error(), "frame of") {
+		t.Fatalf("New with oversized configuration: %v", err)
+	}
+	env.server.reload()
+	record := waitLogRecord(t, env.paths.Log, "config.reload_failed", "", 5*time.Second)
+	if !strings.Contains(fmt.Sprint(record["detail"]), "frame of") {
+		t.Fatalf("reload failure = %v", record)
+	}
+	if got, err := local.Window(ctx); err != nil || got.Opened == nil || got.Opened.UntilMS != window.Opened.UntilMS {
+		t.Fatalf("approval window after failed reload = %+v, %v", got, err)
+	}
+	var after protocol.TrustSummary
+	if err := forward.peer.Request(ctx, wire.CmdTrustQuery, protocol.Empty{}, &after); err != nil {
+		t.Fatalf("trust.query after failed reload: %v", err)
+	}
+	if got, err := protocol.TrustDigest(&after); err != nil || got != beforeDigest {
+		t.Fatalf("trust summary digest after failed reload = %x, %v; want %x", got, err, beforeDigest)
+	}
+}
+
+func TestTrustSummaryFrameSizeBoundary(t *testing.T) {
+	summary := protocol.TrustSummary{
+		Aliases: []string{strings.Repeat("a", 1024)},
+		LocalWindow: protocol.WindowState{Kind: protocol.WindowStateOpen, Opened: &protocol.OpenWindow{
+			OpenedAtMS:  protocol.MaxSafeInteger - 1,
+			OpenedByUID: math.MaxUint32,
+			UntilMS:     protocol.MaxSafeInteger,
+		}},
+	}
+	body, err := protocol.Marshal(&summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := protocol.Frame{Kind: protocol.FrameResponse, Name: wire.CmdTrustQuery, ID: protocol.MaxSafeInteger, OK: true, Body: body}
+	frame, err := query.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both alias lengths use a three-byte CBOR header, so only the text size changes.
+	summary.Aliases[0] += strings.Repeat("a", protocol.MaxFrameBytes-len(frame))
+	summary.LocalWindow = protocol.ClosedWindow()
+	if err := validateTrustSummaryFrames(summary); err != nil {
+		t.Fatalf("summary at the frame size limit: %v", err)
+	}
+	summary.Aliases[0] += "a"
+	if err := validateTrustSummaryFrames(summary); err == nil || !strings.Contains(err.Error(), "trust.query response") {
+		t.Fatalf("summary one byte over the frame size limit: %v", err)
 	}
 }
 
