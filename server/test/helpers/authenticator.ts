@@ -1,6 +1,6 @@
 /**
  * Software authenticators for the M4.4 tests: an SSH public key of every supported type, and a
- * WebAuthn authenticator (P-256/ES256 or Ed25519/EdDSA) that builds attestation objects and
+ * WebAuthn authenticator (P-256/ES256, Ed25519/EdDSA, or ML-DSA-44/65/87) that builds attestation objects and
  * assertions the way a browser and a real authenticator do.
  */
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
@@ -67,7 +67,13 @@ export function createSshKey(type: SshKeyType = "ssh-ed25519"): TestSshKey {
 	return { type, line: authorizedKeyLine(type, blob), fingerprint: sshFingerprint(blob), blob, privateKey };
 }
 
-export type SoftwareAlg = "ES256" | "EdDSA";
+export type SoftwareAlg = "ES256" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+
+const ML_DSA_COSE_ALGS = {
+	"ML-DSA-44": { keyType: "ml-dsa-44", alg: -48 },
+	"ML-DSA-65": { keyType: "ml-dsa-65", alg: -49 },
+	"ML-DSA-87": { keyType: "ml-dsa-87", alg: -50 },
+} as const;
 
 /** The flags of authenticator data: UP, UV and AT (attested credential data present). */
 const FLAG_UP = 0x01;
@@ -114,7 +120,7 @@ export class SoftwareAuthenticator {
 					[-3, Uint8Array.from(Buffer.from(jwk.y ?? "", "base64url"))],
 				]),
 			);
-		} else {
+		} else if (this.alg === "EdDSA") {
 			const pair = generateKeyPairSync("ed25519");
 			this.#privateKey = pair.privateKey;
 			const raw = Uint8Array.from(Buffer.from(pair.publicKey.export({ format: "jwk" }).x ?? "", "base64url"));
@@ -124,6 +130,19 @@ export class SoftwareAuthenticator {
 					[3, -8],
 					[-1, 6],
 					[-2, raw],
+				]),
+			);
+		} else {
+			const spec = ML_DSA_COSE_ALGS[this.alg];
+			const pair = generateKeyPairSync(spec.keyType);
+			this.#privateKey = pair.privateKey;
+			const jwk = pair.publicKey.export({ format: "jwk" }) as { pub?: string };
+			const pub = Uint8Array.from(Buffer.from(jwk.pub ?? "", "base64url"));
+			this.coseKey = encodeCbor(
+				new Map<number, unknown>([
+					[1, 7],
+					[3, spec.alg],
+					[-1, pub],
 				]),
 			);
 		}

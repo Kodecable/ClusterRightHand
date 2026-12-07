@@ -315,7 +315,7 @@ crhs's cosignature is a separate [cosign ticket](#cosign-ticket).
   revocation.
 - **SSHSIG** signs the original payload in the namespace `crh-auth-v1`, in OpenSSH's binary form, so
   `ssh-keygen -Y verify` can check it. **WebAuthn** uses the challenge
-  `SHA-256("crh-auth-v1\0" || payload)` in `client_data_json`, with ES256, EdDSA/Ed25519 or RS256.
+  `SHA-256("crh-auth-v1\0" || payload)` in `client_data_json`, with ES256, EdDSA/Ed25519, RS256, ML-DSA-44, ML-DSA-65 or ML-DSA-87.
 - An encoded authorization is at most half of `MAX_FRAME_BYTES`, so the rest of `task.start` fits.
 
 ### Cosign ticket

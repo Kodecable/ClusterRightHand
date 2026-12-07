@@ -6219,8 +6219,8 @@ msgid "The bot token is required."
 msgstr "必须填写机器人令牌。"
 
 #: src/features/signing-credentials/pages.tsx
-msgid "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA and RS256 are requested, so a registered Passkey is one the node's privileged mode can verify."
-msgstr "浏览器会提供平台认证器（Touch ID、Windows Hello）或安全密钥。只请求 ES256、EdDSA 和 RS256，因此注册的 Passkey 能被节点的特权模式验证。"
+msgid "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA, RS256 and ML-DSA (44/65/87) are requested, so a registered Passkey is one the node's privileged mode can verify."
+msgstr "浏览器会提供平台认证器（Touch ID、Windows Hello）或安全密钥。只请求 ES256、EdDSA、RS256 和 ML-DSA (44/65/87)，因此注册的 Passkey 能被节点的特权模式验证。"
 
 #: src/features/system-settings/attachments-section.tsx
 msgid "The bytes behind view_image results, kept in a disposable directory on crhs's local disk. Entries are evicted least recently used, and dropped after the time to live."

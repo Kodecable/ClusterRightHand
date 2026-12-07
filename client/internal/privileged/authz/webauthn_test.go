@@ -1,6 +1,10 @@
 package authz
 
 import (
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -110,4 +114,116 @@ func TestWebAuthnRejectsMismatchedCOSEKeys(t *testing.T) {
 			t.Fatal("malformed COSE key accepted")
 		}
 	})
+}
+
+func TestWebAuthnMLDSA(t *testing.T) {
+	variants := []struct {
+		name   string
+		alg    int64
+		params mldsa.Parameters
+	}{
+		{"ML-DSA-44", coseAlgMLDSA44, mldsa.MLDSA44()},
+		{"ML-DSA-65", coseAlgMLDSA65, mldsa.MLDSA65()},
+		{"ML-DSA-87", coseAlgMLDSA87, mldsa.MLDSA87()},
+	}
+
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			priv, err := mldsa.GenerateKey(variant.params)
+			if err != nil {
+				t.Fatalf("generate ML-DSA key: %v", err)
+			}
+			pubBytes := priv.PublicKey().Bytes()
+			coseKey, err := cbor.Marshal(map[int64]any{
+				coseLabelKty: uint64(coseKtyAKP),
+				coseLabelAlg: variant.alg,
+				coseLabelPub: pubBytes,
+			})
+			if err != nil {
+				t.Fatalf("encode COSE key: %v", err)
+			}
+			if err := ValidateCOSEKey(coseKey); err != nil {
+				t.Fatalf("ValidateCOSEKey rejected valid key: %v", err)
+			}
+
+			payload := []byte("authorize-mldsa-test")
+			challenge := webauthnChallenge(payload)
+			clientDataJSON, err := json.Marshal(webAuthnClientData{
+				Type:        "webauthn.get",
+				Challenge:   base64.RawURLEncoding.EncodeToString(challenge),
+				Origin:      "https://crh.example.com",
+				CrossOrigin: false,
+			})
+			if err != nil {
+				t.Fatalf("encode clientDataJSON: %v", err)
+			}
+			rpID := "crh.example.com"
+			rpIDHash := sha256.Sum256([]byte(rpID))
+			authData := make([]byte, 37)
+			copy(authData[:32], rpIDHash[:])
+			authData[32] = webauthnFlagUP | webauthnFlagUV
+
+			signed := make([]byte, 0, len(authData)+sha256.Size)
+			signed = append(signed, authData...)
+			clientDataHash := sha256.Sum256(clientDataJSON)
+			signed = append(signed, clientDataHash[:]...)
+
+			sigBytes, err := priv.Sign(nil, signed, nil)
+			if err != nil {
+				t.Fatalf("sign assertion: %v", err)
+			}
+
+			credID := []byte("mldsa-credential")
+			trust := &protocol.WebAuthnTrustKey{
+				CredentialID: credID,
+				COSEKey:      coseKey,
+				RPID:         rpID,
+				Origins:      []string{"https://crh.example.com"},
+			}
+			sig := &protocol.WebAuthnSignature{
+				CredentialID:      credID,
+				AuthenticatorData: authData,
+				ClientDataJSON:    clientDataJSON,
+				Signature:         sigBytes,
+			}
+
+			uv, err := VerifyWebAuthn(payload, sig, trust)
+			if err != nil {
+				t.Fatalf("VerifyWebAuthn failed: %v", err)
+			}
+			if !uv {
+				t.Fatal("expected userVerified = true")
+			}
+
+			// Tampered signature must fail.
+			badSig := *sig
+			badSig.Signature = append([]byte(nil), sigBytes...)
+			badSig.Signature[0] ^= 0xff
+			if _, err := VerifyWebAuthn(payload, &badSig, trust); err == nil {
+				t.Fatal("tampered ML-DSA signature accepted")
+			}
+
+			// Mismatched kty or wrong alg must be rejected.
+			wrongKty, _ := cbor.Marshal(map[int64]any{
+				coseLabelKty: uint64(coseKtyOKP),
+				coseLabelAlg: variant.alg,
+				coseLabelPub: pubBytes,
+			})
+			if err := ValidateCOSEKey(wrongKty); err == nil {
+				t.Fatal("AKP key with OKP kty accepted")
+			}
+			otherAlg := coseAlgMLDSA44
+			if variant.alg == coseAlgMLDSA44 {
+				otherAlg = coseAlgMLDSA65
+			}
+			wrongAlg, _ := cbor.Marshal(map[int64]any{
+				coseLabelKty: uint64(coseKtyAKP),
+				coseLabelAlg: otherAlg,
+				coseLabelPub: pubBytes,
+			})
+			if err := ValidateCOSEKey(wrongAlg); err == nil {
+				t.Fatal("ML-DSA key with mismatched parameter set accepted")
+			}
+		})
+	}
 }

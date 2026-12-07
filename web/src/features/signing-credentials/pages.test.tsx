@@ -166,4 +166,34 @@ describe("SigningCredentialsPage rename", () => {
 		});
 		expect(await screen.findByText("work laptop")).toBeInTheDocument();
 	});
+
+	test("shows the algorithm badge in the Kind column for SSH keys and Passkeys", async () => {
+		mockApi([
+			{
+				id: "signing-credential-1",
+				kind: "ssh",
+				name: "laptop",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				publicKey: "ssh-ed25519 AAAAlaptop laptop",
+				fingerprint: "SHA256:user",
+				credentialId: null,
+				rpId: null,
+				origins: [],
+			},
+			{
+				id: "signing-credential-2",
+				kind: "webauthn",
+				name: "pq-key",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				publicKey: Buffer.from([0xa2, 0x01, 0x07, 0x03, 0x38, 0x2f]).toString("base64"),
+				fingerprint: null,
+				credentialId: "cred-pq",
+				rpId: "crh.example.com",
+				origins: ["https://crh.example.com"],
+			},
+		]);
+		renderWithI18n(<SigningCredentialsPage />);
+		expect(await screen.findByText("ssh-ed25519")).toBeInTheDocument();
+		expect(screen.getByText("ML-DSA-44")).toBeInTheDocument();
+	});
 });

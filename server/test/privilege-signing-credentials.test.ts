@@ -281,8 +281,8 @@ describe("signing credentials API", () => {
 				rpId: "crh.example.com",
 				origins: ["https://crh.example.com"],
 			});
-			// Only the three algorithms crha can verify are offered (doc/design/protocol.md "Authorization object").
-			expect(options.pubKeyCredParams.map((param) => param.alg)).toEqual([-7, -8, -257]);
+			// Only the algorithms crha can verify are offered (doc/design/protocol.md "Authorization object").
+			expect(options.pubKeyCredParams.map((param) => param.alg)).toEqual([-7, -8, -257, -48, -49, -50]);
 		}
 		const listed = (await (await call(app, "/api/me/signing-credentials", { cookie })).json()) as {
 			signingCredentials: { kind: string; credentialId: string }[];

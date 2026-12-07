@@ -20,8 +20,8 @@ import {
 import type { WebauthnConfig } from "../config.ts";
 import { errorText } from "../util/errors.ts";
 
-/** The COSE algorithms crhs registers (doc/design/protocol.md "Authorization object"): ES256, EdDSA/Ed25519, RS256. */
-export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-7, -8, -257];
+/** The COSE algorithms crhs registers (doc/design/protocol.md "Authorization object"): ES256, EdDSA/Ed25519, RS256, ML-DSA-44, ML-DSA-65, ML-DSA-87. */
+export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-7, -8, -257, -48, -49, -50];
 
 /** How long a registration challenge stays valid. */
 export const REGISTRATION_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -179,7 +179,7 @@ export interface VerifiedRegistration {
 
 /**
  * Verifies an attestation against the challenge the server issued and returns the credential to store.
- * Only the three algorithms crha can verify are accepted, so no registered credential can be one the
+ * Only the algorithms crha can verify are accepted, so no registered credential can be one the
  * privileged mode would have to reject.
  */
 export async function verifyRegistration(input: {

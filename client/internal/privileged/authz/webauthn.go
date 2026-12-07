@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -36,14 +37,19 @@ const (
 	coseLabelY   = -3
 	coseLabelN   = -1
 	coseLabelE   = -2
+	coseLabelPub = -1
 
 	coseKtyOKP = 1
 	coseKtyEC2 = 2
 	coseKtyRSA = 3
+	coseKtyAKP = 7
 
-	coseAlgES256 = -7
-	coseAlgEdDSA = -8
-	coseAlgRS256 = -257
+	coseAlgES256   = -7
+	coseAlgEdDSA   = -8
+	coseAlgMLDSA44 = -48
+	coseAlgMLDSA65 = -49
+	coseAlgMLDSA87 = -50
+	coseAlgRS256   = -257
 
 	coseCrvP256    = 1
 	coseCrvEd25519 = 6
@@ -81,8 +87,9 @@ type webAuthnClientData struct {
 //   - origin is in the trust key's origins and crossOrigin is false;
 //   - authenticatorData is at least 37 bytes, its rpIdHash is SHA-256(rp_id) and user
 //     presence is set;
-//   - the COSE key is EC2/P-256 with ES256, OKP/Ed25519 with EdDSA, or RSA with RS256,
-//     and the signature verifies over authenticatorData || SHA-256(clientDataJSON).
+//   - the COSE key is EC2/P-256 with ES256, OKP/Ed25519 with EdDSA, RSA with RS256, or
+//     AKP with ML-DSA-44, ML-DSA-65 or ML-DSA-87, and the signature verifies over
+//     authenticatorData || SHA-256(clientDataJSON).
 //
 // It reports the authenticator's user-verification flag instead of enforcing it: a trust
 // entry's require_uv is one of the checks of Decide's step 7, exactly like the FIDO flags
@@ -159,13 +166,14 @@ func webauthnChallenge(payload []byte) []byte {
 	return hash.Sum(nil)
 }
 
-// cosePublicKey is a parsed COSE public key: ES256 (EC2/P-256), EdDSA (OKP/Ed25519) or
-// RS256 (RSA). Exactly one of the three fields is set, selected by alg.
+// cosePublicKey is a parsed COSE public key: ES256 (EC2/P-256), EdDSA (OKP/Ed25519),
+// RS256 (RSA), or ML-DSA-44/65/87 (AKP). Exactly one of the key fields is set, selected by alg.
 type cosePublicKey struct {
 	alg   int64
 	ecdsa *ecdsa.PublicKey
 	ed    ed25519.PublicKey
 	rsa   *rsa.PublicKey
+	mldsa *mldsa.PublicKey
 }
 
 // parseCOSEKey parses and validates a COSE public key. Only the algorithms of
@@ -251,6 +259,26 @@ func parseCOSEKey(coseKey []byte) (cosePublicKey, error) {
 		}
 		return cosePublicKey{alg: alg, rsa: &rsa.PublicKey{N: n, E: int(e.Int64())}}, nil
 
+	case kty == coseKtyAKP && (alg == coseAlgMLDSA44 || alg == coseAlgMLDSA65 || alg == coseAlgMLDSA87):
+		pub, err := coseBytes(fields, coseLabelPub)
+		if err != nil {
+			return cosePublicKey{}, err
+		}
+		var params mldsa.Parameters
+		switch alg {
+		case coseAlgMLDSA44:
+			params = mldsa.MLDSA44()
+		case coseAlgMLDSA65:
+			params = mldsa.MLDSA65()
+		case coseAlgMLDSA87:
+			params = mldsa.MLDSA87()
+		}
+		publicKey, err := mldsa.NewPublicKey(params, pub)
+		if err != nil {
+			return cosePublicKey{}, fmt.Errorf("authz: webauthn: ML-DSA public key: %w", err)
+		}
+		return cosePublicKey{alg: alg, mldsa: publicKey}, nil
+
 	default:
 		return cosePublicKey{}, fmt.Errorf("authz: webauthn: unsupported COSE key (kty %d, alg %d)", kty, alg)
 	}
@@ -285,6 +313,10 @@ func verifyCOSE(coseKey, signed, signature []byte) error {
 		digest := sha256.Sum256(signed)
 		if err := rsa.VerifyPKCS1v15(key.rsa, crypto.SHA256, digest[:], signature); err != nil {
 			return fmt.Errorf("authz: webauthn: RS256 signature did not verify: %w", err)
+		}
+	case coseAlgMLDSA44, coseAlgMLDSA65, coseAlgMLDSA87:
+		if err := mldsa.Verify(key.mldsa, signed, signature, nil); err != nil {
+			return fmt.Errorf("authz: webauthn: ML-DSA signature did not verify: %w", err)
 		}
 	default:
 		return fmt.Errorf("authz: webauthn: unsupported COSE algorithm %d", key.alg)

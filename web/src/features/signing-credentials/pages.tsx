@@ -14,12 +14,13 @@ import { PageHeader } from "@/components/page-header";
 import { DateTime } from "@/components/relative-time";
 import { Panel, SectionTitle } from "@/components/section";
 import { useTimeColumnWidth } from "@/components/time-column";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { sshRegistrationCommand, sshRegistrationRecipe } from "@/lib/authorization";
-import { signingCredentialKeyId } from "@/lib/signing-credential-key";
+import { signingCredentialAlgorithm, signingCredentialKeyId } from "@/lib/signing-credential-key";
 import { cn, MONO_CELL } from "@/lib/utils";
 import {
 	useDeleteSigningCredential,
@@ -193,8 +194,9 @@ function AddPasskeyCard() {
 			</div>
 			<p className="text-sm text-muted-foreground">
 				<Trans>
-					The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA and
-					RS256 are requested, so a registered Passkey is one the node's privileged mode can verify.
+					The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA,
+					RS256 and ML-DSA (44/65/87) are requested, so a registered Passkey is one the node's privileged mode can
+					verify.
 				</Trans>
 			</p>
 			<div>
@@ -234,8 +236,16 @@ export function SigningCredentialsPage() {
 			{
 				id: "kind",
 				header: t`Kind`,
-				size: 110,
-				cell: ({ row }) => <span>{row.original.kind === "ssh" ? <Trans>SSH key</Trans> : <Trans>Passkey</Trans>}</span>,
+				size: 200,
+				cell: ({ row }) => {
+					const algorithm = signingCredentialAlgorithm(row.original);
+					return (
+						<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+							<span>{row.original.kind === "ssh" ? <Trans>SSH key</Trans> : <Trans>Passkey</Trans>}</span>
+							{algorithm !== undefined && <Badge variant="secondary">{algorithm}</Badge>}
+						</span>
+					);
+				},
 			},
 			{
 				id: "key",

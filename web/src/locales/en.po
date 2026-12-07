@@ -6219,8 +6219,8 @@ msgid "The bot token is required."
 msgstr "The bot token is required."
 
 #: src/features/signing-credentials/pages.tsx
-msgid "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA and RS256 are requested, so a registered Passkey is one the node's privileged mode can verify."
-msgstr "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA and RS256 are requested, so a registered Passkey is one the node's privileged mode can verify."
+msgid "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA, RS256 and ML-DSA (44/65/87) are requested, so a registered Passkey is one the node's privileged mode can verify."
+msgstr "The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA, RS256 and ML-DSA (44/65/87) are requested, so a registered Passkey is one the node's privileged mode can verify."
 
 #: src/features/system-settings/attachments-section.tsx
 msgid "The bytes behind view_image results, kept in a disposable directory on crhs's local disk. Entries are evicted least recently used, and dropped after the time to live."
