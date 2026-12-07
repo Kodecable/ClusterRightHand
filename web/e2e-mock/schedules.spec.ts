@@ -116,14 +116,12 @@ test("create a schedule and run it now", async ({ page }) => {
 	expect(created?.body).toMatchObject({
 		name: "Nightly check",
 		prompt: "Check the nodes",
-		model: { provider: "faux", modelId: "faux-1" },
+		model: { provider: "faux", modelId: "faux-1", thinkingLevel: "off" },
 		rulePreset: "ask",
 		cron: "0 9 * * *",
 		enabled: true,
 		report: { accountId: "acc-1", on: "failure" },
 	});
-	// "Off" is the default, so the form leaves thinkingLevel out of the request body.
-	expect(created?.body).not.toHaveProperty("model.thinkingLevel");
 
 	await page.getByRole("button", { name: "Run now" }).click();
 	await expect(page.getByText("Run started.")).toBeVisible();
