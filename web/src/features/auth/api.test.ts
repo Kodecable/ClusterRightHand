@@ -1,7 +1,8 @@
 import { i18n } from "@lingui/core";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "@/lib/api/client";
-import { authStore } from "@/lib/session";
+import { authStore, useSessionRenewal } from "@/lib/session";
 import { messages as enMessages } from "@/locales/en.po";
 import { messages as zhMessages } from "@/locales/zh-CN.po";
 import { loginErrorKind, loginErrorMessage, loginWithCaptcha } from "./api";
@@ -63,6 +64,39 @@ beforeEach(() => {
 afterEach(() => {
 	vi.unstubAllGlobals();
 	authStore.clear();
+});
+
+test("renews at the server's threshold when the WebUI is visible", async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+	const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+	const session = { renewAfter: "2026-12-07T12:00:01.000Z", expiresAt: "2026-12-10T12:00:01.000Z" };
+	const renewed = { renewAfter: "2026-12-11T12:00:01.000Z", expiresAt: "2026-12-14T12:00:01.000Z" };
+	const calls = mockFetch([
+		{ status: 200, body: { user: USER, session } },
+		{ status: 200, body: renewed },
+	]);
+	await authStore.load();
+	const view = renderHook(() => useSessionRenewal());
+	try {
+		await act(() => vi.advanceTimersByTimeAsync(999));
+		expect(calls.map((call) => call.path)).toEqual(["/api/me"]);
+		hidden.mockReturnValue(true);
+		await act(() => vi.advanceTimersByTimeAsync(1));
+		expect(calls).toHaveLength(1);
+
+		hidden.mockReturnValue(false);
+		await act(async () => {
+			document.dispatchEvent(new Event("visibilitychange"));
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(calls.map((call) => call.path)).toEqual(["/api/me", "/api/auth/renew"]);
+		expect(authStore.state.session).toEqual(renewed);
+	} finally {
+		view.unmount();
+		hidden.mockRestore();
+		vi.useRealTimers();
+	}
 });
 
 describe("loginWithCaptcha", () => {

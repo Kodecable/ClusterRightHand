@@ -34,7 +34,13 @@ export const LoginBodySchema = z.object({
 	cap: z.unknown().optional(),
 });
 
-export const LoginResponseSchema = z.object({ user: UserSchema });
+export const WebSessionLifetimeSchema = z.object({
+	expiresAt: z.iso.datetime(),
+	renewAfter: z.iso.datetime(),
+});
+
+export const LoginResponseSchema = z.object({ user: UserSchema, session: WebSessionLifetimeSchema });
+export const MeResponseSchema = z.object({ user: UserSchema, session: WebSessionLifetimeSchema.optional() });
 
 /** The answer to a login that fails for any account or password reason. */
 export const LoginRejectedResponseSchema = ErrorResponseSchema.meta({ id: "LoginRejectedResponse" });

@@ -11,9 +11,10 @@ import {
 	LoginResponseSchema,
 	OkResponseSchema,
 	PasswordChangeBodySchema,
+	WebSessionLifetimeSchema,
 } from "@crh/api/schemas";
 import type { Context } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { userActor } from "../audit/audit.ts";
 import { revokeAllApiTokens } from "../auth/api-tokens.ts";
@@ -23,9 +24,11 @@ import { LoginLimiter, loginAttemptKeys, passwordAttemptKeys } from "../auth/log
 import { hashPassword, needsRehash, verifyPassword } from "../auth/password.ts";
 import {
 	createWebSessionIfCredentialCurrent,
+	renewWebSession,
 	revokeUserWebSessions,
 	revokeWebSession,
 	SESSION_COOKIE,
+	webSessionLifetime,
 } from "../auth/sessions.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
@@ -93,6 +96,18 @@ const loginRoute = defineRoute({
 			...json(AuthRateLimitedResponseSchema),
 		},
 		503: { description: "The password hash gate is full", ...json(HashBusyResponseSchema) },
+	},
+});
+
+const renewRoute = defineRoute({
+	method: "post",
+	path: "/renew",
+	tags: TAGS,
+	summary: "Extend a WebUI session with at most three days left and update its cookie",
+	agent: "deny", // browser session only
+	responses: {
+		200: { description: "The current session lifetime", ...json(WebSessionLifetimeSchema) },
+		401: { description: "No active WebUI session", ...json(ErrorResponseSchema) },
 	},
 });
 
@@ -274,13 +289,7 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 			limiter.clearUser(keys.userKey);
 			if (keys.addressKey !== undefined) limiter.refund(keys.addressKey);
 			const { token, expiresAt } = session;
-			setCookie(c, SESSION_COOKIE, token, {
-				path: "/",
-				httpOnly: true,
-				sameSite: "Strict",
-				secure: !isLoopbackHost(c.req.header("host")),
-				expires: expiresAt,
-			});
+			setSessionCookie(c, token, expiresAt);
 			void c.get("audit").record({
 				actor: { type: "user", id: user.id, onBehalfOfUserId: user.id },
 				action: "auth.login",
@@ -288,10 +297,19 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 				detail: { username: user.username, address },
 			});
 			const { password_hash: _, ...publicRow } = user;
-			return c.json({ user: toPublicUser(publicRow) }, 200);
+			return c.json({ user: toPublicUser(publicRow), session: webSessionLifetime(expiresAt.toISOString()) }, 200);
 		} finally {
 			if (address !== undefined) limiter.endVerify(address);
 		}
+	});
+
+	app.openapi(renewRoute, async (c) => {
+		const token = getCookie(c, SESSION_COOKIE);
+		if (!token) throw rejected(c, 401, "not signed in", {});
+		const expiresAt = await renewWebSession(db, token);
+		if (!expiresAt) throw rejected(c, 401, "not signed in", {});
+		setSessionCookie(c, token, new Date(expiresAt));
+		return c.json(webSessionLifetime(expiresAt), 200);
 	});
 
 	app.openapi(logoutRoute, async (c) => {
@@ -374,6 +392,16 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 	});
 
 	return app;
+}
+
+function setSessionCookie(c: Context, token: string, expires: Date): void {
+	setCookie(c, SESSION_COOKIE, token, {
+		path: "/",
+		httpOnly: true,
+		sameSite: "Strict",
+		secure: !isLoopbackHost(c.req.header("host")),
+		expires,
+	});
 }
 
 function isLoopbackHost(host: string | undefined): boolean {

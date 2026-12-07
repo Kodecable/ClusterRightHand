@@ -7,6 +7,7 @@ import { hashToken } from "./token-hash.ts";
 
 export const SESSION_COOKIE = "crh_session";
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_RENEWAL_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 /** last_seen_at is written at most this often per session. */
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -18,6 +19,8 @@ export interface SessionActorOverride {
 
 export interface SessionUser {
 	sessionId: string;
+	/** The expiry of the browser's session row. In-process callers have no browser session. */
+	sessionExpiresAt?: string;
 	userId: string;
 	username: string;
 	kind: "admin" | "member";
@@ -98,7 +101,35 @@ export async function resolveWebSession(db: Db, token: string, now = new Date())
 	if (now.getTime() - Date.parse(row.last_seen_at) > TOUCH_INTERVAL_MS) {
 		await db.updateTable("web_sessions").set({ last_seen_at: now.toISOString() }).where("id", "=", row.id).execute();
 	}
-	return { sessionId: row.id, userId: row.user_id, username: row.username, kind: row.kind };
+	return {
+		sessionId: row.id,
+		sessionExpiresAt: row.expires_at,
+		userId: row.user_id,
+		username: row.username,
+		kind: row.kind,
+	};
+}
+
+export function webSessionLifetime(expiresAt: string): { expiresAt: string; renewAfter: string } {
+	return { expiresAt, renewAfter: new Date(Date.parse(expiresAt) - SESSION_RENEWAL_WINDOW_MS).toISOString() };
+}
+
+/** Extend a live session once it enters the renewal window, retaining its token and id. */
+export async function renewWebSession(db: Db, token: string, now = new Date()): Promise<string | undefined> {
+	const currentTime = now.toISOString();
+	const renewalDeadline = new Date(now.getTime() + SESSION_RENEWAL_WINDOW_MS).toISOString();
+	const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
+	const renewed = await db
+		.updateTable("web_sessions")
+		.set({ expires_at: expiresAt })
+		.where("token_hash", "=", hashToken(token))
+		.where("expires_at", ">", currentTime)
+		.where("expires_at", "<=", renewalDeadline)
+		.where("user_id", "in", db.selectFrom("users").select("id").where("status", "=", "active"))
+		.returning("expires_at")
+		.executeTakeFirst();
+	// A concurrent renewal may have extended the row. Return that expiry so a retry can repair its cookie.
+	return renewed?.expires_at ?? (await resolveWebSession(db, token, now))?.sessionExpiresAt;
 }
 
 /**

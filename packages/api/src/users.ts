@@ -4,6 +4,7 @@
  */
 
 import type { z } from "zod";
+import type { WebSessionLifetimeSchema } from "./schemas/auth.ts";
 import type { SigningCredentialViewSchema, SshSigningChallengeResponseSchema } from "./schemas/signing-credentials.ts";
 import type {
 	DirectoryResponseSchema,
@@ -25,6 +26,8 @@ export type UserKind = z.infer<typeof UserKindSchema>;
 export type UserStatus = z.infer<typeof UserStatusSchema>;
 
 export type User = z.infer<typeof UserSchema>;
+
+export type WebSessionLifetime = z.infer<typeof WebSessionLifetimeSchema>;
 
 export type UserGroup = z.infer<typeof UserGroupSchema>;
 

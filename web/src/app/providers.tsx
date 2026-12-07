@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Locale } from "@/lib/i18n";
 import { LocaleProvider } from "@/lib/i18n";
+import { useSessionRenewal } from "@/lib/session";
 import { ThemeProvider } from "@/lib/theme";
 
 /** The provider stack around the router (doc/design/webui.md "Frontend architecture"). */
@@ -17,6 +18,7 @@ export function AppProviders({
 	initialLocale: Locale;
 	children: ReactNode;
 }) {
+	useSessionRenewal();
 	return (
 		<ThemeProvider>
 			<LocaleProvider initialLocale={initialLocale}>

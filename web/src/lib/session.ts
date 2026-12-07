@@ -1,6 +1,6 @@
-import type { User } from "@crh/api";
-import { useSyncExternalStore } from "react";
-import { http, setUnauthorizedHandler } from "@/lib/api/client";
+import type { User, WebSessionLifetime } from "@crh/api";
+import { useEffect, useSyncExternalStore } from "react";
+import { ApiError, http, setUnauthorizedHandler } from "@/lib/api/client";
 
 export type AuthStatus = "unknown" | "authenticated" | "anonymous";
 
@@ -13,6 +13,7 @@ export interface LoginCaptcha {
 export interface AuthState {
 	status: AuthStatus;
 	user: User | null;
+	session?: WebSessionLifetime;
 }
 
 const ANONYMOUS: AuthState = { status: "anonymous", user: null };
@@ -47,8 +48,8 @@ export class AuthStore {
 	/** Restore the session at boot; a missing/expired session is not an error. */
 	async load(): Promise<AuthState> {
 		try {
-			const { user } = await http.get<{ user: User }>("/me");
-			this.set({ status: "authenticated", user });
+			const { user, session } = await http.get<{ user: User; session?: WebSessionLifetime }>("/me");
+			this.set({ status: "authenticated", user, session });
 		} catch {
 			this.set(ANONYMOUS);
 		}
@@ -57,8 +58,10 @@ export class AuthStore {
 
 	async login(username: string, password: string, cap?: LoginCaptcha): Promise<User> {
 		const body = cap === undefined ? { username, password } : { username, password, cap };
-		const { user } = await http.post<{ user: User }>("/auth/login", body, { skipUnauthorized: true });
-		this.set({ status: "authenticated", user });
+		const { user, session } = await http.post<{ user: User; session: WebSessionLifetime }>("/auth/login", body, {
+			skipUnauthorized: true,
+		});
+		this.set({ status: "authenticated", user, session });
 		return user;
 	}
 
@@ -69,7 +72,21 @@ export class AuthStore {
 	 */
 	updateUser(user: User): void {
 		if (this.current.user?.id !== user.id) return;
-		this.set({ status: "authenticated", user });
+		this.set({ ...this.current, user });
+	}
+
+	async renew(session: WebSessionLifetime, signal: AbortSignal): Promise<void> {
+		if (signal.aborted || this.current.session !== session) return;
+		try {
+			const renewed = await http.post<WebSessionLifetime>("/auth/renew", undefined, { signal, skipUnauthorized: true });
+			if (!signal.aborted && this.current.session === session && renewed.expiresAt !== session.expiresAt) {
+				this.set({ ...this.current, session: renewed });
+			}
+		} catch (error) {
+			if (!signal.aborted && this.current.session === session && error instanceof ApiError && error.status === 401) {
+				this.clear();
+			}
+		}
 	}
 
 	async logout(): Promise<void> {
@@ -92,4 +109,44 @@ setUnauthorizedHandler(authStore.clear);
 
 export function useAuth(): AuthState {
 	return useSyncExternalStore(authStore.subscribe, authStore.getSnapshot, authStore.getSnapshot);
+}
+
+/** Keep the session current while the WebUI is visible, including after a tab wakes up. */
+export function useSessionRenewal(): void {
+	const { session } = useAuth();
+	useEffect(() => {
+		if (!session) return;
+		const renewAfter = Date.parse(session.renewAfter);
+		const controller = new AbortController();
+		let timer: number | undefined;
+		let retryAfter = 0;
+		let renewing = false;
+
+		function schedule(): void {
+			window.clearTimeout(timer);
+			if (controller.signal.aborted || document.hidden || renewing) return;
+			const delay = Math.max(0, Math.max(renewAfter, retryAfter) - Date.now());
+			timer = window.setTimeout(renew, delay);
+		}
+
+		function renew(): void {
+			if (controller.signal.aborted || document.hidden || renewing || !session) return;
+			renewing = true;
+			void authStore.renew(session, controller.signal).finally(() => {
+				renewing = false;
+				retryAfter = Date.now() + 60_000;
+				schedule();
+			});
+		}
+
+		schedule();
+		document.addEventListener("visibilitychange", schedule);
+		window.addEventListener("focus", schedule);
+		return () => {
+			controller.abort();
+			window.clearTimeout(timer);
+			document.removeEventListener("visibilitychange", schedule);
+			window.removeEventListener("focus", schedule);
+		};
+	}, [session]);
 }

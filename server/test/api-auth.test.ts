@@ -2,6 +2,7 @@ import { argon2Sync } from "node:crypto";
 import { LOGIN_USERNAME_MAX_CHARS } from "@crh/api/schemas";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { LoginLimiter } from "../src/auth/login-limiter.ts";
+import { createWebSession, SESSION_TTL_MS } from "../src/auth/sessions.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
@@ -211,6 +212,53 @@ describeBackends("api auth", (backend) => {
 			const body = (await res.json()) as { user: Record<string, unknown> };
 			expect(body.user).toMatchObject({ username: "alice", kind: "member", status: "active" });
 			expect(body.user).not.toHaveProperty("password_hash");
+		});
+
+		it("renews the same session once across concurrent requests and repairs the cookie on retry", async () => {
+			const { id } = await db
+				.selectFrom("users")
+				.select("id")
+				.where("username", "=", "alice")
+				.executeTakeFirstOrThrow();
+			const now = Date.now();
+			const { token, expiresAt } = await createWebSession(db, id, {}, new Date(now - 5 * 24 * 60 * 60 * 1000));
+			const cookie = `crh_session=${token}`;
+			const me = await call(app, "/api/me", { cookie });
+			expect(await me.json()).toMatchObject({ session: { expiresAt: expiresAt.toISOString() } });
+			const renew = () => call(app, "/api/auth/renew", { cookie, body: {}, headers: { host: "crh.example.com" } });
+			const responses = await Promise.all([renew(), renew()]);
+			expect(responses.map((response) => response.status)).toEqual([200, 200]);
+			const [first, second] = await Promise.all(responses.map((response) => response.json()));
+			expect(second).toEqual(first);
+			const newExpiry = Date.parse(first.expiresAt);
+			expect(newExpiry).toBeGreaterThanOrEqual(now + SESSION_TTL_MS);
+			expect(newExpiry).toBeLessThanOrEqual(Date.now() + SESSION_TTL_MS);
+			for (const response of [...responses, await renew()]) {
+				expect(sessionCookie(response)).toBe(cookie);
+				expect(response.headers.get("set-cookie")).toContain(`Expires=${new Date(newExpiry).toUTCString()}`);
+				expect(response.headers.get("set-cookie")).toMatch(/HttpOnly; Secure; SameSite=Strict/i);
+			}
+			expect(await (await call(app, "/api/me", { cookie })).json()).toMatchObject({ session: first });
+		});
+
+		it("does not extend fresh sessions or revive expired or logged-out ones", async () => {
+			const { id } = await db
+				.selectFrom("users")
+				.select("id")
+				.where("username", "=", "alice")
+				.executeTakeFirstOrThrow();
+			const fresh = await createWebSession(db, id);
+			const cookie = `crh_session=${fresh.token}`;
+			const early = await call(app, "/api/auth/renew", { cookie, body: {} });
+			expect(early.status).toBe(200);
+			expect(await early.json()).toMatchObject({ expiresAt: fresh.expiresAt.toISOString() });
+			await call(app, "/api/auth/logout", { cookie, body: {} });
+			const expired = await createWebSession(db, id, {}, new Date(Date.now() - SESSION_TTL_MS - 1000));
+			for (const token of [fresh.token, expired.token]) {
+				const rejected = await call(app, "/api/auth/renew", { cookie: `crh_session=${token}`, body: {} });
+				expect(rejected.status).toBe(401);
+				expect(sessionCookie(rejected)).toBeUndefined();
+			}
 		});
 
 		it("unknown /api routes require a session first", async () => {

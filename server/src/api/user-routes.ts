@@ -3,6 +3,7 @@ import {
 	EntityListQuerySchema,
 	ErrorResponseSchema,
 	IdParamSchema,
+	MeResponseSchema,
 	OkResponseSchema,
 	SkillSuggestionsQuerySchema,
 	SkillSuggestionsResponseSchema,
@@ -21,7 +22,7 @@ import {
 import type { SessionListHub } from "../agent/session-list.ts";
 import { userActor } from "../audit/audit.ts";
 import { revokeAllApiTokens } from "../auth/api-tokens.ts";
-import { revokeUserWebSessions } from "../auth/sessions.ts";
+import { revokeUserWebSessions, webSessionLifetime } from "../auth/sessions.ts";
 import type { ChannelManager } from "../channels/manager.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import { deleteGrantsForUserGroup } from "../cluster/node-access.ts";
@@ -64,7 +65,7 @@ const meRoute = defineRoute({
 	tags: TAGS,
 	summary: "The signed-in user",
 	agent: "allow",
-	responses: { 200: { description: "The caller", ...json(UserResponseSchema) } },
+	responses: { 200: { description: "The caller", ...json(MeResponseSchema) } },
 });
 
 const mySkillsRoute = defineRoute({
@@ -276,10 +277,14 @@ export function userRoutes(db: Db, options: UserRoutesOptions = {}) {
 	const app = apiRouter();
 
 	app.openapi(meRoute, async (c) => {
-		const row = await db.selectFrom("users").selectAll().where("id", "=", c.get("user").userId).executeTakeFirst();
+		const { userId, sessionExpiresAt } = c.get("user");
+		const row = await db.selectFrom("users").selectAll().where("id", "=", userId).executeTakeFirst();
 		if (!row) throw new NotFoundError("no such user");
 		const { password_hash: _, ...rest } = row;
-		return c.json({ user: toPublicUser(rest) }, 200);
+		return c.json(
+			{ user: toPublicUser(rest), session: sessionExpiresAt ? webSessionLifetime(sessionExpiresAt) : undefined },
+			200,
+		);
 	});
 
 	app.openapi(mySkillsRoute, async (c) => {

@@ -17,8 +17,9 @@ forgotten passwords; there is no self-service reset.
 | The server is busy. | Retry in a moment. |
 | Security verification failed. | The security check failed twice; reload and retry. |
 
-You stay signed in for seven days or until you choose **Log out**. Links opened while signed out
-return you to the same page after signing in.
+Signing in starts a seven-day session. When the WebUI is visible with three days or less remaining,
+it extends your session for another seven days from that point. Choose **Log out** to end it now.
+Links opened while signed out return you to the same page after signing in.
 
 **Change password** is in the user menu at the bottom of the sidebar. Changing your password signs out
 your other browsers. Your API tokens keep working unless you tick **Also revoke all of my API tokens**.
