@@ -43,7 +43,7 @@ export interface SplitResult {
 
 const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const FOOTNOTE_DEFINITION_RE = /^ {0,3}\[\^[^\]\s]+\]:/;
-const DISPLAY_MATH_OPEN_RE = /^ {0,3}\$\$/;
+const DISPLAY_MATH_OPEN_RE = /^ {0,3}\$\$(?!\$)/;
 const DISPLAY_MATH_CLOSE_RE = /\$\$\s*$/;
 
 /** A fenced code block's content and language, or undefined when the token is not fenced. */

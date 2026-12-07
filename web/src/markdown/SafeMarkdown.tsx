@@ -15,7 +15,6 @@ import {
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import remend from "remend";
 import { CodeFrame } from "@/components/code-frame";
 import { safeUrlTransform } from "@/lib/url";
@@ -24,13 +23,11 @@ import { type MarkdownBlock, MarkdownSplitter } from "./blocks";
 import { CodeBlock } from "./CodeBlock";
 import { MathView } from "./MathView";
 import { convertMathDelimiters } from "./math";
+import { remarkTex } from "./remark-tex";
 import { SafeLink, TextImage } from "./safe-nodes";
 import { type StreamingTextStore, useStreamingText } from "./stream-store";
 
-const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [
-	remarkGfm,
-	[remarkMath, { singleDollarTextMath: false }],
-];
+const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm, remarkTex];
 
 /**
  * The constant clobber prefix every cached Markdown block is converted with: `blockCache` holds
@@ -329,7 +326,7 @@ function safeRemend(text: string): string {
 	if (hit !== undefined) return hit;
 	let result: string;
 	try {
-		result = remend(text);
+		result = remend(text, { inlineKatex: false });
 	} catch (error) {
 		console.error("[markdown] remend failed", error);
 		result = text;
@@ -376,7 +373,7 @@ function markdownBlockElement(text: string, reusable: boolean): ReactElement {
 		return hit;
 	}
 	const element = ReactMarkdown({
-		remarkPlugins: REMARK_PLUGINS,
+		remarkPlugins: reusable ? REMARK_PLUGINS : [remarkGfm, [remarkTex, { streamEnd: text.length }]],
 		components: markdownComponents(reusable),
 		// react-markdown 10 passes the clobber prefix to remark-rehype, whose mdast-util-to-hast
 		// prefixes footnote ids (it no longer takes a top-level `clobberPrefix` prop). The

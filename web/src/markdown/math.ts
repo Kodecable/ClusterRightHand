@@ -2,7 +2,7 @@
  * `\(…\)` and `\[…\]` math delimiters for the Markdown renderer
  * (doc/design/webui.md "SafeMarkdown").
  *
- * `remark-math` only knows the dollar forms. Before the text is split into blocks, these TeX-style
+ * The Markdown math tokenizer reads dollar delimiters. Before splitting into blocks, these TeX-style
  * delimiters are rewritten to `$$…$$` (inline) and a `$$\n…\n$$` display fence, which also lets the
  * splitter keep a multi-line display formula in one block. Code is never touched: fenced blocks and
  * inline code spans are copied verbatim, including the delimiters they contain.

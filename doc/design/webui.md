@@ -1004,10 +1004,15 @@ a line after at most three spaces of indentation and the closer ends a line (tra
 allowed), and the rewritten `$$` fence keeps that indentation, with its content indented alongside
 it so display math inside a list item stays in the item. A `\[…\]` anywhere else is ordinary
 Markdown — `\[link\]` mid-sentence is the escaped literal bracket `[link]`, and treating it as a
-display fence would split the paragraph around it. A single `$…$` is not math: remark-math runs with
-`singleDollarTextMath: false`, so `$5 and $10` stays text, because dollar signs are ordinary prose
-money. A display `$$` fence may contain blank lines; the splitter merges the tokens it produced
-until the closing `$$`. In a finished message a `$$` opener with no closing fence is not a formula:
+display fence would split the paragraph around it. Single `$…$` delimiters also render inline math.
+The opener cannot follow an ASCII letter, digit, backtick or backslash, and the closer cannot
+precede one of those characters except a backslash that starts a hard line break. The content
+cannot start or end with Markdown whitespace, or span a paragraph boundary or a hard line break.
+This keeps amounts such as `$5 and $10` in prose, and `\$` writes a literal dollar sign. At the
+end of a growing stream, a candidate closing single `$` waits for the next character or the end of
+the stream. Runs of three or more dollars cannot open formulas. A display `$$` fence may contain
+blank lines; the splitter merges the tokens it produced until the closing `$$`.
+In a finished message a `$$` opener with no closing fence is not a formula:
 it does not absorb the following paragraphs, which render normally as Markdown. While streaming,
 only the last block can still be an unfinished formula; it is shown as its source, and invalid TeX
 falls back to the source; neither throws. Temml is a dynamic import (a separate chunk), so a page

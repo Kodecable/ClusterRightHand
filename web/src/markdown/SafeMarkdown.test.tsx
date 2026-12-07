@@ -345,12 +345,94 @@ describe("SafeMarkdown correctness", () => {
 		act(() => store.finish());
 	});
 
-	test("inline math renders as MathML and keeps single dollars as text", async () => {
+	test("inline TeX renders as MathML and keeps dollar prices as text", async () => {
 		const { container } = renderMarkdown(<SafeMarkdown text={"Euler: \\(e^{i\\pi} + 1 = 0\\) and $5 and $10."} />);
 		expect(container.textContent).toContain("$5 and $10");
 		await waitFor(() => expect(container.querySelector('[data-testid="math"]')).not.toBeNull());
 		expect(container.querySelector("math")).not.toBeNull();
 		expect(container.textContent).not.toContain("\\(");
+	});
+
+	test("single-dollar math renders in prose and tables without consuming prices", async () => {
+		const text = [
+			"$5 and $10. $5–$10. $5 and $x$. 公式$2x$成立。",
+			"",
+			"| Formula | Price |",
+			"| --- | --- |",
+			"| $2 + 3$ | $10 |",
+		].join("\n");
+		const { container } = renderMarkdown(<SafeMarkdown text={text} />);
+		await waitFor(() => expect(formulaElements(container)).toHaveLength(3));
+		expect(container.textContent).toContain("$5 and $10. $5–$10. $5 and");
+		expect(container.querySelector("td math")).not.toBeNull();
+	});
+
+	test.each([
+		"a$x$",
+		"1$x$",
+		"`$x$",
+		"\\\\$x$",
+		"$x$a",
+		"$x$1",
+		"$x$`",
+		"$x$\\end",
+		"\\$x\\$",
+		"$x\n\n+y$",
+		"$x\\\n+y$",
+		"$x  \n+y$",
+		"$$$x$$$",
+		"$$$\nx\n$$$",
+	])("does not open single-dollar or triple-dollar math in %j", (text) => {
+		const { container } = renderMarkdown(<SafeMarkdown text={text} />);
+		expect(formulaElements(container)).toHaveLength(0);
+		expect(mathFallbacks(container)).toHaveLength(0);
+	});
+
+	test("accepts a soft line break inside math and a backslash hard break after it", async () => {
+		const { container } = renderMarkdown(<SafeMarkdown text={"$x\n+y$\\\r\nnext"} />);
+		await waitFor(() => expect(formulaElements(container)).toHaveLength(1));
+		expect(container.querySelector("math annotation")?.textContent).toBe("x\n+y");
+		expect(container.querySelector("br")).not.toBeNull();
+	});
+
+	test("keeps escaped dollars, code, and link destinations literal", () => {
+		const text = "\\$5 and \\$10, `$x$` and [link](https://example.com/$x$)";
+		const { container } = renderMarkdown(<SafeMarkdown text={text} />);
+		expect(container.textContent).toContain("$5 and $10");
+		expect(container.querySelector("code")?.textContent).toBe("$x$");
+		expect(container.querySelector("a")).toHaveAttribute("href", "https://example.com/$x$");
+		expect(mathFallbacks(container)).toHaveLength(0);
+	});
+
+	test("an escaped dollar inside single-dollar math stays in the TeX source", async () => {
+		const { container } = renderMarkdown(<SafeMarkdown text={"Cost formula $\\$5 + x$."} />);
+		await waitFor(() => expect(formulaElements(container)).toHaveLength(1));
+		expect(container.querySelector("math annotation")?.textContent).toBe("\\$5 + x");
+	});
+
+	test("streamed single-dollar math waits for its closer and settles to the same markup", async () => {
+		const text = "价格 $5–$10。公式$x+1$";
+		const store = new StreamingTextStore();
+		const streamed = renderMarkdown(<StreamingMarkdown store={store} />);
+		const oneShot = renderMarkdown(<SafeMarkdown text={text} />);
+		for (let length = 1; length <= text.length; length += 1) {
+			const prefix = text.slice(0, length);
+			act(() => {
+				store.setText(prefix);
+				store.flush();
+			});
+			expect(formulaElements(streamed.container)).toHaveLength(0);
+			expect(mathFallbacks(streamed.container)).toHaveLength(0);
+		}
+		act(() => store.finish());
+		await waitFor(() => expect(formulaElements(streamed.container)).toHaveLength(1));
+		await waitFor(() => expect(streamed.container.innerHTML).toBe(oneShot.container.innerHTML));
+	});
+
+	test("a triple-dollar line does not keep the streaming remainder in a math frame", () => {
+		const { container } = renderMarkdown(<SafeMarkdown streaming text={"$$$\n\nNext **paragraph**."} />);
+		expect(container.querySelector('[data-testid="unclosed-math"]')).toBeNull();
+		expect(container.querySelector("strong")?.textContent).toBe("paragraph");
 	});
 
 	test("display math with blank lines stays one block and scrolls in place", async () => {
