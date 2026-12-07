@@ -19,10 +19,16 @@ import {
 	useTextareaAutosize,
 } from "./composer-input";
 import { ComposerMeta } from "./composer-meta";
-import { executeFrontendSlashCommand, isFrontendSlashCommand, parseSlashCommand } from "./slash-commands";
+import {
+	executeFrontendSlashCommand,
+	goalObjectiveArg,
+	isFrontendSlashCommand,
+	parseSlashCommand,
+} from "./slash-commands";
 import { useSlashCompletion } from "./slash-completion";
 
 const COMMAND_NOT_SENT_HINT = msg`/{name}: {description} (not sent as a message)`;
+const COMMAND_HINT = msg`/{name}: {description}`;
 
 export interface ComposerProps {
 	session: SessionView;
@@ -161,38 +167,39 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 					setText("");
 					return;
 				}
-				compact.reset();
-				const id = requestId ?? crypto.randomUUID();
-				setRequestId(id);
-				goal.mutate(
-					command.args === "pause" ? { action: "pause" } : { action: "set", objective: command.args, requestId: id },
+				if (command.args === "pause") {
+					compact.reset();
+					goal.mutate(
+						{ action: "pause" },
+						{
+							onSuccess: () => {
+								setText("");
+								setRequestId(undefined);
+							},
+						},
+					);
+					return;
+				}
+			} else {
+				goal.reset();
+				const instructions = command.args;
+				compact.mutate(
+					{ instructions: instructions === "" ? undefined : instructions },
 					{
-						onSuccess: () => {
+						onSuccess: ({ outcome }) => {
 							setText("");
-							setRequestId(undefined);
+							if (outcome === "nothing") {
+								toast.info(
+									t`Nothing to compact yet: the most recent ~20k tokens of the conversation are always kept as they are.`,
+								);
+							} else if (outcome === "failed") {
+								toast.error(t`Compaction failed.`);
+							}
 						},
 					},
 				);
 				return;
 			}
-			goal.reset();
-			const instructions = command.args;
-			compact.mutate(
-				{ instructions: instructions === "" ? undefined : instructions },
-				{
-					onSuccess: ({ outcome }) => {
-						setText("");
-						if (outcome === "nothing") {
-							toast.info(
-								t`Nothing to compact yet: the most recent ~20k tokens of the conversation are always kept as they are.`,
-							);
-						} else if (outcome === "failed") {
-							toast.error(t`Compaction failed.`);
-						}
-					},
-				},
-			);
-			return;
 		}
 		compact.reset();
 		goal.reset();
@@ -288,7 +295,9 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 			{parsedCommand !== undefined && (
 				<p className="px-3 pb-1 text-xs text-muted-foreground" data-testid="slash-hint">
 					{i18n._({
-						...COMMAND_NOT_SENT_HINT,
+						// A `/goal <objective>` is sent as the message that sets the goal; the other commands act
+						// here instead of being sent (doc/design/agent-runtime.md "Session goals").
+						...(canSetGoal && goalObjectiveArg(parsedCommand) !== undefined ? COMMAND_HINT : COMMAND_NOT_SENT_HINT),
 						values: {
 							name: parsedCommand.command.name,
 							description: i18n._(parsedCommand.command.description),

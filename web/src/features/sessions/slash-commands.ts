@@ -206,6 +206,16 @@ export function parseSlashCommand(text: string): { command: SlashCommand; args: 
 }
 
 /**
+ * The objective a `/goal <objective>` draft sets. A bare `/goal` opens the goal panel and `/goal pause`
+ * pauses the goal, so neither is an objective; the rest of the text is the objective the server reads from
+ * the placed message (doc/design/agent-runtime.md "Session goals").
+ */
+export function goalObjectiveArg(parsed: { command: SlashCommand; args: string } | undefined): string | undefined {
+	if (parsed?.command.name !== "goal") return undefined;
+	return parsed.args === "" || parsed.args === "pause" ? undefined : parsed.args;
+}
+
+/**
  * Whether a draft is a lone `/token` that names no registered command: it is
  * still a normal message, and the composer says so while the user can still
  * fix it.

@@ -380,6 +380,36 @@ describe("NewSessionPage", () => {
 		expect(posts[1]?.body.requestId).toBe(posts[0]?.body.requestId);
 	});
 
+	test("sends /goal with an objective as the first message", async () => {
+		const posts: Post[] = [];
+		await renderDraft({ posts });
+		await waitFor(() => expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux One"));
+		const input = screen.getByTestId("new-session-input") as HTMLTextAreaElement;
+		fireEvent.change(input, { target: { value: "/goal Verify restore" } });
+		// The objective is sent, so the hint must not claim the command stays a draft.
+		expect(screen.getByTestId("slash-hint")).toHaveTextContent("/goal:");
+		expect(screen.getByTestId("slash-hint")).not.toHaveTextContent("not sent as a message");
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toMatchObject({ message: "/goal Verify restore" });
+	});
+
+	test("keeps a bare /goal and /goal pause off the wire", async () => {
+		const posts: Post[] = [];
+		await renderDraft({ posts });
+		await waitFor(() => expect(screen.getByTestId("composer-model")).toHaveTextContent("Faux One"));
+		const input = screen.getByTestId("new-session-input") as HTMLTextAreaElement;
+		for (const draft of ["/goal", "/goal pause"]) {
+			fireEvent.change(input, { target: { value: draft } });
+			expect(screen.getByText("Open a session before setting a goal.")).toBeInTheDocument();
+			fireEvent.keyDown(input, { key: "Enter" });
+			await waitFor(() =>
+				expect(screen.getByTestId("new-session-error")).toHaveTextContent("Open a session before setting a goal."),
+			);
+		}
+		expect(posts).toHaveLength(0);
+	});
+
 	test("treats /compact as unavailable and sends nothing", async () => {
 		const posts: Post[] = [];
 		await renderDraft({ posts });

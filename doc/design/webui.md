@@ -831,6 +831,11 @@ and sending waits for uploads ([Chat attachments](library.md#chat-attachments)).
 Every send carries a request id. A retry after a lost response reuses it, so the server does not
 create the message twice.
 
+A draft that starts with a registered slash command shows its description under the input, with
+**(not sent as a message)** when the composer acts on it instead of sending it. `/goal <objective>` is
+the exception that is sent: it becomes the owner message that sets the session goal
+([Session goals](agent-runtime.md#session-goals)), and the hint omits that suffix.
+
 The composer has no extension control: the per-extension toggles belong to the session header's button,
 and to the draft's own button before the session exists ([Session header](#session-header),
 [New session](#new-session)).

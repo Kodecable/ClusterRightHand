@@ -31,10 +31,16 @@ import {
 	useTextareaAutosize,
 } from "./composer-input";
 import { ExtensionsButton, ExtensionsDialog } from "./extensions-dialog";
-import { executeFrontendSlashCommand, isFrontendSlashCommand, parseSlashCommand } from "./slash-commands";
+import {
+	executeFrontendSlashCommand,
+	goalObjectiveArg,
+	isFrontendSlashCommand,
+	parseSlashCommand,
+} from "./slash-commands";
 import { useSlashCompletion } from "./slash-completion";
 
 const COMMAND_NOT_SENT_HINT = msg`/{name}: {description} (not sent as a message)`;
+const COMMAND_HINT = msg`/{name}: {description}`;
 
 /** The draft's textarea grows up to half of the window. */
 const halfWindowHeight = (): number => Math.floor(window.innerHeight / 2);
@@ -106,7 +112,10 @@ export function NewSessionPage() {
 	// The session does not exist yet, so there is nothing to compact. `/compact` stays a draft that is not
 	// sent; the hint says why rather than silently posting it as a message.
 	const compactUnavailable = parsedCommand?.command.name === "compact";
-	const goalUnavailable = parsedCommand?.command.name === "goal";
+	// A bare `/goal` opens the session goal panel and `/goal pause` pauses the goal, and neither exists before
+	// the session does. `/goal <objective>` is an ordinary first message that sets the goal when it runs.
+	const goalObjective = goalObjectiveArg(parsedCommand);
+	const goalUnavailable = parsedCommand?.command.name === "goal" && goalObjective === undefined;
 	const frontendCommand = parsedCommand !== undefined && isFrontendSlashCommand(parsedCommand.command.name);
 	const canSend =
 		(chosen !== undefined || frontendCommand) &&
@@ -286,6 +295,17 @@ export function NewSessionPage() {
 					<p className="px-3 pb-1 text-xs text-muted-foreground" data-testid="slash-hint">
 						{i18n._({
 							...COMMAND_NOT_SENT_HINT,
+							values: {
+								name: parsedCommand.command.name,
+								description: i18n._(parsedCommand.command.description),
+							},
+						})}
+					</p>
+				)}
+				{goalObjective !== undefined && parsedCommand !== undefined && (
+					<p className="px-3 pb-1 text-xs text-muted-foreground" data-testid="slash-hint">
+						{i18n._({
+							...COMMAND_HINT,
 							values: {
 								name: parsedCommand.command.name,
 								description: i18n._(parsedCommand.command.description),

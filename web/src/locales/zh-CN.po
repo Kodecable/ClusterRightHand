@@ -265,6 +265,11 @@ msgstr "/ 可查看指令，Shift+Enter 换行"
 
 #: src/features/sessions/composer.tsx
 #: src/features/sessions/new-session-page.tsx
+msgid "/{name}: {description}"
+msgstr "/{name}：{description}"
+
+#: src/features/sessions/composer.tsx
+#: src/features/sessions/new-session-page.tsx
 msgid "/{name}: {description} (not sent as a message)"
 msgstr "/{name}：{description}（不会作为消息发送）"
 

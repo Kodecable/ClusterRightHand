@@ -300,14 +300,28 @@ describe("Composer", () => {
 		expect(calls).toHaveLength(0);
 	});
 
-	test("posts /goal to the goal endpoint without sending a chat message", async () => {
-		const calls = mockFetch([{ body: { goal: null } }]);
+	test("sends /goal with an objective as a chat message", async () => {
+		const calls = mockFetch();
 		renderComposer();
 		fireEvent.change(input(), { target: { value: "/goal Verify restore" } });
+		const hint = screen.getByTestId("slash-hint");
+		expect(hint).toHaveTextContent("/goal:");
+		expect(hint).not.toHaveTextContent("not sent as a message");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0]?.url).toBe("/api/sessions/s1/messages");
+		expect(calls[0]?.body).toMatchObject({ text: "/goal Verify restore", requestId: expect.any(String) });
+	});
+
+	test("posts /goal pause to the goal endpoint without sending a chat message", async () => {
+		const calls = mockFetch([{ body: { goal: null } }]);
+		renderComposer();
+		fireEvent.change(input(), { target: { value: "/goal pause" } });
+		expect(screen.getByTestId("slash-hint")).toHaveTextContent("not sent as a message");
 		fireEvent.keyDown(input(), { key: "Enter" });
 		await waitFor(() => expect(calls).toHaveLength(1));
 		expect(calls[0]?.url).toBe("/api/sessions/s1/goal");
-		expect(calls[0]?.body).toMatchObject({ action: "set", objective: "Verify restore", requestId: expect.any(String) });
+		expect(calls[0]?.body).toMatchObject({ action: "pause" });
 	});
 
 	test("a word that only starts with /compact is a normal message", async () => {

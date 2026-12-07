@@ -9,6 +9,7 @@ import { newId } from "../util/id.ts";
 import { KeyedReconciler } from "../util/keyed-reconciler.ts";
 import { replaceInvalidText } from "../util/text.ts";
 import { syncSessionExtensions } from "./extension.ts";
+import { GOAL_MAX_CHARS, type GoalMessage, parseGoalMessage } from "./goal-text.ts";
 import { interruptionReserved } from "./insert-now.ts";
 import { exhaustedLevel } from "./quota.ts";
 import { conversationOf, loadConversation, type RuntimeHost } from "./runtime-core.ts";
@@ -45,6 +46,33 @@ function isOwnerInput(entry: { kind: string; data?: unknown }): boolean {
 	return entry.kind === "crh.user_input" && data?.goalOwner === true;
 }
 
+function ownerEntryText(entry: { model?: readonly { role: string; content: unknown }[] }): string {
+	const message = entry.model?.[0];
+	if (message?.role !== "user") return "";
+	if (typeof message.content === "string") return message.content;
+	if (!Array.isArray(message.content)) return "";
+	const first = message.content[0] as { type?: unknown; text?: unknown } | undefined;
+	return first?.type === "text" && typeof first.text === "string" ? first.text : "";
+}
+
+/**
+ * The owner's own inputs the current run has placed, newest first, up to (not including) `after`. Entry ids
+ * grow with placement, so the first one that is not newer ends the walk: nothing behind it can be newer.
+ */
+async function* newerOwnerInputs(
+	host: RuntimeHost,
+	conversation: Conversation,
+	after: string | null,
+): AsyncGenerator<{ id: string; text: string }> {
+	for await (const entry of liveInputs(host, conversation)) {
+		if (!isOwnerInput(entry)) continue;
+		const id = String(entry.id);
+		if (after !== null && !newerEntry(id, after)) return;
+		yield { id, text: ownerEntryText(entry) };
+	}
+}
+
+/** The newest owner input the current run has placed, or null. */
 async function liveOwnerEntry(host: RuntimeHost, conversation: Conversation): Promise<string | null> {
 	for await (const entry of liveInputs(host, conversation)) {
 		if (isOwnerInput(entry)) return String(entry.id);
@@ -119,40 +147,51 @@ export class GoalRuntime {
 			}
 			if (row.status !== "active") throw new UserError("the session is archived");
 			const objective = replaceInvalidText(command.objective.trim());
-			if (objective === "" || objective.length > 4000)
-				throw new UserError("the goal must contain 1 to 4000 characters");
+			if (objective === "" || objective.length > GOAL_MAX_CHARS)
+				throw new UserError(`the goal must contain 1 to ${GOAL_MAX_CHARS} characters`);
 			const ownerEntry = await liveOwnerEntry(host, conversation);
 			const id = newId();
-			const created = await host.db.transaction().execute(async (db) => {
-				const request = await db
-					.insertInto("session_goal_requests")
-					.values({ session_id: sessionId, request_id: command.requestId })
-					.onConflict((c) => c.columns(["session_id", "request_id"]).doNothing())
-					.executeTakeFirst();
-				if (request.numInsertedOrUpdatedRows === 0n) return false;
-				const state = {
-					id,
-					objective,
-					revision: 1,
-					state: "working" as const,
-					reason: null,
-					reason_code: null,
-					rounds: 0,
-					rounds_at_owner_input: 0,
-					owner_entry_id: ownerEntry,
-				};
-				await db
-					.insertInto("session_goals")
-					.values({ session_id: sessionId, ...state })
-					.onConflict((c) => c.column("session_id").doUpdateSet(state))
-					.execute();
-				return true;
-			});
+			const created = await this.#upsertGoal(host, sessionId, id, objective, command.requestId, ownerEntry);
 			if (!created) return this.get(host, sessionId);
 			this.#armed.set(sessionId, id);
 			const goal = await this.#publish(host, sessionId);
 			this.kick(host, sessionId);
 			return goal;
+		});
+	}
+
+	async #upsertGoal(
+		host: RuntimeHost,
+		sessionId: string,
+		id: string,
+		objective: string,
+		requestId: string,
+		ownerEntry: string | null,
+	): Promise<boolean> {
+		return host.db.transaction().execute(async (db) => {
+			const request = await db
+				.insertInto("session_goal_requests")
+				.values({ session_id: sessionId, request_id: requestId })
+				.onConflict((c) => c.columns(["session_id", "request_id"]).doNothing())
+				.executeTakeFirst();
+			if (request.numInsertedOrUpdatedRows === 0n) return false;
+			const state = {
+				id,
+				objective,
+				revision: 1,
+				state: "working" as const,
+				reason: null,
+				reason_code: null,
+				rounds: 0,
+				rounds_at_owner_input: 0,
+				owner_entry_id: ownerEntry,
+			};
+			await db
+				.insertInto("session_goals")
+				.values({ session_id: sessionId, ...state })
+				.onConflict((c) => c.column("session_id").doUpdateSet(state))
+				.execute();
+			return true;
 		});
 	}
 
@@ -184,18 +223,67 @@ export class GoalRuntime {
 		await this.#publish(host, sessionId);
 	}
 
-	/** Refresh on the provider request boundary, where queued user input has actually become visible. */
+	/**
+	 * Refresh on the provider request boundary, where queued user input has actually become visible: apply what
+	 * the owner typed and the boundary placed — a `/goal …` message among the inputs newer than the goal's owner
+	 * entry, or else the usual reopen (doc/design/agent-runtime.md "Session goals"). Messages placed together
+	 * apply in the order they were typed, so the newest goal message wins and a later ordinary message cannot
+	 * swallow an earlier `/goal`.
+	 */
 	async forRequest(host: RuntimeHost, sessionId: string, conversationId: string): Promise<SessionGoal | null> {
+		if (host.closing()) return null;
+		const session = await host.db
+			.selectFrom("sessions")
+			.select(["parent_session_id", "schedule_id"])
+			.where("id", "=", sessionId)
+			.executeTakeFirst();
+		if (!session || session.parent_session_id !== null || session.schedule_id !== null) return null;
 		const goal = await goalRow(host.db, sessionId);
-		if (!goal || goal.state === "complete" || host.closing()) return null;
 		const conversation = await conversationOf(host, { conversation_id: conversationId });
 		if (!conversation) return null;
-		const entry = await liveOwnerEntry(host, conversation);
-		if (newerEntry(entry, goal.owner_entry_id)) {
+		let command: { owner: { id: string; text: string }; message: GoalMessage } | undefined;
+		let newest: { id: string; text: string } | undefined;
+		for await (const owner of newerOwnerInputs(host, conversation, goal?.owner_entry_id ?? null)) {
+			newest ??= owner;
+			const message = parseGoalMessage(owner.text);
+			if (message === undefined) continue;
+			// The submit path refuses an over-long objective, so one here belongs to a message that bypassed it
+			// (a scheduled session's own text): leave the goal alone rather than store a partial command.
+			if (message.kind === "set" && message.objective.length > GOAL_MAX_CHARS) continue;
+			command = { owner, message };
+			break;
+		}
+		if (command?.message.kind === "pause") {
+			// A chat owner can pause by message; the WebUI posts the same command to the goal endpoint instead.
+			await this.pause(host, sessionId, conversation);
+			return this.get(host, sessionId);
+		}
+		if (command?.message.kind === "set") {
+			const id = newId();
+			// The request id names the message that carried the command, so a replay cannot create a second goal.
+			// The owner entry is the newest placed input instead: the messages that were placed along with the
+			// command are already in this turn, so the next request must not treat them as new owner input and
+			// bump the revision the model is about to report.
+			const created = await this.#upsertGoal(
+				host,
+				sessionId,
+				id,
+				command.message.objective,
+				`entry:${command.owner.id}`,
+				newest?.id ?? command.owner.id,
+			);
+			if (created) {
+				this.#armed.set(sessionId, id);
+				await this.#publish(host, sessionId);
+				this.kick(host, sessionId);
+			}
+			return this.get(host, sessionId);
+		}
+		if (newest !== undefined && goal && goal.state !== "complete") {
 			const changed = await host.db
 				.updateTable("session_goals")
 				.set({
-					owner_entry_id: entry,
+					owner_entry_id: newest.id,
 					revision: goal.revision + 1,
 					rounds_at_owner_input: goal.rounds,
 					state: "working",
@@ -210,6 +298,7 @@ export class GoalRuntime {
 				this.kick(host, sessionId);
 			}
 		}
+		if (!goal || goal.state === "complete") return null;
 		return this.get(host, sessionId);
 	}
 

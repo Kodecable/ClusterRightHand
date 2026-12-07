@@ -265,6 +265,11 @@ msgstr "/ for commands, Shift+Enter for a new line"
 
 #: src/features/sessions/composer.tsx
 #: src/features/sessions/new-session-page.tsx
+msgid "/{name}: {description}"
+msgstr "/{name}: {description}"
+
+#: src/features/sessions/composer.tsx
+#: src/features/sessions/new-session-page.tsx
 msgid "/{name}: {description} (not sent as a message)"
 msgstr "/{name}: {description} (not sent as a message)"
 

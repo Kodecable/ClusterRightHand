@@ -14,6 +14,7 @@ import { invokedSkillName } from "../library/invoked-skill.ts";
 import { UserError } from "../util/errors.ts";
 import { replaceInvalidText } from "../util/text.ts";
 import { syncSessionExtensions } from "./extension.ts";
+import { GOAL_MAX_CHARS, parseGoalMessage } from "./goal-text.ts";
 import { interruptionReserved } from "./insert-now.ts";
 import { exhaustedLevel } from "./quota.ts";
 import type { RuntimeHost } from "./runtime-core.ts";
@@ -300,9 +301,18 @@ async function submitInputLocked(
 		actor.type === "user" &&
 		actor.id === row.owner_user_id &&
 		row.parent_session_id === null;
+	// Only an owner message in a regular root session becomes its goal (doc/design/agent-runtime.md "Session
+	// goals"); the objective is refused here so a too-long one never reaches the goal at a request boundary.
+	const goalOwner = steer && row.schedule_id === null;
+	if (goalOwner) {
+		const message = parseGoalMessage(text);
+		if (message?.kind === "set" && message.objective.length > GOAL_MAX_CHARS) {
+			throw new UserError(`the goal must contain 1 to ${GOAL_MAX_CHARS} characters`);
+		}
+	}
 	const data = {
 		clientId: requestId,
-		...(steer ? { goalOwner: true } : {}),
+		...(goalOwner ? { goalOwner: true } : {}),
 		...(options.attachments !== undefined && options.attachments.length > 0
 			? { attachments: options.attachments }
 			: {}),

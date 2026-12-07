@@ -338,11 +338,16 @@ Only the owner's message in a root session steers; every other message is a foll
 
 ### Session goals
 
-The owner of a regular root session can set its current goal with `/goal <objective>`, view it with `/goal`,
-and pause it with `/goal pause`. A goal is working, blocked, or complete. Model requests carry the current
-goal while working or blocked, including after compaction. `goal_update` reports a blocker or verified
-completion. A new owner message reopens a blocked goal when durable places the message, keeping the existing
-objective and the last blocker as context. Ordinary messages leave a completed goal complete.
+The owner of a regular root session sets its current goal with `/goal <objective>`, views it with `/goal`,
+and pauses it with `/goal pause`. `/goal <objective>` is sent as an ordinary owner message: it appears in
+the transcript, runs a turn like any other message, and the goal is created when durable places it, so
+setting a goal spends tokens and needs remaining quota like a message. Messages placed together apply in
+the order they were typed, the newest `/goal` wins, and an objective over 4000 characters is refused at
+submission. A scheduled or subagent session's text is never a goal message. A goal is working, blocked,
+or complete. Model requests carry the current goal while working or blocked, including after compaction.
+`goal_update` reports a blocker or verified completion. A new owner message reopens a blocked goal when
+durable places the message, keeping the existing objective and the last blocker as context. Ordinary
+messages leave a completed goal complete.
 
 A working goal starts one round at a time after the conversation, its jobs and their wakes settle. New
 automatic rounds use the same model, rules and quota as a user's conversation. The service checks the run
@@ -350,7 +355,8 @@ and inbox in the same durable commit that places an automatic round. The SQL res
 submission share a stable request id, so startup can reconcile a round admitted just before a restart.
 Rounds count at placement. At most 16 automatic rounds run between owner messages. A host restart leaves the
 current goal visible and resumes admitted work through the usual runtime recovery. A new owner message arms
-further automatic rounds. Manual pause uses the blocked state and lets the admitted round finish. Stop also
+further automatic rounds. Manual pause — the WebUI's goal panel, or a `/goal pause` message from any
+surface — uses the blocked state and lets the admitted round finish. Stop also
 pauses the goal before cancelling the run. A fork retains historical goal-round entries and starts without
 a current goal.
 

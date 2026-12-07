@@ -106,6 +106,12 @@ async function newSession(): Promise<string> {
 	return session.id;
 }
 
+/** A session whose title is already set: no title request takes one of the queued model answers. */
+async function newTitledSession(title: string): Promise<string> {
+	const session = await runtime.createSession(alice, { model: model(), rulePreset: "yolo", title });
+	return session.id;
+}
+
 /** A model call the test holds open, so the session stays busy while messages are sent. */
 function heldCall(): { response: FauxResponseFactory; release: () => void; started: Promise<void> } {
 	const { promise: started, resolve: start } = Promise.withResolvers<void>();
@@ -381,6 +387,153 @@ it("starts a goal round, reopens a blocker on owner input, and drops completed g
 		reason: "Need an isolated host.",
 	});
 	expect(contexts[3]).toBeNull();
+});
+
+it("sets a goal from a /goal message at request boundary and ignores /goal pause as an objective", async () => {
+	const sessionId = await newTitledSession("Goal by message");
+	const contexts: ReturnType<typeof goalContext>[] = [];
+	faux.setResponses([
+		(context) => {
+			const goal = goalContext(context);
+			contexts.push(goal);
+			if (!goal) throw new Error("goal context missing from /goal message turn");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "complete",
+						reason: "Done in the first turn.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Finished.");
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("No goal.");
+		},
+	]);
+
+	await expect(runtime.submit(sessionId, alice, `/goal ${"x".repeat(4001)}`, "goal-too-long")).rejects.toThrow(
+		"1 to 4000 characters",
+	);
+
+	const setSubmission = await runtime.submit(sessionId, alice, "/goal Verify via message", "goal-msg-set");
+	await waitSubmission(runtime, sessionId, setSubmission);
+	expect(contexts[0]).toMatchObject({ objective: "Verify via message", state: "working" });
+	expect(contexts[1]).toBeNull();
+	expect(await runtime.getGoal(sessionId)).toMatchObject({
+		objective: "Verify via message",
+		state: "complete",
+		rounds: 0,
+	});
+
+	const pauseSubmission = await runtime.submit(sessionId, alice, "/goal pause", "goal-msg-pause");
+	await waitSubmission(runtime, sessionId, pauseSubmission);
+	expect(contexts[2]).toBeNull();
+	expect(await runtime.getGoal(sessionId)).toMatchObject({
+		objective: "Verify via message",
+		state: "complete",
+	});
+});
+
+it("sets the goal from a /goal message that a later message in the same batch follows", async () => {
+	const sessionId = await newTitledSession("Goal by message");
+	const held = heldCall();
+	const contexts: ReturnType<typeof goalContext>[] = [];
+	faux.setResponses([
+		held.response,
+		(context) => {
+			const goal = goalContext(context);
+			contexts.push(goal);
+			if (!goal) throw new Error("goal context missing from the boundary turn");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "complete",
+						reason: "Verified.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Finished.");
+		},
+	]);
+	await runtime.submit(sessionId, alice, "start", "batch-1", {});
+	await held.started;
+	// Both are placed at the same boundary; the later message must not swallow the goal command.
+	await runtime.submit(sessionId, alice, "/goal Verify restore", "batch-2", {});
+	await runtime.submit(sessionId, alice, "and check the logs", "batch-3", {});
+	held.release();
+	await waitIdle(sessionId);
+	expect(contexts[0]).toMatchObject({ objective: "Verify restore", state: "working" });
+	expect(contexts[1]).toBeNull();
+	expect(await runtime.getGoal(sessionId)).toMatchObject({ objective: "Verify restore", state: "complete" });
+});
+
+it("pauses a goal from a /goal pause message instead of reopening it", async () => {
+	const sessionId = await newTitledSession("Goal by message");
+	const contexts: ReturnType<typeof goalContext>[] = [];
+	faux.setResponses([
+		(context) => {
+			const goal = goalContext(context);
+			contexts.push(goal);
+			if (!goal) throw new Error("goal context missing from the /goal message turn");
+			return fauxAssistantMessage(
+				[
+					fauxToolCall("goal_update", {
+						goal_id: goal.id,
+						revision: goal.revision,
+						state: "blocked",
+						reason: "Waiting for the owner.",
+					}),
+				],
+				{ stopReason: "toolUse" },
+			);
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Blocked.");
+		},
+		(context) => {
+			contexts.push(goalContext(context));
+			return fauxAssistantMessage("Paused.");
+		},
+	]);
+	const setSubmission = await runtime.submit(sessionId, alice, "/goal Verify restore", "pause-msg-set");
+	await waitSubmission(runtime, sessionId, setSubmission);
+	await waitIdle(sessionId);
+	expect(await runtime.getGoal(sessionId)).toMatchObject({ state: "blocked", reasonCode: "reported" });
+
+	const pauseSubmission = await runtime.submit(sessionId, alice, "/goal pause", "pause-msg-pause");
+	await waitSubmission(runtime, sessionId, pauseSubmission);
+	await waitIdle(sessionId);
+	// Pausing leaves the objective in place and does not reopen the goal as an ordinary owner message would.
+	expect(contexts[2]).toMatchObject({ objective: "Verify restore", state: "blocked", reason: "Paused by the user." });
+	expect(await runtime.getGoal(sessionId)).toMatchObject({
+		objective: "Verify restore",
+		state: "blocked",
+		reasonCode: "user_paused",
+	});
+});
+
+it("keeps a shared user's /goal message from setting the goal", async () => {
+	const sessionId = await newTitledSession("Goal by message");
+	faux.setResponses([fauxAssistantMessage("Shared user answered.")]);
+	const submission = await runtime.submit(sessionId, bob, "/goal Verify restore", "shared-goal-1");
+	await waitSubmission(runtime, sessionId, submission);
+	await waitIdle(sessionId);
+	expect(await runtime.getGoal(sessionId)).toBeNull();
 });
 
 it("pauses an admitted goal, lets the current round finish, and waits across restart", async () => {
