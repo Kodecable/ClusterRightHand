@@ -260,6 +260,11 @@ msgstr "{waiting} 个等待中"
 
 #: src/features/sessions/composer.tsx
 #: src/features/sessions/new-session-page.tsx
+msgid "/ for commands, Shift+Enter for a new line"
+msgstr "/ 可查看指令，Shift+Enter 换行"
+
+#: src/features/sessions/composer.tsx
+#: src/features/sessions/new-session-page.tsx
 msgid "/{name}: {description} (not sent as a message)"
 msgstr "/{name}：{description}（不会作为消息发送）"
 
@@ -893,14 +898,6 @@ msgstr "参数"
 #: src/components/task-form-fields.tsx
 msgid "argv"
 msgstr "argv"
-
-#: src/features/sessions/composer.tsx
-msgid "Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context."
-msgstr "让 Agent 做点什么。Enter 发送，Shift+Enter 换行，/compact 压缩较早的上下文。"
-
-#: src/features/sessions/new-session-page.tsx
-msgid "Ask the agent to do something. Enter sends, Shift+Enter adds a line."
-msgstr "让 Agent 做点什么。Enter 发送，Shift+Enter 换行。"
 
 #: src/features/tokens/rule-preset-help.tsx
 msgid "Ask: ordinary reads run, everything else (including every privileged task) waits for your approval."

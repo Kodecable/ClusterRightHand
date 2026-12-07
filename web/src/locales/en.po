@@ -260,6 +260,11 @@ msgstr "{waiting} waiting"
 
 #: src/features/sessions/composer.tsx
 #: src/features/sessions/new-session-page.tsx
+msgid "/ for commands, Shift+Enter for a new line"
+msgstr "/ for commands, Shift+Enter for a new line"
+
+#: src/features/sessions/composer.tsx
+#: src/features/sessions/new-session-page.tsx
 msgid "/{name}: {description} (not sent as a message)"
 msgstr "/{name}: {description} (not sent as a message)"
 
@@ -893,14 +898,6 @@ msgstr "Arguments"
 #: src/components/task-form-fields.tsx
 msgid "argv"
 msgstr "argv"
-
-#: src/features/sessions/composer.tsx
-msgid "Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context."
-msgstr "Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context."
-
-#: src/features/sessions/new-session-page.tsx
-msgid "Ask the agent to do something. Enter sends, Shift+Enter adds a line."
-msgstr "Ask the agent to do something. Enter sends, Shift+Enter adds a line."
 
 #: src/features/tokens/rule-preset-help.tsx
 msgid "Ask: ordinary reads run, everything else (including every privileged task) waits for your approval."

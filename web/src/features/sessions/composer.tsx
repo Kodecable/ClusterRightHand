@@ -265,7 +265,7 @@ function ComposerForm({ session, stoppable, onOpenGoal }: ComposerProps) {
 				rows={1}
 				value={text}
 				style={{ maxHeight, fieldSizing: "fixed" }}
-				placeholder={t`Ask the agent to do something. Enter sends, Shift+Enter adds a line, /compact summarizes older context.`}
+				placeholder={t`/ for commands, Shift+Enter for a new line`}
 				disabled={pending}
 				{...completion.inputProps}
 				onKeyDown={(event) => handleComposerKey(event, () => void submit(), completion.onKeyDown)}

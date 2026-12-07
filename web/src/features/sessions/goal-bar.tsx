@@ -66,17 +66,17 @@ export function GoalSide({
 						<Trans>Round {goal.rounds}</Trans>
 					</span>
 				</div>
-				<p className="whitespace-pre-wrap wrap-anywhere">{goal.objective}</p>
+				<p className="truncate">{goal.objective}</p>
 				{reason && goal.state !== "working" && (
-					<p className="whitespace-pre-wrap wrap-anywhere text-muted-foreground">{reason}</p>
+					<p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{reason}</p>
 				)}
 				{goal.state === "working" && (
-					<p className="text-xs text-muted-foreground">
+					<p className="line-clamp-3 text-xs text-muted-foreground">
 						<Trans>Up to {goal.roundLimit} automatic rounds between user messages.</Trans>
 					</p>
 				)}
 				{(goal.state === "blocked" || (goal.state === "working" && !goal.armed)) && isOwner && (
-					<p className="text-xs text-muted-foreground">
+					<p className="line-clamp-3 text-xs text-muted-foreground">
 						<Trans>Send a new message to continue this goal.</Trans>
 					</p>
 				)}

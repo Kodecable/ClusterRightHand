@@ -264,7 +264,7 @@ export function NewSessionPage() {
 					value={text}
 					disabled={create.isPending}
 					style={{ maxHeight: "50vh", fieldSizing: "fixed" }}
-					placeholder={t`Ask the agent to do something. Enter sends, Shift+Enter adds a line.`}
+					placeholder={t`/ for commands, Shift+Enter for a new line`}
 					{...completion.inputProps}
 					onKeyDown={(event) => handleComposerKey(event, () => void submit(), completion.onKeyDown)}
 					onPaste={(event) => {
