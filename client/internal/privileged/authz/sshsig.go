@@ -43,7 +43,7 @@ type SSHSIGResult struct {
 //   - the SSHSIG inner signature must verify over the rebuilt signed data.
 //
 // The supported key types are the ones the specification lists: ssh-ed25519,
-// ecdsa-sha2-nistp256 and their sk-* variants. An sk-* signature must assert user
+// ecdsa-sha2-nistp256, their sk-* variants, and ssh-mldsa44-ed25519. An sk-* signature must assert user
 // presence; OpenSSH's ssh-keygen -Y verify does not enforce that, but crha does.
 func VerifySSHSIG(blob, message []byte) (*SSHSIGResult, error) {
 	return VerifySSHSIGNamespace(blob, message, protocol.AuthNamespace)

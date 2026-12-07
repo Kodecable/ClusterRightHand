@@ -1,6 +1,8 @@
 package authz
 
 import (
+	"crypto/rand"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -205,4 +207,59 @@ func TestSSHSIGRejectsMalformedBlobs(t *testing.T) {
 	if _, err := VerifySSHSIG(blob, append(append([]byte{}, message...), 0)); err == nil {
 		t.Fatal("signature accepted over a different message")
 	}
+}
+
+func TestSSHSIGMLDSA44Ed25519(t *testing.T) {
+	priv, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		t.Fatalf("generate composite key: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	message := []byte("authorization payload bytes")
+	digest := sha512.Sum512(message)
+
+	var signed []byte
+	signed = append(signed, "SSHSIG"...)
+	signed = appendSSHString(signed, []byte(protocol.AuthNamespace))
+	signed = appendSSHString(signed, nil)
+	signed = appendSSHString(signed, []byte("sha512"))
+	signed = appendSSHString(signed, digest[:])
+
+	sig, err := signer.Sign(rand.Reader, signed)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	var inner []byte
+	inner = appendSSHString(inner, []byte(sig.Format))
+	inner = appendSSHString(inner, sig.Blob)
+
+	var blob []byte
+	blob = append(blob, "SSHSIG"...)
+	blob = appendUint32(blob, 1)
+	blob = appendSSHString(blob, signer.PublicKey().Marshal())
+	blob = appendSSHString(blob, []byte(protocol.AuthNamespace))
+	blob = appendSSHString(blob, nil)
+	blob = appendSSHString(blob, []byte("sha512"))
+	blob = appendSSHString(blob, inner)
+
+	result, err := VerifySSHSIG(blob, message)
+	if err != nil {
+		t.Fatalf("VerifySSHSIG: %v", err)
+	}
+	if result.PublicKey.Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+		t.Fatalf("key type = %q, want %q", result.PublicKey.Type(), ssh.KeyAlgoMLDSA44Ed25519)
+	}
+	if got, want := ssh.FingerprintSHA256(result.PublicKey), ssh.FingerprintSHA256(signer.PublicKey()); got != want {
+		t.Fatalf("fingerprint = %s, want %s", got, want)
+	}
+	if _, err := VerifySSHSIG(blob, []byte("other payload")); err == nil {
+		t.Fatal("VerifySSHSIG accepted wrong payload")
+	}
+}
+
+func appendUint32(dst []byte, v uint32) []byte {
+	return append(dst, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
 }

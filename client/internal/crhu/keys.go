@@ -227,7 +227,7 @@ func (o *keyChoice) signer(command string) (keyCandidate, error) {
 }
 
 // supportedKeyTypes tells the user which keys CRH verifies; it ends an error about any other key.
-const supportedKeyTypes = "CRH accepts only ed25519, ecdsa-sha2-nistp256 and their FIDO sk- variants"
+const supportedKeyTypes = "CRH accepts only ed25519, ecdsa-sha2-nistp256, their FIDO sk- variants, and ssh-mldsa44-ed25519"
 
 // describeUnsupported names the keys discovery skipped, with their types.
 func describeUnsupported(keys []keyCandidate) string {

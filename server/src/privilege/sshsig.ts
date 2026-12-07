@@ -17,7 +17,8 @@ export type SshKeyType =
 	| "ssh-ed25519"
 	| "ecdsa-sha2-nistp256"
 	| "sk-ssh-ed25519@openssh.com"
-	| "sk-ecdsa-sha2-nistp256@openssh.com";
+	| "sk-ecdsa-sha2-nistp256@openssh.com"
+	| "ssh-mldsa44-ed25519";
 
 /** The key types the verifier supports (doc/design/privilege.md "Signing methods"). */
 export const SSH_KEY_TYPES: readonly SshKeyType[] = [
@@ -25,6 +26,7 @@ export const SSH_KEY_TYPES: readonly SshKeyType[] = [
 	"ecdsa-sha2-nistp256",
 	"sk-ssh-ed25519@openssh.com",
 	"sk-ecdsa-sha2-nistp256@openssh.com",
+	"ssh-mldsa44-ed25519",
 ];
 
 function isSshKeyType(value: string): value is SshKeyType {
@@ -89,6 +91,15 @@ class Reader {
 
 const utf8 = (value: string): Uint8Array => Uint8Array.from(Buffer.from(value, "utf8"));
 const concat = (...parts: Uint8Array[]): Uint8Array => Uint8Array.from(Buffer.concat(parts));
+
+const MLDSA44_PUBLIC_KEY_BYTES = 1312;
+const ED25519_PUBLIC_KEY_BYTES = 32;
+const MLDSA44_ED25519_PUBLIC_KEY_BYTES = MLDSA44_PUBLIC_KEY_BYTES + ED25519_PUBLIC_KEY_BYTES;
+const MLDSA44_SIGNATURE_BYTES = 2420;
+const ED25519_SIGNATURE_BYTES = 64;
+const MLDSA44_ED25519_SIGNATURE_BYTES = MLDSA44_SIGNATURE_BYTES + ED25519_SIGNATURE_BYTES;
+const COMPOSITE_SIG_PREFIX = utf8("CompositeAlgorithmSignatures2025");
+const MLDSA44_ED25519_LABEL = utf8("COMPSIG-MLDSA44-Ed25519-SHA512");
 
 export function sshString(data: Uint8Array | string): Uint8Array {
 	const bytes = typeof data === "string" ? utf8(data) : data;
@@ -206,6 +217,11 @@ export function parseAuthorizedKey(line: string): ParsedAuthorizedKey {
 			if (key.string().length !== 65) throw new Error("a P-256 public key is 65 bytes");
 			key.text(); // application
 			break;
+		case "ssh-mldsa44-ed25519":
+			if (key.string().length !== MLDSA44_ED25519_PUBLIC_KEY_BYTES) {
+				throw new Error(`an mldsa44-ed25519 public key is ${MLDSA44_ED25519_PUBLIC_KEY_BYTES} bytes`);
+			}
+			break;
 	}
 	key.end();
 	return { keyType, blob };
@@ -265,6 +281,11 @@ function p256Jwk(point: Uint8Array): Record<string, string> {
 function ed25519Jwk(raw: Uint8Array): Record<string, string> {
 	if (raw.length !== 32) throw new Error("bad ed25519 key");
 	return { kty: "OKP", crv: "Ed25519", x: b64url(raw) };
+}
+
+function mldsa44Jwk(raw: Uint8Array): Record<string, string> {
+	if (raw.length !== MLDSA44_PUBLIC_KEY_BYTES) throw new Error("bad mldsa44 key");
+	return { kty: "AKP", alg: "ML-DSA-44", pub: b64url(raw) };
 }
 
 /** Converts the SSH mpint r/s of an ECDSA signature to the fixed-width r‖s form node:crypto wants. */
@@ -366,6 +387,36 @@ export function verifySshsig(
 				// protocol.md requires UP; unlike ssh-keygen, crha does not accept a signature without it.
 				if (!(flags & 0x01)) return invalid("user presence is not asserted");
 				return { valid: true, keyType, userPresent: true, userVerified: (flags & 0x04) !== 0, hashAlg };
+			}
+			case "ssh-mldsa44-ed25519": {
+				const pk = key.string();
+				key.end();
+				signature.end();
+				if (pk.length !== MLDSA44_ED25519_PUBLIC_KEY_BYTES) return invalid("bad mldsa44-ed25519 public key");
+				if (sigBytes.length !== MLDSA44_ED25519_SIGNATURE_BYTES) return invalid("bad mldsa44-ed25519 signature");
+				const mldsaKey = createPublicKey({
+					key: mldsa44Jwk(pk.subarray(0, MLDSA44_PUBLIC_KEY_BYTES)),
+					format: "jwk",
+				});
+				const edKey = createPublicKey({
+					key: ed25519Jwk(pk.subarray(MLDSA44_PUBLIC_KEY_BYTES)),
+					format: "jwk",
+				});
+				const messageRep = concat(
+					COMPOSITE_SIG_PREFIX,
+					MLDSA44_ED25519_LABEL,
+					Uint8Array.from([0]),
+					digestOf("sha512", data),
+				);
+				const mldsaOk = verify(
+					null,
+					messageRep,
+					{ key: mldsaKey, context: MLDSA44_ED25519_LABEL },
+					sigBytes.subarray(0, MLDSA44_SIGNATURE_BYTES),
+				);
+				const edOk = verify(null, messageRep, edKey, sigBytes.subarray(MLDSA44_SIGNATURE_BYTES));
+				if (!mldsaOk || !edOk) return invalid("signature does not verify");
+				return { valid: true, keyType, userPresent: false, userVerified: false, hashAlg };
 			}
 		}
 		return invalid(`unsupported key type ${keyType}`);

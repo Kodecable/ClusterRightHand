@@ -42,7 +42,18 @@ export interface TestSshKey {
 export function createSshKey(type: SshKeyType = "ssh-ed25519"): TestSshKey {
 	let blob: Uint8Array;
 	let privateKey: KeyObject;
-	if (type === "ssh-ed25519" || type === "sk-ssh-ed25519@openssh.com") {
+	if (type === "ssh-mldsa44-ed25519") {
+		const mldsa = generateKeyPairSync("ml-dsa-44");
+		const ed = generateKeyPairSync("ed25519");
+		privateKey = ed.privateKey;
+		const mldsaPubRaw = Uint8Array.from(
+			Buffer.from((mldsa.publicKey.export({ format: "jwk" }) as { pub: string }).pub, "base64url"),
+		);
+		const edPubRaw = Uint8Array.from(
+			Buffer.from((ed.publicKey.export({ format: "jwk" }) as { x: string }).x, "base64url"),
+		);
+		blob = concat(sshString(type), sshString(concat(mldsaPubRaw, edPubRaw)));
+	} else if (type === "ssh-ed25519" || type === "sk-ssh-ed25519@openssh.com") {
 		const pair = generateKeyPairSync("ed25519");
 		privateKey = pair.privateKey;
 		const raw = Uint8Array.from(Buffer.from(pair.publicKey.export({ format: "jwk" }).x ?? "", "base64url"));

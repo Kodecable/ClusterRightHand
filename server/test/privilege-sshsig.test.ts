@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,10 +7,12 @@ import { AUTH_NAMESPACE } from "@crh/protocol";
 import { describe, expect, it } from "vitest";
 import {
 	authorizedKeyLine,
+	decodeSshsigText,
 	ed25519PublicBlob,
 	parseAuthorizedKey,
 	signSshsig,
 	sshFingerprint,
+	sshString,
 	verifySshsig,
 } from "../src/privilege/sshsig.ts";
 
@@ -148,6 +150,105 @@ describe("SSHSIG signer", () => {
 					stdio: ["pipe", "ignore", "ignore"],
 				}),
 			).toThrow();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("ssh-mldsa44-ed25519 SSHSIG verifier", () => {
+	const payload = utf8("composite sshsig payload");
+	const mldsa = generateKeyPairSync("ml-dsa-44");
+	const ed = generateKeyPairSync("ed25519");
+	const mldsaPubRaw = Uint8Array.from(
+		Buffer.from((mldsa.publicKey.export({ format: "jwk" }) as { pub: string }).pub, "base64url"),
+	);
+	const edPubRaw = Uint8Array.from(
+		Buffer.from((ed.publicKey.export({ format: "jwk" }) as { x: string }).x, "base64url"),
+	);
+	const compositePub = Uint8Array.from(Buffer.concat([mldsaPubRaw, edPubRaw]));
+	const publicKeyBlob = Uint8Array.from(Buffer.concat([sshString("ssh-mldsa44-ed25519"), sshString(compositePub)]));
+	const line = authorizedKeyLine("ssh-mldsa44-ed25519", publicKeyBlob, "mldsa-user");
+
+	const buildCompositeSshsig = (opts: { flipMldsa?: boolean; flipEd?: boolean } = {}): Uint8Array => {
+		const digest = createHash("sha512").update(payload).digest();
+		const signedData = Buffer.concat([
+			Buffer.from("SSHSIG", "utf8"),
+			sshString(AUTH_NAMESPACE),
+			sshString(new Uint8Array(0)),
+			sshString("sha512"),
+			sshString(digest),
+		]);
+		const label = Buffer.from("COMPSIG-MLDSA44-Ed25519-SHA512", "utf8");
+		const mPrime = Buffer.concat([
+			Buffer.from("CompositeAlgorithmSignatures2025", "utf8"),
+			label,
+			Buffer.from([0]),
+			createHash("sha512").update(signedData).digest(),
+		]);
+		const mldsaSig = Uint8Array.from(sign(null, mPrime, { key: mldsa.privateKey, context: label }));
+		const edSig = Uint8Array.from(sign(null, mPrime, ed.privateKey));
+		if (opts.flipMldsa) mldsaSig[0] = (mldsaSig[0] ?? 0) ^ 0xff;
+		if (opts.flipEd) edSig[0] = (edSig[0] ?? 0) ^ 0xff;
+		const inner = Buffer.concat([sshString("ssh-mldsa44-ed25519"), sshString(Buffer.concat([mldsaSig, edSig]))]);
+		return Uint8Array.from(
+			Buffer.concat([
+				Buffer.from("SSHSIG", "utf8"),
+				Buffer.from([0, 0, 0, 1]),
+				sshString(publicKeyBlob),
+				sshString(AUTH_NAMESPACE),
+				sshString(new Uint8Array(0)),
+				sshString("sha512"),
+				sshString(inner),
+			]),
+		);
+	};
+
+	it("parses authorized_keys line and verifies a valid composite SSHSIG", () => {
+		expect(parseAuthorizedKey(line).keyType).toBe("ssh-mldsa44-ed25519");
+		const blob = buildCompositeSshsig();
+		expect(verifySshsig(line, payload, blob)).toEqual({
+			valid: true,
+			keyType: "ssh-mldsa44-ed25519",
+			userPresent: false,
+			userVerified: false,
+			hashAlg: "sha512",
+		});
+	});
+
+	it("rejects if either ML-DSA-44 or Ed25519 signature component is invalid", () => {
+		expect(verifySshsig(line, payload, buildCompositeSshsig({ flipMldsa: true }))).toEqual({
+			valid: false,
+			reason: "signature does not verify",
+		});
+		expect(verifySshsig(line, payload, buildCompositeSshsig({ flipEd: true }))).toEqual({
+			valid: false,
+			reason: "signature does not verify",
+		});
+		expect(verifySshsig(line, utf8("other"), buildCompositeSshsig())).toEqual({
+			valid: false,
+			reason: "signature does not verify",
+		});
+	});
+
+	it.skipIf(!sshKeygen)("verifies an ssh-keygen -t mldsa44-ed25519 signature", () => {
+		const dir = mkdtempSync(join(tmpdir(), "crh-sshsig-mldsa-"));
+		try {
+			const keyPath = join(dir, "id_mldsa44_ed25519");
+			const gen = spawnSync("ssh-keygen", ["-t", "mldsa44-ed25519", "-N", "", "-f", keyPath, "-q"]);
+			if (gen.status !== 0) return; // Older OpenSSH without mldsa44-ed25519 support.
+			const pubLine = readFileSync(`${keyPath}.pub`, "utf8").trim();
+			const sigArmored = execFileSync("ssh-keygen", ["-Y", "sign", "-f", keyPath, "-n", AUTH_NAMESPACE], {
+				input: Buffer.from(payload),
+			}).toString("utf8");
+			const blob = decodeSshsigText(sigArmored);
+			expect(verifySshsig(pubLine, payload, blob)).toEqual({
+				valid: true,
+				keyType: "ssh-mldsa44-ed25519",
+				userPresent: false,
+				userVerified: false,
+				hashAlg: "sha512",
+			});
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
