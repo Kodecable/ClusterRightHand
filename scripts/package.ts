@@ -18,7 +18,7 @@ const stageDir = join(distDir, "stage");
 const releaseDir = join(distDir, "release");
 
 /** The Node.js release shipped in the crhs-<v>-linux-<arch> archives. */
-const NODE_VERSION = "26.13.0";
+const NODE_VERSION = "26.13.1";
 const NODE_MAJOR = NODE_VERSION.split(".")[0];
 /** re2's prebuilt artifacts and the module ABI are those of NODE_VERSION's major. */
 const NODE_ABI = process.versions.modules;
