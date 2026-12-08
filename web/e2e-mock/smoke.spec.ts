@@ -211,7 +211,13 @@ test.describe("on a narrow touch screen", () => {
 		await expect(menu).toBeVisible();
 		// The open animation scales the popup; once it ends, the box must not move again.
 		await menu.evaluate(async (element) => {
-			await Promise.all(element.getAnimations().map((animation) => animation.finished));
+			for (
+				let running = element.getAnimations().filter((a) => a.playState === "running");
+				running.length > 0;
+				running = element.getAnimations().filter((a) => a.playState === "running")
+			) {
+				await Promise.allSettled(running.map((animation) => animation.finished));
+			}
 		});
 		const first = await expectInsideViewport(menu);
 		await page.waitForTimeout(300);
@@ -222,7 +228,13 @@ test.describe("on a narrow touch screen", () => {
 		const submenu = page.locator('[data-slot="dropdown-menu-sub-content"]:visible');
 		await expect(submenu).toBeVisible();
 		await submenu.evaluate(async (element) => {
-			await Promise.all(element.getAnimations().map((animation) => animation.finished));
+			for (
+				let running = element.getAnimations().filter((a) => a.playState === "running");
+				running.length > 0;
+				running = element.getAnimations().filter((a) => a.playState === "running")
+			) {
+				await Promise.allSettled(running.map((animation) => animation.finished));
+			}
 		});
 		await expectInsideViewport(submenu);
 

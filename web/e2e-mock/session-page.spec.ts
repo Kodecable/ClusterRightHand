@@ -329,7 +329,13 @@ test("while a message is sending the composer box keeps one background", async (
 	// The textarea is only the top of the bordered box: its own disabled fill would grey just that part. The
 	// fill fades in (transition-colors), so read it once the transitions have finished.
 	const background = await input.evaluate(async (element) => {
-		await Promise.all(element.getAnimations().map((animation) => animation.finished));
+		for (
+			let running = element.getAnimations().filter((a) => a.playState === "running");
+			running.length > 0;
+			running = element.getAnimations().filter((a) => a.playState === "running")
+		) {
+			await Promise.allSettled(running.map((animation) => animation.finished));
+		}
 		return getComputedStyle(element).backgroundColor;
 	});
 	expect(background).toMatch(/^rgba\(0, 0, 0, 0\)$|\/ 0\)$/);
