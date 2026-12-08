@@ -19,6 +19,7 @@ import (
 var (
 	packageManagers = []string{"apt", "dnf", "yum", "zypper", "pacman", "apk", "emerge", "xbps-install", "nix"}
 	privilegeTools  = []string{"sudo", "doas", "run0"}
+	commonTools     = []string{"python3", "node", "rg", "jq", "curl"}
 )
 
 // Collect gathers facts about the local system. NotesPath and ClockOffsetMs are left for the
@@ -56,7 +57,7 @@ func platform(goos, goarch string, osr map[string]string) string {
 }
 
 // hints are the sentences a model needs before it runs anything: the init system and PID 1, the
-// package managers and privilege tools on PATH (and their absence), and the kernel.
+// package managers, privilege tools and common tools on PATH, and the kernel.
 func hints(root string, lookPath func(string) (string, error)) []string {
 	var out []string
 	switch {
@@ -79,6 +80,10 @@ func hints(root string, lookPath func(string) (string, error)) []string {
 	}
 	if len(tools) == 0 {
 		out = append(out, "No sudo, doas or run0 found.")
+	}
+	// Keep these tools on one line so all detected programs fit within MaxHintLines.
+	if tools := found(lookPath, commonTools); len(tools) > 0 {
+		out = append(out, "Found "+strings.Join(tools, ", ")+".")
 	}
 	var u unix.Utsname
 	if unix.Uname(&u) == nil {

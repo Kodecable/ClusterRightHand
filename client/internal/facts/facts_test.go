@@ -92,8 +92,17 @@ func TestHints(t *testing.T) {
 			lookFor("apt", "sudo"),
 			[]string{"Found systemd.", "PID 1 is systemd.", "Found apt.", "Found sudo."},
 		},
-		{"openrc", map[string]string{"sbin/openrc-run": ""}, lookFor("apk", "doas"), []string{"Found OpenRC.", "Found apk.", "Found doas."}},
+		{"openrc", map[string]string{"sbin/openrc-run": ""}, lookFor("apk", "doas", "jq"), []string{"Found OpenRC.", "Found apk.", "Found doas.", "Found jq."}},
 		{"container", map[string]string{"proc/1/comm": "sh\n"}, lookFor(), []string{"PID 1 is sh.", "No sudo, doas or run0 found."}},
+		{
+			"all programs fit in the reported hints",
+			map[string]string{"run/systemd/system/x": "", "proc/1/comm": "systemd\n"},
+			lookFor("apt", "dnf", "yum", "zypper", "pacman", "apk", "emerge", "xbps-install", "nix",
+				"sudo", "doas", "run0", "python3", "node", "rg", "jq", "curl"),
+			[]string{"Found systemd.", "PID 1 is systemd.", "Found apt.", "Found dnf.", "Found yum.",
+				"Found zypper.", "Found pacman.", "Found apk.", "Found emerge.", "Found xbps-install.",
+				"Found nix.", "Found sudo.", "Found doas.", "Found run0.", "Found python3, node, rg, jq, curl."},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,7 +110,7 @@ func TestHints(t *testing.T) {
 			for p, c := range tc.files {
 				write(t, root, p, c)
 			}
-			got := hints(root, tc.look)
+			got := strings.Split(text(collect(root, tc.look, "linux", "amd64").Hints), "\n")
 			// The kernel line comes last and depends on the machine running the test.
 			if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "Kernel ") {
 				t.Fatalf("no kernel line: %q", got)

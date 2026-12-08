@@ -235,9 +235,9 @@ crhs or the WebUI may parse them or branch on them.
   `PRETTY_NAME` of `os-release` (else `NAME VERSION_ID`, else `ID`), such as `linux, amd64, Ubuntu
   24.04.4 LTS`. crhs keeps at most 256 bytes of it.
 - `hints` are short sentences a model needs before it runs anything, one per line: the init system and
-  PID 1, the package managers and privilege tools on `PATH` (and their absence), the kernel. At most 16
-  lines and 1 KiB, in whole lines; crha truncates and crhs truncates again, since the report is the
-  node's.
+  PID 1, package managers and privilege tools on `PATH`, and the kernel. The common tools `python3`,
+  `node`, `rg`, `jq`, and `curl` found on `PATH` are listed together on one line. At most 16 lines and
+  1 KiB, in whole lines; crha truncates and crhs truncates again, since the report is the node's.
 
 Separate fields such as an OS id, a version and a package manager list were dropped: a field invites
 code to rely on a detection that is only a guess (a package manager on `PATH` is not necessarily the
