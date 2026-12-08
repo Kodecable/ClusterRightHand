@@ -63,7 +63,9 @@ async function runningCalls(host: RuntimeHost, conversation: Conversation): Prom
 	try {
 		const live = await host.harness().snapshot(LiveDoc, conversation.id, host.context);
 		const calls = [
-			...(live?.tools ?? []).filter((slot) => slot.status !== "done").map((slot) => `${slot.name} (${slot.callId}, ${slot.status})`),
+			...(live?.tools ?? [])
+				.filter((slot) => slot.status !== "done")
+				.map((slot) => `${slot.name} (${slot.callId}, ${slot.status})`),
 			...(live?.nestedTools ?? [])
 				.filter((slot) => slot.status !== "done")
 				.map((slot) => `${slot.name} (${slot.callId}, nested, ${slot.status})`),

@@ -21,7 +21,13 @@ describe("abortWithDeadline", () => {
 	it("resolves without a late wait when the conversation goes idle in time", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const host = fakeHost(undefined);
-		expect(await abortWithDeadline(host, "s1", fakeConversation(async () => {}))).toEqual({});
+		expect(
+			await abortWithDeadline(
+				host,
+				"s1",
+				fakeConversation(async () => {}),
+			),
+		).toEqual({});
 		expect(warn).not.toHaveBeenCalled();
 	});
 
@@ -39,7 +45,11 @@ describe("abortWithDeadline", () => {
 			],
 		});
 		const startedAt = Date.now();
-		const { late } = await abortWithDeadline(host, "s1", fakeConversation(() => stuck));
+		const { late } = await abortWithDeadline(
+			host,
+			"s1",
+			fakeConversation(() => stuck),
+		);
 		expect(Date.now() - startedAt).toBeLessThan(2_000);
 		expect(late).toBeInstanceOf(Promise);
 		expect(warn).toHaveBeenCalledTimes(1);

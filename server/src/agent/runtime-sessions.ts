@@ -21,8 +21,8 @@ import { exhaustedLevel, setQuota } from "./quota.ts";
 import type { RuntimeHost, SessionInfo, SessionView } from "./runtime-core.ts";
 import { conversationOf, loadConversation } from "./runtime-core.ts";
 import { assertForkableReply } from "./runtime-history.ts";
-import { endSessionWork, refreshState } from "./runtime-state.ts";
 import { abortWithDeadline } from "./runtime-host/stop-deadline.ts";
+import { endSessionWork, refreshState } from "./runtime-state.ts";
 import { submit } from "./runtime-submissions.ts";
 import { markSessionsIdle, setSessionState } from "./session-state.ts";
 

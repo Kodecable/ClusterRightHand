@@ -441,7 +441,10 @@ describe("terminal tools", () => {
 		await connectData(terminal.id);
 		const controller = new AbortController();
 		const startedAt = Date.now();
-		const watching = ptyWatch({ ...ctx, signal: controller.signal }, { id: terminal.id, timeout: 30, keywords: ["never"] });
+		const watching = ptyWatch(
+			{ ...ctx, signal: controller.signal },
+			{ id: terminal.id, timeout: 30, keywords: ["never"] },
+		);
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		controller.abort();
 		const result = await watching;
