@@ -3859,6 +3859,10 @@ msgstr "No events"
 msgid "No extensions yet"
 msgstr "No extensions yet"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "No goal"
+msgstr "No goal"
+
 #: src/features/library/library-section.tsx
 msgid "No library exists for this account."
 msgstr "No library exists for this account."
@@ -6741,6 +6745,10 @@ msgstr "Title"
 #: src/features/settings/model-presets.tsx
 msgid "Title generation"
 msgstr "Title generation"
+
+#: src/features/sessions/background-bar.tsx
+msgid "To-dos complete"
+msgstr "To-dos complete"
 
 #: src/features/sessions/session-list.tsx
 msgid "Today"

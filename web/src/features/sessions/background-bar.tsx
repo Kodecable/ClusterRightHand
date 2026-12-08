@@ -66,7 +66,7 @@ export function BackgroundBar({
 				<TodoSide todos={todos} isMobile={isMobile} />
 			) : showGoal ? (
 				<span
-					className="inline-flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground"
+					className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground"
 					data-testid="todo-bar"
 					data-empty="true"
 				>
@@ -247,21 +247,26 @@ function TodoSide({ todos, isMobile }: { todos: readonly TodoItem[]; isMobile: b
 	const inProgress = todos.filter((todo) => todo.status === "in_progress");
 	const current = inProgress[0]?.content;
 	const extra = Math.max(0, inProgress.length - 1);
-	const base = current === undefined ? t`${done}/${todos.length}` : t`${done}/${todos.length} · ${current}`;
+	const base =
+		done === todos.length
+			? t`To-dos complete`
+			: current === undefined
+				? t`${done}/${todos.length}`
+				: t`${done}/${todos.length} · ${current}`;
 
 	const trigger = (onClick?: () => void) => (
 		<Button
 			type="button"
 			variant="ghost"
 			size="xs"
-			className="min-w-0 flex-1 justify-start gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
+			className="min-w-0 flex-1 justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
 			data-testid="todo-bar"
 			aria-label={t`Todo list`}
 			aria-expanded={open}
 			onClick={onClick}
 		>
 			<ListTodoIcon className="size-3.5 shrink-0" aria-hidden="true" />
-			<span className="min-w-0 flex-1 truncate" data-testid="todo-bar-summary" title={base}>
+			<span className="min-w-0 truncate" data-testid="todo-bar-summary" title={base}>
 				{base}
 			</span>
 			{extra > 0 && (

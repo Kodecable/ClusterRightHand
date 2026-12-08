@@ -225,6 +225,10 @@ test("keeps the Todo column visible when the list is empty and goals are availab
 	const todo = await screen.findByTestId("todo-bar");
 	expect(todo).toHaveTextContent("No to-dos");
 	expect(todo).toHaveAttribute("data-empty", "true");
+	expect(todo).toHaveClass("justify-center");
+	const goal = screen.getByTestId("goal-bar");
+	expect(goal).toHaveTextContent("No goal");
+	expect(goal).toHaveClass("justify-end");
 });
 
 function ControlledGoalBar() {
@@ -291,6 +295,26 @@ describe("BackgroundBar todo side", () => {
 		expect(summary).toHaveAttribute("title", "2/5 · Roll out the new config to web-1..3");
 		expect(screen.getByTestId("todo-bar-more")).toHaveTextContent("+1");
 		expect(summary).toHaveClass("truncate");
+		expect(screen.getByTestId("todo-bar")).toHaveClass("justify-center");
+	});
+
+	test("shows To-dos complete when every item is completed", async () => {
+		mockJobs({ s1: [RUNNING_TASK] });
+		await renderWithRouter(
+			<BackgroundBar
+				sessionId="s1"
+				isOwner
+				revision={0}
+				isRoot
+				todos={[
+					{ content: "Step 1", status: "completed" },
+					{ content: "Step 2", status: "completed" },
+				]}
+			/>,
+		);
+		const summary = await screen.findByTestId("todo-bar-summary");
+		expect(summary).toHaveTextContent("To-dos complete");
+		expect(summary).toHaveAttribute("title", "To-dos complete");
 	});
 
 	test("opens every item with its status icon in the desktop popover", async () => {

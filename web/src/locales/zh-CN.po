@@ -3859,6 +3859,10 @@ msgstr "没有事件"
 msgid "No extensions yet"
 msgstr "还没有扩展"
 
+#: src/features/sessions/goal-bar.tsx
+msgid "No goal"
+msgstr "暂无目标"
+
 #: src/features/library/library-section.tsx
 msgid "No library exists for this account."
 msgstr "此账户没有资料库。"
@@ -6741,6 +6745,10 @@ msgstr "标题"
 #: src/features/settings/model-presets.tsx
 msgid "Title generation"
 msgstr "标题生成"
+
+#: src/features/sessions/background-bar.tsx
+msgid "To-dos complete"
+msgstr "待办已完成"
 
 #: src/features/sessions/session-list.tsx
 msgid "Today"
