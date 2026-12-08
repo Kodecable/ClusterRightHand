@@ -1273,6 +1273,10 @@ msgstr "修改后仅影响此资料库。"
 msgid "Channels"
 msgstr "渠道"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Characters before checking"
+msgstr "开始检测的最少字符数"
+
 #: src/features/sessions/share-dialog.tsx
 #: src/features/settings/user-settings-dialog.tsx
 msgid "Chat"
@@ -1286,6 +1290,14 @@ msgstr "聊天附件"
 #: src/features/settings/provider-dialog.tsx
 msgid "Chat Completions"
 msgstr "Chat Completions"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Check model reasoning"
+msgstr "检测思考"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Check response text"
+msgstr "检测正文"
 
 #: src/features/schedules/schedule-form.tsx
 msgid "Check the highlighted fields."
@@ -1939,6 +1951,7 @@ msgstr "默认提示词与协议说明"
 #. placeholder {0}: defaults.pty.enabled ? t`on` : t`off`
 #. placeholder {0}: defaults.pty.maxPerNode
 #: src/features/system-settings/metrics-section.tsx
+#: src/features/system-settings/repetition-detection-section.tsx
 #: src/features/system-settings/terminals-section.tsx
 msgid "Default: {0}."
 msgstr "默认：{0}。"
@@ -2315,6 +2328,10 @@ msgstr "留空：使用服务器自己的描述（首次列出工具后获取）
 msgid "Enable"
 msgstr "启用"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Enable repetition detection"
+msgstr "启用复读退化检测"
+
 #: src/features/system-settings/terminals-section.tsx
 msgid "Enable terminals"
 msgstr "启用终端"
@@ -2405,6 +2422,10 @@ msgstr "请输入有效路径，且结尾不能包含 /。"
 #: src/features/system-settings/library-section.tsx
 msgid "Enter a whole number between 0 and {MAX_LIMIT}."
 msgstr "请输入 0 到 {MAX_LIMIT} 之间的整数。"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Enter a whole number of {min} or more."
+msgstr "请输入不小于 {min} 的整数。"
 
 #: src/features/system-settings/jobs-section.tsx
 #: src/features/system-settings/sign-in-section.tsx
@@ -2904,6 +2925,10 @@ msgstr "如何签名"
 msgid "Id"
 msgstr "ID"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Identical repeats required"
+msgstr "连续重复阈值"
+
 #: src/features/settings/extension-dialog.tsx
 msgid "Identity headers"
 msgstr "身份请求头"
@@ -3396,6 +3421,14 @@ msgstr "最大输出 token 数"
 msgid "Max TTL"
 msgstr "最大 TTL"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Maximum period in characters"
+msgstr "最大周期字符数"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Maximum period must be at least the minimum period."
+msgstr "最大周期必须大于或等于最小周期。"
+
 #: src/features/settings/extensions.tsx
 msgid "MCP"
 msgstr "MCP"
@@ -3474,6 +3507,10 @@ msgstr "指标"
 #: src/features/nodes/node-warnings.tsx
 msgid "Metrics collection failing"
 msgstr "指标采集失败"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Minimum period in characters"
+msgstr "最小周期字符数"
 
 #: src/components/task-result.tsx
 msgid "Mode"
@@ -5037,6 +5074,10 @@ msgstr "重复新密码"
 msgid "Repeat the new password."
 msgstr "请再次输入新密码。"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Repetition detection"
+msgstr "复读退化检测"
+
 #. placeholder {0}: node.name
 #: src/features/nodes/reenroll-node-dialog.tsx
 msgid "Replace the identity key of {0}. The node keeps its id, name, node groups and access grants. It must be approved again before it runs tasks."
@@ -5973,6 +6014,10 @@ msgstr "步骤"
 #: src/features/sessions/quota-panel.tsx
 msgid "Stop"
 msgstr "停止"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Stop a model response when its output repeats and retry using the session's usual retry policy."
+msgstr "检测到模型输出反复重复时，结束本次推理并按会话的常规重试策略处理。"
 
 #: src/features/sessions/background-bar.tsx
 msgid "Stop background job"

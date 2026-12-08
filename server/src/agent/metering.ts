@@ -1,3 +1,4 @@
+import type { SystemSettingsRepetitionDetection } from "@crh/api";
 import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
@@ -6,6 +7,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { TimingSink } from "./latency.ts";
+import { RepetitionDetector } from "./repetition.ts";
 
 /** Reports a metered `completeSimple` call so the runtime can charge it to the owning session. */
 export type CompleteMeter = (
@@ -66,25 +68,35 @@ function withFailureMessage(message: AssistantMessage, failure: NetworkFailure):
 }
 
 /**
- * Forwards a provider stream while observing it. The consumer drives the returned stream exactly as it drove
- * the original: the same events in the same order, the same `result()` (including a source that ended through
- * `end(result)` without a terminal event), and the same abort signal, which reached the original call untouched.
+ * Forwards a provider stream while observing it. A repetition hit ends this attempt with a recoverable error.
  * The source has already timed its final message (`AssistantMessageEventStream` stamps `durationMs` there), and
  * creating the forwarding stream after the request means it can never overwrite that: its own `#time` skips a
  * message that already has a duration or predates the stream.
  */
 function tapStream(
 	source: AssistantMessageEventStream,
-	providerSessionId: string,
-	timing: TimingSink,
+	timing: { sink: TimingSink; providerSessionId: string } | undefined,
 	failure: NetworkFailure,
+	guard: { detector: RepetitionDetector; controller: AbortController; signal: AbortSignal } | undefined,
 ): AssistantMessageEventStream {
 	const forwarded = createAssistantMessageEventStream();
 	void (async () => {
 		let terminal = false;
 		try {
 			for await (const event of source) {
-				observe(event, providerSessionId, timing);
+				if (guard !== undefined && !guard.signal.aborted) {
+					const error = guard.detector.failure(event);
+					if (error !== undefined) {
+						if (timing) {
+							observe(event, timing.providerSessionId, timing.sink);
+							timing.sink.finish(timing.providerSessionId);
+						}
+						guard.controller.abort();
+						forwarded.push({ type: "error", reason: "error", error });
+						return;
+					}
+				}
+				if (timing) observe(event, timing.providerSessionId, timing.sink);
 				forwarded.push(event.type === "error" ? { ...event, error: withFailureMessage(event.error, failure) } : event);
 				if (event.type === "done" || event.type === "error") terminal = true;
 			}
@@ -230,6 +242,7 @@ export function meteredModels(
 	onComplete: CompleteMeter,
 	timing: () => TimingSink | undefined,
 	compactionSessionId?: (providerSessionId: string) => string,
+	repetitionDetection?: () => SystemSettingsRepetitionDetection | undefined,
 ): Models {
 	return new Proxy(models, {
 		get(target, property) {
@@ -253,24 +266,30 @@ export function meteredModels(
 			if (property === "streamSimple" || property === "stream") {
 				return (...args: unknown[]) => {
 					const failure: NetworkFailure = { error: undefined };
-					const callArgs = [
-						args[0],
-						args[1],
-						withNetworkFetch(args[0] as { api: string }, args[2] as FetchOptions | undefined, failure),
-					];
-					const providerSessionId = (callArgs[2] as { sessionId?: string } | undefined)?.sessionId;
+					let options = withNetworkFetch(args[0] as { api: string }, args[2] as FetchOptions | undefined, failure);
+					const providerSessionId = (options as { sessionId?: string } | undefined)?.sessionId;
 					const sink = timing();
-					if (!sink || !providerSessionId) return value.apply(target, callArgs);
-					sink.begin(providerSessionId);
+					const observed = sink && providerSessionId ? { sink, providerSessionId } : undefined;
+					const settings = repetitionDetection?.();
+					let guard: Parameters<typeof tapStream>[3];
+					if (settings?.enabled && (settings.checkReasoning || settings.checkText)) {
+						const controller = new AbortController();
+						const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+						guard = { detector: new RepetitionDetector(settings), controller, signal };
+						options = { ...options, signal };
+					}
+					const callArgs = [args[0], args[1], options];
+					if (!observed && !guard) return value.apply(target, callArgs);
+					observed?.sink.begin(observed.providerSessionId);
 					let stream: AssistantMessageEventStream;
 					try {
 						stream = value.apply(target, callArgs) as AssistantMessageEventStream;
 					} catch (error) {
 						// No stream exists to end; the failure signal must not outlive the call.
-						sink.clear(providerSessionId);
+						observed?.sink.clear(observed.providerSessionId);
 						throw error;
 					}
-					return tapStream(stream, providerSessionId, sink, failure);
+					return tapStream(stream, observed, failure, guard);
 				};
 			}
 			return value.bind(target);

@@ -159,8 +159,9 @@ export class ModelConfig {
 		onComplete: CompleteMeter,
 		timing: () => TimingSink | undefined,
 		compactionSessionId?: (providerSessionId: string) => string,
+		repetitionDetection?: Parameters<typeof meteredModels>[4],
 	): Models {
-		return meteredModels(this.#models, onComplete, timing, compactionSessionId);
+		return meteredModels(this.#models, onComplete, timing, compactionSessionId, repetitionDetection);
 	}
 
 	/**

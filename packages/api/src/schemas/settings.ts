@@ -106,6 +106,19 @@ export const SystemSettingsMetricsSchema = z
 	})
 	.meta({ id: "SystemSettingsMetrics" });
 
+/** Fixed-period repetition detection for session generation. */
+export const SystemSettingsRepetitionDetectionSchema = z
+	.object({
+		enabled: z.boolean(),
+		checkReasoning: z.boolean(),
+		checkText: z.boolean(),
+		minChars: z.number().int().min(1).max(65536),
+		minPeriod: z.number().int().min(1).max(1024),
+		maxPeriod: z.number().int().min(1).max(1024),
+		repeats: z.number().int().min(2).max(16),
+	})
+	.meta({ id: "SystemSettingsRepetitionDetection" });
+
 /** The settings administrators edit in System settings. */
 export const SystemSettingsSchema = z
 	.object({
@@ -129,6 +142,7 @@ export const SystemSettingsSchema = z
 		jobs: SystemSettingsJobsSchema,
 		pty: SystemSettingsPtySchema,
 		metrics: SystemSettingsMetricsSchema,
+		repetitionDetection: SystemSettingsRepetitionDetectionSchema,
 	})
 	.meta({ id: "SystemSettings" });
 
@@ -178,6 +192,7 @@ export const SystemSettingsPatchSchema = z.object({
 	skills: SystemSettingsSkillsSchema.partial().optional(),
 	jobs: SystemSettingsJobsSchema.partial().optional(),
 	pty: SystemSettingsPtySchema.partial().optional(),
+	repetitionDetection: SystemSettingsRepetitionDetectionSchema.partial().optional(),
 	metrics: z
 		.object({
 			enabled: z.boolean().optional(),

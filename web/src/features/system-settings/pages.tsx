@@ -10,6 +10,7 @@ import { JobsSection } from "./jobs-section";
 import { LibraryDefaultsSection } from "./library-section";
 import { MetricsSection } from "./metrics-section";
 import { PasskeysSection } from "./passkeys-section";
+import { RepetitionDetectionSection } from "./repetition-detection-section";
 import { RetentionSection } from "./retention-section";
 import { SignInSection } from "./sign-in-section";
 import { SigningKeysSection } from "./signing-keys-section";
@@ -56,6 +57,7 @@ export function SystemSettingsPage() {
 			<DirectoryCopySkillsSection settings={settings.data.settings} />
 			<TerminalsSection settings={settings.data.settings} defaults={settings.data.defaults} />
 			<JobsSection settings={settings.data.settings} defaults={settings.data.defaults} />
+			<RepetitionDetectionSection settings={settings.data.settings} defaults={settings.data.defaults} />
 			<MetricsSection settings={settings.data.settings} defaults={settings.data.defaults} />
 			<SigningKeysSection />
 		</Page>

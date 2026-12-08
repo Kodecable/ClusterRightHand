@@ -22,6 +22,15 @@ function settings(overrides: Partial<SystemSettings["metrics"]> = {}): SystemSet
 		directoryCopy: { files: 256, bytes: 268435456 },
 		skills: { maxPerUser: 64 },
 		jobs: { maxConsecutiveWakes: 10, maxRunning: 32 },
+		repetitionDetection: {
+			enabled: false,
+			checkReasoning: true,
+			checkText: false,
+			minChars: 512,
+			minPeriod: 8,
+			maxPeriod: 256,
+			repeats: 4,
+		},
 		pty: {
 			enabled: true,
 			maxPerNode: 8,

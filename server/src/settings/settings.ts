@@ -4,8 +4,10 @@ import type {
 	SystemSettingsLibrary,
 	SystemSettingsMetrics,
 	SystemSettingsPty,
+	SystemSettingsRepetitionDetection,
 	SystemSettingsRetention,
 } from "@crh/api";
+import { SystemSettingsRepetitionDetectionSchema } from "@crh/api/schemas";
 import { configureHashGate } from "../auth/hash-gate.ts";
 import type { AuthConfig, RetentionConfig, WebauthnConfig } from "../config.ts";
 import {
@@ -55,6 +57,7 @@ export interface RuntimeSettings {
 	skills: { maxPerUser: number };
 	/** The job limits of a session (doc/design/jobs.md "Completion notices" and "Lifecycle and retention"). */
 	jobs: { maxConsecutiveWakes: number; maxRunning: number };
+	repetitionDetection: SystemSettingsRepetitionDetection;
 	/** The resolved terminal subsystem settings (doc/design/pty.md "Settings and limits"). */
 	pty: {
 		enabled: boolean;
@@ -102,6 +105,13 @@ export const SETTING_KEYS = [
 	"skills.max_per_user",
 	"jobs.max_consecutive_wakes",
 	"jobs.max_running",
+	"repetition_detection.enabled",
+	"repetition_detection.check_reasoning",
+	"repetition_detection.check_text",
+	"repetition_detection.min_chars",
+	"repetition_detection.min_period",
+	"repetition_detection.max_period",
+	"repetition_detection.repeats",
 	"pty.enabled",
 	"pty.max_per_node",
 	"pty.max_total",
@@ -190,6 +200,15 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
 	directoryCopy: { files: DEFAULT_DIRECTORY_COPY_FILES, bytes: DEFAULT_DIRECTORY_COPY_BYTES },
 	skills: { maxPerUser: DEFAULT_SKILLS_PER_USER },
 	jobs: { maxConsecutiveWakes: DEFAULT_MAX_CONSECUTIVE_WAKES, maxRunning: DEFAULT_JOBS_MAX_RUNNING },
+	repetitionDetection: {
+		enabled: false,
+		checkReasoning: true,
+		checkText: false,
+		minChars: 512,
+		minPeriod: 8,
+		maxPeriod: 256,
+		repeats: 4,
+	},
 	pty: { ...DEFAULT_SYSTEM_SETTINGS_PTY },
 	metrics: { ...DEFAULT_SYSTEM_SETTINGS_METRICS, retention: { ...DEFAULT_SYSTEM_SETTINGS_METRICS.retention } },
 };
@@ -231,6 +250,7 @@ function defaultsByKey(): Record<SettingKey, unknown> {
 		"skills.max_per_user": DEFAULT_SYSTEM_SETTINGS.skills.maxPerUser,
 		"jobs.max_consecutive_wakes": DEFAULT_SYSTEM_SETTINGS.jobs.maxConsecutiveWakes,
 		"jobs.max_running": DEFAULT_SYSTEM_SETTINGS.jobs.maxRunning,
+		...flattenRepetitionDetection(DEFAULT_SYSTEM_SETTINGS.repetitionDetection),
 		"pty.enabled": DEFAULT_SYSTEM_SETTINGS.pty.enabled,
 		"pty.max_per_node": DEFAULT_SYSTEM_SETTINGS.pty.maxPerNode,
 		"pty.max_total": DEFAULT_SYSTEM_SETTINGS.pty.maxTotal,
@@ -277,6 +297,7 @@ function flatten(settings: SystemSettings): Record<SettingKey, unknown> {
 		"skills.max_per_user": settings.skills.maxPerUser,
 		"jobs.max_consecutive_wakes": settings.jobs.maxConsecutiveWakes,
 		"jobs.max_running": settings.jobs.maxRunning,
+		...flattenRepetitionDetection(settings.repetitionDetection),
 		"pty.enabled": settings.pty.enabled,
 		"pty.max_per_node": settings.pty.maxPerNode,
 		"pty.max_total": settings.pty.maxTotal,
@@ -292,6 +313,28 @@ function flatten(settings: SystemSettings): Record<SettingKey, unknown> {
 		"metrics.retention.l4": settings.metrics.retention.l4,
 	};
 }
+
+function flattenRepetitionDetection(settings: SystemSettingsRepetitionDetection) {
+	return {
+		"repetition_detection.enabled": settings.enabled,
+		"repetition_detection.check_reasoning": settings.checkReasoning,
+		"repetition_detection.check_text": settings.checkText,
+		"repetition_detection.min_chars": settings.minChars,
+		"repetition_detection.min_period": settings.minPeriod,
+		"repetition_detection.max_period": settings.maxPeriod,
+		"repetition_detection.repeats": settings.repeats,
+	};
+}
+
+const repetitionDetectionFields = [
+	["enabled", "repetition_detection.enabled"],
+	["checkReasoning", "repetition_detection.check_reasoning"],
+	["checkText", "repetition_detection.check_text"],
+	["minChars", "repetition_detection.min_chars"],
+	["minPeriod", "repetition_detection.min_period"],
+	["maxPeriod", "repetition_detection.max_period"],
+	["repeats", "repetition_detection.repeats"],
+] as const;
 
 function unflatten(values: Record<SettingKey, unknown>): SystemSettings {
 	const retention: SystemSettingsRetention = {
@@ -361,6 +404,15 @@ function unflatten(values: Record<SettingKey, unknown>): SystemSettings {
 				l3: values["metrics.retention.l3"] as string,
 				l4: values["metrics.retention.l4"] as string,
 			},
+		},
+		repetitionDetection: {
+			enabled: values["repetition_detection.enabled"] as boolean,
+			checkReasoning: values["repetition_detection.check_reasoning"] as boolean,
+			checkText: values["repetition_detection.check_text"] as boolean,
+			minChars: values["repetition_detection.min_chars"] as number,
+			minPeriod: values["repetition_detection.min_period"] as number,
+			maxPeriod: values["repetition_detection.max_period"] as number,
+			repeats: values["repetition_detection.repeats"] as number,
 		},
 	};
 }
@@ -454,6 +506,19 @@ export function parseSettingValue(key: SettingKey, value: unknown): unknown {
 			return parseMetricRetentionSetting(value, 3);
 		case "metrics.retention.l4":
 			return parseMetricRetentionSetting(value, 4);
+		case "repetition_detection.enabled":
+		case "repetition_detection.check_reasoning":
+		case "repetition_detection.check_text":
+		case "repetition_detection.min_chars":
+		case "repetition_detection.min_period":
+		case "repetition_detection.max_period":
+		case "repetition_detection.repeats": {
+			const entry = repetitionDetectionFields.find(([, setting]) => setting === key);
+			if (entry === undefined) throw new Error(`unknown setting ${key}`);
+			const parsed = SystemSettingsRepetitionDetectionSchema.shape[entry[0]].safeParse(value);
+			if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? `invalid value for ${key}`);
+			return parsed.data;
+		}
 	}
 }
 
@@ -566,6 +631,7 @@ export function parseSettingsPatch(body: unknown): SettingValues {
 				"jobs",
 				"pty",
 				"metrics",
+				"repetitionDetection",
 			].includes(key)
 		) {
 			fields[key] = `unknown setting ${key}`;
@@ -798,6 +864,7 @@ export function parseSettingsPatch(body: unknown): SettingValues {
 	}
 
 	const groups = [
+		["repetitionDetection", repetitionDetectionFields],
 		[
 			"directoryCopy",
 			[
@@ -857,6 +924,11 @@ function plainObject(value: unknown): Record<string, unknown> | undefined {
 
 /** Resolves the stored/API form into the values the running server reads. Also validates the combination. */
 function resolveSettings(wire: SystemSettings): RuntimeSettings {
+	if (wire.repetitionDetection.maxPeriod < wire.repetitionDetection.minPeriod) {
+		throw new SettingsValidationError({
+			"repetitionDetection.maxPeriod": "Maximum period must be at least the minimum period",
+		});
+	}
 	return {
 		publicUrl: parsePublicUrl(wire.publicUrl),
 		clockWarnMs: parseDurationMs(wire.clockWarn, "clock_warn"),
@@ -899,6 +971,7 @@ function resolveSettings(wire: SystemSettings): RuntimeSettings {
 			scrollbackBytes: parseInteger(wire.pty.scrollbackBytes, "pty.scrollbackBytes", MIN_PTY_SCROLLBACK_BYTES),
 		},
 		metrics: resolveMetrics(wire.metrics),
+		repetitionDetection: { ...wire.repetitionDetection },
 	};
 }
 

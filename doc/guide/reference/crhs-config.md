@@ -141,6 +141,12 @@ The low-frequency settings below are **not** in `crhs.toml`. Administrators edit
 | **Terminals → Scrollback per terminal** | integer, 64 KiB..16 MiB | `1048576` | crha's ring buffer per terminal, in bytes (1 MiB). |
 | **Jobs → Completion notice wakes** | integer ≥ 0 | `10` | Most times completion notices may wake a session since its last user-authored message. Past it, notices wait for the next tool result or the next user turn. `0` disables notice wakes. |
 | **Jobs → Jobs per session** | integer ≥ 0 | `32` | Most unsettled jobs a session, or an API token over MCP, may have at once. A tool that would start another fails with `job_limit`. `0` allows no jobs. |
+| **Repetition detection → Enable repetition detection** | boolean | `false` | Cancel a repetitive session generation attempt and use the normal model retry policy. Completed tool results stay in context and the failed response is excluded. |
+| **Repetition detection → Check model reasoning** | boolean | `true` | Check streamed reasoning blocks for exact repetitions. |
+| **Repetition detection → Check response text** | boolean | `false` | Check streamed text blocks for exact repetitions. |
+| **Repetition detection → Characters before checking** | integer, 1–65536 | `512` | Number of UTF-16 code units a block must emit before its tail is checked. |
+| **Repetition detection → Minimum / maximum period in characters** | integers, 1–1024 | `8` / `256` | Range of candidate repeating unit sizes, measured in UTF-16 code units. |
+| **Repetition detection → Identical repeats required** | integer, 2–16 | `4` | Number of identical copies required at the end of a block. |
 | **Metrics → Collect host metrics** | boolean | `true` | Whether crhs samples host metrics from its nodes. Turning it off stops the samples; stored metrics stay until retention removes them. |
 | **Metrics → Sample interval** | `15`, `20`, `30` or `60` | `60` | Seconds between samples. A changed interval applies from the next tick. |
 | **Metrics → Keep 1-minute buckets** | duration, at least 10 minutes | `"24h"` | How long 1-minute buckets are kept. |

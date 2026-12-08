@@ -5,6 +5,16 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { renderWithRouter } from "@/test/render";
 import { SystemSettingsPage } from "./pages";
 
+const REPETITION_DETECTION = {
+	enabled: false,
+	checkReasoning: true,
+	checkText: false,
+	minChars: 512,
+	minPeriod: 8,
+	maxPeriod: 256,
+	repeats: 4,
+};
+
 const SETTINGS: SystemSettings = {
 	publicUrl: null,
 	clockWarn: "60s",
@@ -21,6 +31,7 @@ const SETTINGS: SystemSettings = {
 	directoryCopy: { files: 256, bytes: 268435456 },
 	skills: { maxPerUser: 64 },
 	jobs: { maxConsecutiveWakes: 3, maxRunning: 16 },
+	repetitionDetection: REPETITION_DETECTION,
 	pty: {
 		enabled: true,
 		maxPerNode: 8,
@@ -53,6 +64,7 @@ const DEFAULTS: SystemSettings = {
 	directoryCopy: { files: 256, bytes: 268435456 },
 	skills: { maxPerUser: 64 },
 	jobs: { maxConsecutiveWakes: 10, maxRunning: 32 },
+	repetitionDetection: REPETITION_DETECTION,
 	pty: {
 		enabled: true,
 		maxPerNode: 8,
@@ -102,6 +114,9 @@ function mergeSettings(settings: SystemSettings, patch: Record<string, unknown>)
 		...(patch.clockWarn !== undefined ? { clockWarn: patch.clockWarn as string } : {}),
 		...(patch.realIpHeader !== undefined ? { realIpHeader: patch.realIpHeader as string | null } : {}),
 		...(patch.jobs !== undefined ? { jobs: { ...settings.jobs, ...(patch.jobs as object) } } : {}),
+		...(patch.repetitionDetection !== undefined
+			? { repetitionDetection: { ...settings.repetitionDetection, ...(patch.repetitionDetection as object) } }
+			: {}),
 		...(patch.retention !== undefined ? { retention: { ...settings.retention, ...(patch.retention as object) } } : {}),
 		...(patch.webauthn !== undefined ? { webauthn: { ...settings.webauthn, ...(patch.webauthn as object) } } : {}),
 		...(patch.auth !== undefined ? { auth: { ...settings.auth, ...(patch.auth as object) } } : {}),
@@ -206,6 +221,7 @@ describe("SystemSettingsPage", () => {
 			"Data retention",
 			"Terminals",
 			"Jobs",
+			"Repetition detection",
 			"Authorization signing keys",
 		]) {
 			expect(screen.getByRole("heading", { name })).toBeVisible();
@@ -243,6 +259,31 @@ describe("SystemSettingsPage", () => {
 		if (older === undefined) throw new Error("no older key row");
 		expect(older).toHaveTextContent("None");
 		expect(older).not.toHaveTextContent("Newest");
+	});
+
+	test("saves repetition detection separately from the other settings", async () => {
+		const { calls } = mockApi();
+		await renderPage();
+		const group = within(section("repetition-detection-section"));
+		const enabled = group.getByRole("checkbox", { name: "Enable repetition detection" });
+		expect(enabled).not.toBeChecked();
+		const user = userEvent.setup();
+		await user.click(enabled);
+		const threshold = group.getByRole("spinbutton", { name: "Characters before checking" });
+		await user.clear(threshold);
+		await user.type(threshold, "256");
+		const save = group.getByRole("button", { name: "Save" });
+		await user.click(save);
+		await waitFor(() => expect(save).toBeDisabled());
+		expect(calls.filter(({ method }) => method === "PATCH")).toEqual([
+			{
+				url: "/api/settings",
+				method: "PATCH",
+				body: {
+					repetitionDetection: { ...REPETITION_DETECTION, enabled: true, minChars: 256 },
+				},
+			},
+		]);
 	});
 
 	test("shows the Chinese section names", async () => {

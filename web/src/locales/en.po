@@ -1273,6 +1273,10 @@ msgstr "Changing them applies to this library only."
 msgid "Channels"
 msgstr "Channels"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Characters before checking"
+msgstr "Characters before checking"
+
 #: src/features/sessions/share-dialog.tsx
 #: src/features/settings/user-settings-dialog.tsx
 msgid "Chat"
@@ -1286,6 +1290,14 @@ msgstr "Chat attachments"
 #: src/features/settings/provider-dialog.tsx
 msgid "Chat Completions"
 msgstr "Chat Completions"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Check model reasoning"
+msgstr "Check model reasoning"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Check response text"
+msgstr "Check response text"
 
 #: src/features/schedules/schedule-form.tsx
 msgid "Check the highlighted fields."
@@ -1939,6 +1951,7 @@ msgstr "Default prompt and protocol"
 #. placeholder {0}: defaults.pty.enabled ? t`on` : t`off`
 #. placeholder {0}: defaults.pty.maxPerNode
 #: src/features/system-settings/metrics-section.tsx
+#: src/features/system-settings/repetition-detection-section.tsx
 #: src/features/system-settings/terminals-section.tsx
 msgid "Default: {0}."
 msgstr "Default: {0}."
@@ -2315,6 +2328,10 @@ msgstr "Empty: the server's own description, once it has been listed"
 msgid "Enable"
 msgstr "Enable"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Enable repetition detection"
+msgstr "Enable repetition detection"
+
 #: src/features/system-settings/terminals-section.tsx
 msgid "Enable terminals"
 msgstr "Enable terminals"
@@ -2405,6 +2422,10 @@ msgstr "Enter a valid path without a trailing /."
 #: src/features/system-settings/library-section.tsx
 msgid "Enter a whole number between 0 and {MAX_LIMIT}."
 msgstr "Enter a whole number between 0 and {MAX_LIMIT}."
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Enter a whole number of {min} or more."
+msgstr "Enter a whole number of {min} or more."
 
 #: src/features/system-settings/jobs-section.tsx
 #: src/features/system-settings/sign-in-section.tsx
@@ -2904,6 +2925,10 @@ msgstr "How to sign"
 msgid "Id"
 msgstr "Id"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Identical repeats required"
+msgstr "Identical repeats required"
+
 #: src/features/settings/extension-dialog.tsx
 msgid "Identity headers"
 msgstr "Identity headers"
@@ -3396,6 +3421,14 @@ msgstr "Max output tokens"
 msgid "Max TTL"
 msgstr "Max TTL"
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Maximum period in characters"
+msgstr "Maximum period in characters"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Maximum period must be at least the minimum period."
+msgstr "Maximum period must be at least the minimum period."
+
 #: src/features/settings/extensions.tsx
 msgid "MCP"
 msgstr "MCP"
@@ -3474,6 +3507,10 @@ msgstr "Metrics"
 #: src/features/nodes/node-warnings.tsx
 msgid "Metrics collection failing"
 msgstr "Metrics collection failing"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Minimum period in characters"
+msgstr "Minimum period in characters"
 
 #: src/components/task-result.tsx
 msgid "Mode"
@@ -5037,6 +5074,10 @@ msgstr "Repeat new password"
 msgid "Repeat the new password."
 msgstr "Repeat the new password."
 
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Repetition detection"
+msgstr "Repetition detection"
+
 #. placeholder {0}: node.name
 #: src/features/nodes/reenroll-node-dialog.tsx
 msgid "Replace the identity key of {0}. The node keeps its id, name, node groups and access grants. It must be approved again before it runs tasks."
@@ -5973,6 +6014,10 @@ msgstr "Steps"
 #: src/features/sessions/quota-panel.tsx
 msgid "Stop"
 msgstr "Stop"
+
+#: src/features/system-settings/repetition-detection-section.tsx
+msgid "Stop a model response when its output repeats and retry using the session's usual retry policy."
+msgstr "Stop a model response when its output repeats and retry using the session's usual retry policy."
 
 #: src/features/sessions/background-bar.tsx
 msgid "Stop background job"

@@ -4,7 +4,13 @@ import {
 	createAssistantMessageEventStream,
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+	fauxAssistantMessage,
+	fauxProvider,
+	fauxText,
+	fauxThinking,
+	fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { GenerationTimings, MAX_PENDING_TIMINGS, stepTiming } from "../src/agent/latency.ts";
@@ -18,6 +24,7 @@ import { Cluster } from "../src/cluster/cluster.ts";
 import { TaskGroups } from "../src/cluster/task-groups.ts";
 import { CallRunner } from "../src/extensions/call-runner.ts";
 import { MasterKey } from "../src/keys/master-key.ts";
+import { SettingsStore } from "../src/settings/settings.ts";
 import type { Db } from "../src/storage/db.ts";
 import { createUser } from "../src/users/service.ts";
 import { openTestDb } from "./helpers/db.ts";
@@ -34,6 +41,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let db: Db;
 let runtime: AgentRuntime;
 let owner: SessionUser;
+let settings: SettingsStore;
 const faux = fauxProvider();
 /** A provider slow enough that the first content delta and the stream end are clearly apart. */
 const slow = fauxProvider({ provider: "faux-slow", tokensPerSecond: 1_000 });
@@ -41,6 +49,7 @@ const model = (provider = faux) => ({ provider: provider.provider.id, modelId: p
 
 beforeAll(async () => {
 	db = await openTestDb("sqlite");
+	settings = await SettingsStore.load(db);
 	const audit = new Audit(db);
 	const cluster = new Cluster(db, { audit });
 	const models = new ModelConfig(db, MasterKey.generate());
@@ -52,6 +61,7 @@ beforeAll(async () => {
 		db,
 		storage: new MemoryStorage(),
 		models,
+		settings,
 		cluster,
 		taskGroups: new TaskGroups(db, cluster, { audit }),
 		audit,
@@ -63,6 +73,53 @@ beforeAll(async () => {
 afterAll(async () => {
 	await runtime.close();
 	await db.destroy();
+});
+
+it("retries a repetitive response with the earlier tool result and without the failed output", async () => {
+	const session = await runtime.createSession(owner, { model: model(), rulePreset: "yolo", title: "repetition" });
+	const repetition = "LOOP9876".repeat(512);
+	const callId = "completed-before-repetition";
+	let firstAttemptSignal: AbortSignal | undefined;
+	let abortedAtRetry: { failed: boolean | undefined; retry: boolean | undefined } | undefined;
+	let failedRequestMessages: unknown;
+	let retryMessages: unknown;
+	const startingCalls = faux.state.callCount;
+	await settings.patch(db, { repetitionDetection: { enabled: true } }, null);
+	try {
+		faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("list_nodes", {}, { id: callId })], { stopReason: "toolUse" }),
+			(context, options) => {
+				failedRequestMessages = structuredClone(context.messages);
+				firstAttemptSignal = options?.signal;
+				return fauxAssistantMessage(
+					[fauxToolCall("list_nodes", {}, { id: "from-failed-attempt" }), fauxThinking(repetition)],
+					{ stopReason: "toolUse" },
+				);
+			},
+			(context, options) => {
+				retryMessages = structuredClone(context.messages);
+				abortedAtRetry = { failed: firstAttemptSignal?.aborted, retry: options?.signal?.aborted };
+				return fauxAssistantMessage([fauxText("recovered")]);
+			},
+		]);
+		const submission = await runtime.submit(session.id, owner, "inspect the nodes", "repetition-1");
+		expect((await waitSubmission(runtime, session.id, submission)).status).toBe("done");
+		expect(faux.state.callCount - startingCalls).toBe(3);
+		expect(abortedAtRetry).toEqual({ failed: true, retry: false });
+		expect(retryMessages).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					role: "assistant",
+					content: [expect.objectContaining({ type: "toolCall", id: callId })],
+				}),
+				expect.objectContaining({ role: "toolResult", toolCallId: callId }),
+			]),
+		);
+		expect(retryMessages).toEqual(failedRequestMessages);
+		expect(JSON.stringify(retryMessages)).not.toContain("LOOP9876");
+	} finally {
+		await settings.patch(db, { repetitionDetection: { enabled: false } }, null);
+	}
 });
 
 it("counts one turn per submission and one step per assistant message", async () => {

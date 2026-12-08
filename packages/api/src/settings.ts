@@ -17,6 +17,7 @@ import type {
 	SystemSettingsMetricsSchema,
 	SystemSettingsPatchSchema,
 	SystemSettingsPtySchema,
+	SystemSettingsRepetitionDetectionSchema,
 	SystemSettingsResponseSchema,
 	SystemSettingsRetentionSchema,
 	SystemSettingsSchema,
@@ -56,6 +57,9 @@ export type SystemSettingsMetricsRetention = z.infer<typeof SystemSettingsMetric
 
 /** Host metrics collection (doc/design/metrics.md "Settings"). */
 export type SystemSettingsMetrics = z.infer<typeof SystemSettingsMetricsSchema>;
+
+/** Session generation repetition detection. */
+export type SystemSettingsRepetitionDetection = z.infer<typeof SystemSettingsRepetitionDetectionSchema>;
 
 /** The settings administrators edit in System settings. */
 export type SystemSettings = z.infer<typeof SystemSettingsSchema>;

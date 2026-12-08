@@ -84,6 +84,15 @@ describe("system settings storage", () => {
 			directoryCopy: { files: 256, bytes: 256 * 1024 * 1024 },
 			skills: { maxPerUser: 64 },
 			jobs: { maxConsecutiveWakes: 10, maxRunning: 32 },
+			repetitionDetection: {
+				enabled: false,
+				checkReasoning: true,
+				checkText: false,
+				minChars: 512,
+				minPeriod: 8,
+				maxPeriod: 256,
+				repeats: 4,
+			},
 			pty: {
 				enabled: true,
 				maxPerNode: 8,
@@ -103,6 +112,21 @@ describe("system settings storage", () => {
 					l4Ms: 365 * 24 * 60 * 60 * 1000,
 				},
 			},
+		});
+	});
+
+	it("persists repetition detection settings and rejects an inverted period range", async () => {
+		const store = await SettingsStore.load(db);
+		await store.patch(db, { repetitionDetection: { enabled: true, checkText: true, minPeriod: 16 } }, null);
+		await expect(store.patch(db, { repetitionDetection: { maxPeriod: 15 } }, null)).rejects.toMatchObject({
+			fields: { "repetitionDetection.maxPeriod": expect.any(String) },
+		});
+		const current = (await SettingsStore.load(db)).current().repetitionDetection;
+		expect(current).toEqual({
+			...DEFAULT_SYSTEM_SETTINGS.repetitionDetection,
+			enabled: true,
+			checkText: true,
+			minPeriod: 16,
 		});
 	});
 });

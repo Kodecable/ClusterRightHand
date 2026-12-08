@@ -225,6 +225,7 @@ export class AgentRuntime {
 					// compaction id, or a derived id while the mapping is unknown.
 					(providerSessionId) =>
 						ref.current?.compactionStreamId(providerSessionId) ?? streamSessionId(providerSessionId, "compaction"),
+					() => options.settings?.current().repetitionDetection,
 				),
 				registry,
 				onReport: (report) => console.error(`agent runtime: ${report.kind}:`, report),
