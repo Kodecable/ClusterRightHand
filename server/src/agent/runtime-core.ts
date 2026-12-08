@@ -153,6 +153,11 @@ export interface AgentRuntimeOptions {
 	compaction?: CompactionSettings;
 	/** How long session-list writes are coalesced before one SSE upsert; 150 ms by default. */
 	sessionList?: { coalesceMs?: number };
+	/**
+	 * How long a stop waits for an aborted conversation to go idle before it warns, naming the tool calls still
+	 * running, and goes on with the rest of the stop; 15 s by default (runtime-host/stop-deadline.ts).
+	 */
+	stopIdleDeadlineMs?: number;
 }
 
 /** What every runtime module works with; `AgentRuntime` fills it in and owns it. */

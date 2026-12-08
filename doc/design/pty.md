@@ -325,8 +325,9 @@ do not get them: an MCP client has a terminal of its own.
   log: that output is not appended to the escape-stripped log, so a reading and the log matching of
   `pty_watch` never see it. A reading is then the current screen alone, in the screen shape (text,
   cursor, size) with a short note that a full-screen program is running. `pty_watch` matches a keyword
-  on the alternate screen when it is on the screen now and was not on the screen when the watch
-  started, or when the alternate screen began during the watch. After the program leaves the alternate
+  on the alternate screen as soon as the current screen shows it, including when it is already there
+  as the watch starts: a multiplexer (tmux, screen) holds the alternate screen for the whole session,
+  and a marker's own command line is usually still on the screen. After the program leaves the alternate
   screen, both resume on the normal screen with only the text written after leaving.
 - **Rules.** `pty_open` is decided under `pty.create`, `pty_write` and `pty_resize` under `pty.io`
   ([Rules](#rules)). `pty_read`, `pty_watch` and `pty_list` need no decision.
@@ -336,7 +337,7 @@ do not get them: an MCP client has a terminal of its own.
     sequences are stripped, with a tail kept across chunks so a keyword split between two reads still
     matches. The window includes output a reading dropped: a reading keeps the newest 40 KiB and drops
     the oldest, and a keyword that appeared in the dropped part still matches — or, while the alternate
-    screen is active, a keyword new to that screen (see **Full-screen programs** above);
+    screen is active, a keyword the current screen shows (see **Full-screen programs** above);
   - a bell, when `bell` is set: a BEL the terminal parser sees on its own, not the BEL that ends an OSC
     sequence such as a window title;
   - the process exiting or the terminal closing;

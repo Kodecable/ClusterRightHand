@@ -22,6 +22,7 @@ import type { RuntimeHost, SessionInfo, SessionView } from "./runtime-core.ts";
 import { conversationOf, loadConversation } from "./runtime-core.ts";
 import { assertForkableReply } from "./runtime-history.ts";
 import { endSessionWork, refreshState } from "./runtime-state.ts";
+import { abortWithDeadline } from "./runtime-host/stop-deadline.ts";
 import { submit } from "./runtime-submissions.ts";
 import { markSessionsIdle, setSessionState } from "./session-state.ts";
 
@@ -702,6 +703,8 @@ export interface SessionStopOptions {
 	platform?: string;
 	accountId?: string;
 	threadId?: string;
+	/** Wait for every aborted conversation to go idle, even past the deadline (an insert-now places input next). */
+	settle?: boolean;
 }
 
 /** Stops the current run: queued inputs are withdrawn and running tool calls aborted. */
@@ -735,7 +738,11 @@ async function stopSession(
 		// `collected` before endSessionWork aborts calls or cancels tasks, and durably, so a restart cannot
 		// deliver the notice either (doc/design/jobs.md "Lifecycle and retention").
 		await host.jobs?.silenceSessionJobs(sessions);
-		await conversation.abort(host.context);
+		// A tool call that ignores its abort would hold the stop until it ends on its own: past the deadline the stop
+		// warns and goes on, so the rest of the work below (which may unstick the call) still runs.
+		const pending: Promise<void>[] = [];
+		const own = await abortWithDeadline(host, sessionId, conversation);
+		if (own.late) pending.push(own.late);
 		// Subagents are ownerless conversations: their abort is explicit, and it must come before the work is
 		// ended. A subagent that is still running can otherwise dispatch a task after the select below, which
 		// nothing would cancel (doc/design/agent-runtime.md "Subagents").
@@ -747,7 +754,9 @@ async function stopSession(
 				.executeTakeFirst();
 			if (!row) continue;
 			const child = await conversationOf(host, row);
-			await child?.abort(host.context);
+			if (!child) continue;
+			const { late } = await abortWithDeadline(host, id, child);
+			if (late) pending.push(late);
 		}
 		// Stopping means stopping the work too. This is done here, not on the tool's abort signal, which also
 		// fires when crhs shuts down: after a restart the call reattaches to its task instead.
@@ -756,6 +765,8 @@ async function stopSession(
 		// runner, subagents through their conversation, and anything else a kind adds (doc/design/jobs.md
 		// "Lifecycle and retention").
 		for (const id of sessions) await host.jobs?.cancelSessionJobs(id);
+		// An insert-now places its input next, which needs the old run gone: it waits out a late conversation.
+		if (stop.settle) await Promise.all(pending);
 		// The stop stays marked until every conversation and every wait of the tree is settled: a run that
 		// ends after it is cleared would take the "run ended" path and miss its running tasks.
 		await markSessionsIdle(host.db, sessions, (id) => host.jobs?.sessionChanged(id));
@@ -830,7 +841,7 @@ async function resumeInterruption(
 	conversation: Conversation,
 	by?: SessionUser,
 ): Promise<void> {
-	await stopSession(host, sessionId, conversation, by, { source: "web" });
+	await stopSession(host, sessionId, conversation, by, { source: "web", settle: true });
 	// The latest submission is still pending. Restore the row before scheduling the new run so that a fast
 	// answer's completion watcher can settle it normally, including on a Harness reopened after failure.
 	await setSessionState(host.db, sessionId, "running", null);

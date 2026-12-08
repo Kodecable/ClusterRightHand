@@ -294,6 +294,8 @@ export async function ptyWatch(
 		timeoutMs: args.timeout * 1000,
 		keywords: args.keywords ?? [],
 		bell: args.bell === true,
+		// A stop or an insert-now aborts the call: the watch must end, or the stop waits out its timeout.
+		...(ctx.signal ? { signal: ctx.signal } : {}),
 	});
 	const reason =
 		result.reason === "keyword"

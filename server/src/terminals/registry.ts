@@ -976,9 +976,8 @@ export class TerminalService implements TerminalSink {
 	 * `pty_watch`: blocks until a keyword appears in the output written since the watch started, a
 	 * BEL the parser sees, the timeout, the process exiting or the session stopping. On the normal
 	 * screen the escape-stripped log is matched; while a full-screen program holds the alternate
-	 * screen (whose drawing is not logged), a keyword matches when the current screen has it and the
-	 * screen the watch began with — or the alternate screen when it began — did not
-	 * (doc/design/pty.md "Agent tools").
+	 * screen (whose drawing is not logged), a keyword matches as soon as the current screen shows it —
+	 * including when it is already there as the watch starts (doc/design/pty.md "Agent tools").
 	 */
 	async watch(
 		terminal: Terminal,
@@ -999,9 +998,6 @@ export class TerminalService implements TerminalSink {
 		let cursor = Math.max(marks.scan, initial.logStart);
 		let tail = "";
 		let bells = initial.bellCount;
-		// The alternate screen's baseline: what was already on it when the watch started, or the
-		// blank screen it began with during the watch.
-		let baseline = initial.alternate ? initial.screenTextNow() : "";
 		const startedAt = Date.now();
 		return new Promise<WatchResult>((resolve) => {
 			let done = false;
@@ -1035,12 +1031,13 @@ export class TerminalService implements TerminalSink {
 				if (options.bell && current.bellCount > bells) return finish("bell");
 				bells = current.bellCount;
 				if (current.alternate) {
-					// The screen is the picture; a keyword that the program already showed when this
-					// alternate screen began is not new, however often it redraws it.
+					// The screen is the picture, and a multiplexer (tmux, screen) holds it for the whole
+					// session: whatever it shows now is what matches. Comparing against the screen the watch
+					// began with would miss a marker whose command line (`echo "__RC=$?__"`) was already shown.
 					if (longest > 0) {
 						const text = current.screenTextNow();
 						for (const keyword of keywords) {
-							if (text.includes(keyword) && !baseline.includes(keyword)) return finish("keyword", keyword);
+							if (text.includes(keyword)) return finish("keyword", keyword);
 						}
 					}
 				} else {
@@ -1057,10 +1054,9 @@ export class TerminalService implements TerminalSink {
 				}
 				if (Date.now() - startedAt >= options.timeoutMs) finish("timeout");
 			};
-			// A switch re-bases the alternate-screen match: on entry the screen is the baseline, on
-			// return the normal log continues, with no keyword tail carried across the gap.
-			offAlternate = initial.onAlternateChange((alternate, text) => {
-				baseline = alternate ? text : "";
+			// A switch is checked at once; on return the normal log continues, with no keyword tail
+			// carried across the gap.
+			offAlternate = initial.onAlternateChange(() => {
 				tail = "";
 				check();
 			});

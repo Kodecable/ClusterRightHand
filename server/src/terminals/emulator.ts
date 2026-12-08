@@ -237,8 +237,8 @@ export class TerminalScreen {
 
 	/**
 	 * Calls `listener` when the active buffer changes, with the screen text at that moment: the
-	 * blank alternate screen on entry, the restored normal screen on return. `pty_watch` uses the
-	 * entry snapshot as its baseline for alternate-screen keywords.
+	 * blank alternate screen on entry, the restored normal screen on return. `pty_watch` checks its
+	 * keywords again at each switch.
 	 */
 	onAlternateChange(listener: (alternate: boolean, screenText: string) => void): () => void {
 		this.#alternateListeners.add(listener);

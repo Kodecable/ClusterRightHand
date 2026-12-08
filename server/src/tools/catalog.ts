@@ -280,7 +280,8 @@ const ptyWatchTool = define({
 	name: "pty_watch",
 	description:
 		"Block until a terminal's output matches a keyword (plain text, escape sequences stripped; while a " +
-		"full-screen program holds the alternate screen, the keyword is matched against that screen), rings its " +
+		"full-screen program or a multiplexer such as tmux holds the alternate screen, the keyword is matched " +
+		"against the current screen and returns at once when the screen already shows it), rings its " +
 		"bell (when bell is true), the timeout passes, the process exits, the terminal closes or the session " +
 		"stops. Matching covers the output written since the last watch, including the part a read would drop. " +
 		"Returns the reason, the matched keyword, the newest output and the screen, like pty_read.",

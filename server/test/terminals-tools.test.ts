@@ -392,7 +392,7 @@ describe("terminal tools", () => {
 		expect(output).not.toContain("ALT-SECRET");
 	});
 
-	it("matches a pty_watch keyword drawn on the alternate screen, not one already there", async () => {
+	it("matches a pty_watch keyword the alternate screen shows, at once when it is already there", async () => {
 		const terminal = await openFromTool(ctx, node);
 		const connection = await connectData(terminal.id);
 		const encoder = new TextEncoder();
@@ -404,15 +404,12 @@ describe("terminal tools", () => {
 				screen?.terminal.buffer.active.type === "alternate" && (await screen.screen()).text.includes("ALREADY-VISIBLE")
 			);
 		});
-		// Already on the alternate screen when the watch starts: no match, even though the
-		// full-screen program redraws that same text after the watch started.
-		const existing = ptyWatch(ctx, { id: terminal.id, timeout: 0.3, keywords: ["ALREADY-VISIBLE"] });
-		await new Promise((resolve) => setTimeout(resolve, 30));
-		connection.send({ kind: "data", bytes: encoder.encode("\r\nALREADY-VISIBLE and more") });
-		expect((await existing).details?.reason).toBe("timeout");
+		// Already on the alternate screen when the watch starts: the current screen is what matches.
+		const existing = await ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["ALREADY-VISIBLE"] });
+		expect(existing.details?.reason).toBe("keyword");
+		expect(existing.details?.keyword).toBe("ALREADY-VISIBLE");
 
-		// Back on the normal screen, a watch spans the next switch: the keyword is new to the
-		// alternate screen that begins during the watch, so it matches.
+		// Back on the normal screen, a watch spans the next switch and matches what the new screen draws.
 		connection.send({ kind: "data", bytes: encoder.encode("\u001b[?1049l") });
 		await waitFor("normal screen", () => terminal.screen?.terminal.buffer.active.type === "normal");
 		const watching = ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["NEW-ALT"] });
@@ -422,6 +419,34 @@ describe("terminal tools", () => {
 		expect(result.details?.reason).toBe("keyword");
 		expect(result.details?.keyword).toBe("NEW-ALT");
 		expect(result.content[0]?.text).toContain("NEW-ALT");
+	});
+
+	it("matches a marker under tmux whose command line is already on the screen", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		const encoder = new TextEncoder();
+		// tmux holds the alternate screen for the whole session; the typed command shows the keyword too.
+		connection.send({ kind: "data", bytes: encoder.encode("\u001b[?1049h") });
+		connection.send({ kind: "data", bytes: encoder.encode('root@vm:~# apt-get upgrade -y; echo "__RC=$?__"\r\n') });
+		await waitFor("command drawn", async () => (await terminals.screen(terminal)).text.includes("__RC="));
+		const watching = ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["__RC="] });
+		connection.send({ kind: "data", bytes: encoder.encode("Setting up nginx ...\r\n__RC=0__\r\nroot@vm:~# ") });
+		const result = await watching;
+		expect(result.details?.reason).toBe("keyword");
+		expect(result.details?.keyword).toBe("__RC=");
+	});
+
+	it("ends a pty_watch at once when the tool call is aborted", async () => {
+		const terminal = await openFromTool(ctx, node);
+		await connectData(terminal.id);
+		const controller = new AbortController();
+		const startedAt = Date.now();
+		const watching = ptyWatch({ ...ctx, signal: controller.signal }, { id: terminal.id, timeout: 30, keywords: ["never"] });
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		controller.abort();
+		const result = await watching;
+		expect(result.details?.reason).toBe("session_stopped");
+		expect(Date.now() - startedAt).toBeLessThan(5_000);
 	});
 
 	it("matches a keyword split between chunks and ignores an OSC terminator BEL", async () => {
