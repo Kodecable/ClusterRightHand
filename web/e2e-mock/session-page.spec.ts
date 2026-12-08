@@ -619,7 +619,7 @@ test("long job actions stay inside the background popover and the mobile sheet",
 test("keeps jobs, todo and goal in one row when the lists are empty", async ({ page }) => {
 	await openFooterPage(page);
 	const columns = page.getByTestId("background-bar-content").locator(":scope > [data-testid]");
-	await expect(columns).toHaveText(["0 background jobs", "No to-dos", "Goal"]);
+	await expect(columns).toHaveText(["0 background jobs", "No to-dos", "No goal"]);
 	const jobs = page.getByTestId("background-bar");
 	await expect(jobs).toHaveAttribute("data-empty", "true");
 	await jobs.click();
