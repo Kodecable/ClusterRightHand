@@ -133,3 +133,6 @@ export async function signDraftWithPasskey(
 
 /** The duration a waiting page's short reusable authorization lasts: five minutes. */
 export const SHORT_GRANT_SECONDS = 5 * 60;
+
+/** The longer reusable authorization duration offered beside the 5-minute Passkey button: thirty minutes. */
+export const LONG_GRANT_SECONDS = 30 * 60;

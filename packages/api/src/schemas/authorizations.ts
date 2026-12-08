@@ -71,6 +71,13 @@ export const PendingPasskeySchema = z
 		origins: z.array(z.string()),
 		requireUv: z.boolean(),
 		entry: z.string().describe("The trust entry that would accept it."),
+		maxTtlMs: z
+			.number()
+			.nullable()
+			.optional()
+			.describe(
+				"Maximum authorization lifetime in milliseconds allowed by the trusting entry (strictest across waiting nodes); null when unlimited.",
+			),
 	})
 	.meta({ id: "PendingPasskey" });
 

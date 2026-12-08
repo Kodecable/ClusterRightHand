@@ -305,6 +305,10 @@ msgstr "24 hours"
 msgid "30 days"
 msgstr "30 days"
 
+#: src/components/decision/signature-panel.tsx
+msgid "30 minutes"
+msgstr "30 minutes"
+
 #: src/features/authorizations/issue-dialog.tsx
 #: src/features/nodes/node-metrics.tsx
 #: src/features/tokens/create-token-dialog.tsx
@@ -5769,6 +5773,23 @@ msgstr "Sign a challenge with the SSH key. The signature proves you hold the pri
 msgid "Sign in"
 msgstr "Sign in"
 
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+#: src/features/authorizations/issue-dialog.tsx
+msgid "Sign with “{0}”"
+msgstr "Sign with “{0}”"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+msgid "Sign with “{0}” for 30 minutes"
+msgstr "Sign with “{0}” for 30 minutes"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+#: src/features/authorizations/issue-dialog.tsx
+msgid "Sign with “<0>{0}</0>”"
+msgstr "Sign with “<0>{0}</0>”"
+
 #: src/components/decision/signature-panel.tsx
 msgid "Sign with a Passkey this node trusts for this command."
 msgstr "Sign with a Passkey this node trusts for this command."
@@ -5776,13 +5797,13 @@ msgstr "Sign with a Passkey this node trusts for this command."
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx
 #: src/features/authorizations/issue-dialog.tsx
-msgid "Sign with Passkey “{0}”"
-msgstr "Sign with Passkey “{0}”"
+#~ msgid "Sign with Passkey “{0}”"
+#~ msgstr "Sign with Passkey “{0}”"
 
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx
-msgid "Sign with Passkey “{0}” for 5 minutes"
-msgstr "Sign with Passkey “{0}” for 5 minutes"
+#~ msgid "Sign with Passkey “{0}” for 5 minutes"
+#~ msgstr "Sign with Passkey “{0}” for 5 minutes"
 
 #: src/features/system-settings/sign-in-section.tsx
 msgid "Sign-in"
@@ -5801,6 +5822,11 @@ msgstr "Signal"
 #: src/features/signing-credentials/pages.tsx
 msgid "Signature"
 msgstr "Signature"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+msgid "Signed with Passkey \"{0}\" for 30 minutes."
+msgstr "Signed with Passkey \"{0}\" for 30 minutes."
 
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx

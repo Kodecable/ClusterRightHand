@@ -274,10 +274,21 @@ export function IssueAuthorizationDialog({
 								</TabsTrigger>
 							</TabsList>
 							{passkeys.length > 0 && (
-								<TabsContent value="passkey" className="flex flex-wrap justify-end gap-2 pt-1">
+								<TabsContent value="passkey" className="flex min-w-0 flex-wrap justify-end gap-2 pt-1">
 									{passkeys.map((passkey) => (
-										<Button key={passkey.id} type="button" disabled={busy} onClick={() => void signPasskey(passkey)}>
-											<Trans>Sign with Passkey “{passkey.name}”</Trans>
+										<Button
+											key={passkey.id}
+											type="button"
+											disabled={busy}
+											title={t`Sign with “${passkey.name}”`}
+											className="min-w-0 max-w-full shrink"
+											onClick={() => void signPasskey(passkey)}
+										>
+											<span className="inline-flex min-w-0 max-w-full items-baseline">
+												<Trans>
+													Sign with “<span className="min-w-0 truncate">{passkey.name}</span>”
+												</Trans>
+											</span>
 										</Button>
 									))}
 								</TabsContent>

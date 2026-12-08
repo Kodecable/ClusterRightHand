@@ -68,7 +68,7 @@ describe("IssueAuthorizationDialog", () => {
 
 		// Escape closed only the picker's popup, not the dialog.
 		expect(onOpenChange).not.toHaveBeenCalled();
-		await user.click(await screen.findByRole("button", { name: "Sign with Passkey “YubiKey”" }));
+		await user.click(await screen.findByRole("button", { name: "Sign with “YubiKey”" }));
 		await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 		expect(posted).toEqual([
 			{

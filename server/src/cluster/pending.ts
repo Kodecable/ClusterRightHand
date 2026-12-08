@@ -87,6 +87,13 @@ export function signPayloadViewOf(payload: {
 	};
 }
 
+/** The stricter (shorter) of two trust-entry max_ttl limits; null means unlimited. */
+function stricterMaxTtlMs(a: number | null, b: number | null): number | null {
+	if (a === null) return b;
+	if (b === null) return a;
+	return Math.min(a, b);
+}
+
 /** The owner's Passkeys the node trusts for the sign options' entries; empty without a trust summary. */
 async function passkeysFor(
 	db: Db,
@@ -118,6 +125,7 @@ async function passkeysFor(
 			origins: entry.key.origins,
 			requireUv: entry.requireUv,
 			entry: entry.name,
+			maxTtlMs: entry.maxTtlMs,
 		});
 	}
 	return out;
@@ -304,13 +312,17 @@ export async function pendingForTaskGroup(
 		if (option.kind !== "sign") continue;
 		option.reusableScope = await signOptionScope(db, option, waiting);
 		const merged: PendingPasskey[] = [];
-		const seen = new Set<string>();
+		const byKey = new Map<string, PendingPasskey>();
 		for (const entry of records) {
 			if (entry.row.state !== "awaiting_authorization") continue;
 			for (const passkey of await passkeysFor(db, userId, entry.row.node_id, entry.record?.options ?? [])) {
 				const key = `${passkey.credentialId}\0${passkey.rpId}`;
-				if (seen.has(key)) continue;
-				seen.add(key);
+				const existing = byKey.get(key);
+				if (existing) {
+					existing.maxTtlMs = stricterMaxTtlMs(existing.maxTtlMs ?? null, passkey.maxTtlMs ?? null);
+					continue;
+				}
+				byKey.set(key, passkey);
 				merged.push(passkey);
 			}
 		}

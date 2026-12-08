@@ -276,6 +276,7 @@ describe("Passkey authorization submission", () => {
 				origins: ["https://crh.example.com"],
 				requireUv: true,
 				entry: "passkey",
+				maxTtlMs: 24 * 3_600_000,
 			},
 		]);
 

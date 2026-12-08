@@ -213,7 +213,10 @@ describe("SignaturePanel", () => {
 			onSubmit,
 		});
 		await waitFor(() => expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("Passkey"));
-		fireEvent.click(screen.getByRole("button", { name: "Sign with Passkey “YubiKey”" }));
+		const yubikeyButton = screen.getByRole("button", { name: "Sign with “YubiKey”" });
+		expect(yubikeyButton).toHaveAttribute("title", "Sign with “YubiKey”");
+		expect(yubikeyButton).toHaveClass("max-w-full");
+		fireEvent.click(yubikeyButton);
 		await waitFor(() => expect(startAuthentication).toHaveBeenCalled());
 		expect(startAuthentication).toHaveBeenCalledWith({
 			optionsJSON: expect.objectContaining({
@@ -229,7 +232,7 @@ describe("SignaturePanel", () => {
 			}),
 		);
 		// The second credential keeps its own RP: task groups can mix RPs.
-		expect(screen.getByRole("button", { name: "Sign with Passkey “Backup”" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Sign with “Backup”" })).toBeInTheDocument();
 	});
 
 	test("a task the owner already signed says it waits for its node", async () => {
@@ -466,7 +469,7 @@ describe("SignaturePanel", () => {
 			onSubmit,
 		});
 		fireEvent.click(screen.getByRole("tab", { name: "Passkey 5min" }));
-		fireEvent.click(await screen.findByRole("button", { name: "Sign with Passkey “YubiKey” for 5 minutes" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Sign with “YubiKey”" }));
 		await waitFor(() =>
 			expect(onSubmit).toHaveBeenCalledWith({
 				payload: "short-payload",
@@ -478,6 +481,72 @@ describe("SignaturePanel", () => {
 			optionsJSON: expect.objectContaining({ rpId: "crh.example.com", challenge: "short-challenge" }),
 		});
 		expect(await screen.findByRole("status")).toHaveTextContent('Signed with Passkey "YubiKey" for 5 minutes.');
+	});
+
+	test("Passkey 5min shows a 30 minutes button only for Passkeys whose maxTtlMs allows 30 minutes", async () => {
+		const scope = { nodes: ["0192f000-0000-7000-8000-000000000001"], method: "exec" as const };
+		const draftBodies: unknown[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				if (String(input).endsWith("/api/authorizations/draft")) {
+					draftBodies.push(JSON.parse(String(init?.body)));
+					return new Response(
+						JSON.stringify({
+							draft: { payload: "long-payload", id: "d".repeat(64), challenge: "long-challenge", decoded: {} },
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					);
+				}
+				return new Response(JSON.stringify({ trust: { summary: { localWindow: { kind: "closed" } } } }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}),
+		);
+		const onSubmit = vi.fn(async (_input: SubmitSignature) => {});
+		await renderPanel({
+			pending: pending({
+				options: [
+					signOption({
+						reusableScope: scope,
+						payload: signPayload({
+							passkeys: [
+								passkey({ name: "Unlimited", maxTtlMs: null }),
+								passkey({
+									credentialId: "c2hvcnQ",
+									name: "ShortOnly",
+									rpId: "short.example.com",
+									maxTtlMs: 10 * 60 * 1000,
+								}),
+							],
+						}),
+					}),
+				],
+			}),
+			onSubmit,
+		});
+		fireEvent.click(screen.getByRole("tab", { name: "Passkey 5min" }));
+		const thirtyMinButtons = await screen.findAllByRole("button", { name: "30 minutes" });
+		expect(thirtyMinButtons).toHaveLength(1);
+		const thirtyMinButton = thirtyMinButtons[0];
+		if (thirtyMinButton === undefined) throw new Error("expected 30 minutes button");
+		expect(thirtyMinButton).toHaveAttribute("title", "Sign with “Unlimited” for 30 minutes");
+		const panel = screen.getByRole("tabpanel");
+		const unlimitedButton = within(panel).getByRole("button", { name: "Sign with “Unlimited”" });
+		// 30 minutes sits to the left of the primary 5-minute button for the same Passkey.
+		expect(thirtyMinButton.compareDocumentPosition(unlimitedButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(panel).getByRole("button", { name: "Sign with “ShortOnly”" })).toBeInTheDocument();
+
+		fireEvent.click(thirtyMinButton);
+		await waitFor(() =>
+			expect(onSubmit).toHaveBeenCalledWith({
+				payload: "long-payload",
+				webauthn: { id: "credential-1", response: { clientDataJSON: "x" } },
+			}),
+		);
+		expect(draftBodies).toEqual([{ nodes: scope.nodes, command: { method: "exec", prefix: "" }, ttlSeconds: 1800 }]);
+		expect(await screen.findByRole("status")).toHaveTextContent('Signed with Passkey "Unlimited" for 30 minutes.');
 	});
 
 	test("Reject sends the trimmed reason to the shared reject tab", async () => {

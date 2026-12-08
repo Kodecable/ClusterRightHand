@@ -305,6 +305,10 @@ msgstr "24 小时"
 msgid "30 days"
 msgstr "30 天"
 
+#: src/components/decision/signature-panel.tsx
+msgid "30 minutes"
+msgstr "30 分钟"
+
 #: src/features/authorizations/issue-dialog.tsx
 #: src/features/nodes/node-metrics.tsx
 #: src/features/tokens/create-token-dialog.tsx
@@ -5769,6 +5773,23 @@ msgstr "用 SSH 密钥签名一个挑战。签名证明你持有私钥，公钥�
 msgid "Sign in"
 msgstr "登录"
 
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+#: src/features/authorizations/issue-dialog.tsx
+msgid "Sign with “{0}”"
+msgstr "使用“{0}”签名"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+msgid "Sign with “{0}” for 30 minutes"
+msgstr "使用“{0}”签发 30 分钟授权"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+#: src/features/authorizations/issue-dialog.tsx
+msgid "Sign with “<0>{0}</0>”"
+msgstr "使用“<0>{0}</0>”签名"
+
 #: src/components/decision/signature-panel.tsx
 msgid "Sign with a Passkey this node trusts for this command."
 msgstr "使用此节点为该命令信任的 Passkey 签名。"
@@ -5776,13 +5797,13 @@ msgstr "使用此节点为该命令信任的 Passkey 签名。"
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx
 #: src/features/authorizations/issue-dialog.tsx
-msgid "Sign with Passkey “{0}”"
-msgstr "使用 Passkey“{0}”签名"
+#~ msgid "Sign with Passkey “{0}”"
+#~ msgstr "使用 Passkey“{0}”签名"
 
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx
-msgid "Sign with Passkey “{0}” for 5 minutes"
-msgstr "使用 Passkey“{0}”签发 5 分钟授权"
+#~ msgid "Sign with Passkey “{0}” for 5 minutes"
+#~ msgstr "使用 Passkey“{0}”签发 5 分钟授权"
 
 #: src/features/system-settings/sign-in-section.tsx
 msgid "Sign-in"
@@ -5801,6 +5822,11 @@ msgstr "信号"
 #: src/features/signing-credentials/pages.tsx
 msgid "Signature"
 msgstr "签名"
+
+#. placeholder {0}: passkey.name
+#: src/components/decision/signature-panel.tsx
+msgid "Signed with Passkey \"{0}\" for 30 minutes."
+msgstr "已使用 Passkey“{0}”签发 30 分钟授权。"
 
 #. placeholder {0}: passkey.name
 #: src/components/decision/signature-panel.tsx

@@ -22,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { enc, errorMessage, http } from "@/lib/api/client";
 import {
 	grantCommand,
+	LONG_GRANT_SECONDS,
 	reusableGrantCommand,
 	SHORT_GRANT_SECONDS,
 	signDraftWithPasskey,
@@ -307,18 +308,22 @@ export function SignaturePanel({
 		}
 	};
 
-	/** Signs the 5-minute reusable authorization of this request's scope with one Passkey. */
-	const signShortGrant = async (passkey: PendingPasskey) => {
+	/** Signs a reusable authorization of this request's scope with one Passkey for the chosen duration. */
+	const signShortGrant = async (passkey: PendingPasskey, ttlSeconds: number) => {
 		if (scope === null) return;
 		setWorking(true);
 		setLocalError(undefined);
 		try {
 			const signed = await signDraftWithPasskey(
-				{ nodes: scope.nodes, command: { method: scope.method, prefix: "" }, ttlSeconds: SHORT_GRANT_SECONDS },
+				{ nodes: scope.nodes, command: { method: scope.method, prefix: "" }, ttlSeconds },
 				passkey,
 			);
 			await onSubmit(signed);
-			setDone(t`Signed with Passkey "${passkey.name}" for 5 minutes.`);
+			setDone(
+				ttlSeconds === LONG_GRANT_SECONDS
+					? t`Signed with Passkey "${passkey.name}" for 30 minutes.`
+					: t`Signed with Passkey "${passkey.name}" for 5 minutes.`,
+			);
 			onChanged?.();
 		} catch (caught) {
 			const cancelled = caught instanceof DOMException && caught.name === "NotAllowedError";
@@ -392,15 +397,21 @@ export function SignaturePanel({
 									<p className="text-xs text-muted-foreground">
 										<Trans>Sign with a Passkey this node trusts for this command.</Trans>
 									</p>
-									<div className="flex flex-wrap justify-end gap-2">
+									<div className="flex min-w-0 flex-wrap justify-end gap-2">
 										{passkeys.map((passkey) => (
 											<Button
 												key={`${passkey.credentialId}@${passkey.rpId}`}
 												type="button"
 												disabled={disabled}
+												title={t`Sign with “${passkey.name}”`}
+												className="min-w-0 max-w-full shrink"
 												onClick={() => void signPasskey(passkey)}
 											>
-												<Trans>Sign with Passkey “{passkey.name}”</Trans>
+												<span className="inline-flex min-w-0 max-w-full items-baseline">
+													<Trans>
+														Sign with “<span className="min-w-0 truncate">{passkey.name}</span>”
+													</Trans>
+												</span>
 											</Button>
 										))}
 									</div>
@@ -409,17 +420,46 @@ export function SignaturePanel({
 							{sign !== undefined && passkeys.length > 0 && scope !== null && (
 								<TabsContent value="passkey5" className="grid min-w-0 gap-2 pt-1">
 									<ShortGrantNote scope={scope} request={request} />
-									<div className="flex flex-wrap justify-end gap-2">
-										{passkeys.map((passkey) => (
-											<Button
-												key={`${passkey.credentialId}@${passkey.rpId}`}
-												type="button"
-												disabled={disabled}
-												onClick={() => void signShortGrant(passkey)}
-											>
-												<Trans>Sign with Passkey “{passkey.name}” for 5 minutes</Trans>
-											</Button>
-										))}
+									<div className="flex min-w-0 flex-col items-end gap-2">
+										{passkeys.map((passkey) => {
+											const canSignLong =
+												passkey.maxTtlMs === null ||
+												(passkey.maxTtlMs !== undefined && passkey.maxTtlMs >= LONG_GRANT_SECONDS * 1000);
+											return (
+												<div
+													key={`${passkey.credentialId}@${passkey.rpId}`}
+													className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2"
+												>
+													{canSignLong && (
+														<Button
+															type="button"
+															variant="outline"
+															disabled={disabled}
+															title={t`Sign with “${passkey.name}” for 30 minutes`}
+															className="max-w-full"
+															onClick={() => void signShortGrant(passkey, LONG_GRANT_SECONDS)}
+														>
+															<span className="truncate">
+																<Trans>30 minutes</Trans>
+															</span>
+														</Button>
+													)}
+													<Button
+														type="button"
+														disabled={disabled}
+														title={t`Sign with “${passkey.name}”`}
+														className="min-w-0 max-w-full shrink"
+														onClick={() => void signShortGrant(passkey, SHORT_GRANT_SECONDS)}
+													>
+														<span className="inline-flex min-w-0 max-w-full items-baseline">
+															<Trans>
+																Sign with “<span className="min-w-0 truncate">{passkey.name}</span>”
+															</Trans>
+														</span>
+													</Button>
+												</div>
+											);
+										})}
 									</div>
 								</TabsContent>
 							)}
