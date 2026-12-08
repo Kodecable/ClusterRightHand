@@ -84,6 +84,9 @@ function mockApi(
 				view.size = JSON.parse(String(init.body)) as PtyView["size"];
 				return json({ terminal: view });
 			}
+			if (path === `/api/ptys/${view.id}` && init?.method === "DELETE") {
+				return json({ ok: true });
+			}
 			if (path === `/api/ptys/${view.id}`) {
 				return terminalStatus === 200 ? json({ terminal: view }) : json({ error: "no such terminal" }, terminalStatus);
 			}
@@ -282,6 +285,58 @@ describe("TerminalPage", () => {
 
 		expect(await screen.findByTestId("terminal-exit-code")).toHaveTextContent("Exit code 7");
 		expect(screen.queryByTestId("terminal-exited")).not.toBeInTheDocument();
+	});
+
+	test("closing a running terminal asks for confirmation before deleting", async () => {
+		route.params = { id: "term-1" };
+		mockApi({ terminal: terminal({ state: "running" }) });
+		const { router } = await renderTerminalPage(<TerminalPage />);
+		const user = userEvent.setup();
+
+		await user.click(await screen.findByTestId("terminal-close"));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveTextContent("Close the terminal on worker-01?");
+		expect(
+			vi
+				.mocked(fetch)
+				.mock.calls.some(
+					([input, init]) =>
+						String(input).endsWith("/api/ptys/term-1") && (init as RequestInit | undefined)?.method === "DELETE",
+				),
+		).toBe(false);
+
+		await user.click(within(dialog).getByRole("button", { name: "Close terminal" }));
+		await waitFor(() => {
+			expect(
+				vi
+					.mocked(fetch)
+					.mock.calls.some(
+						([input, init]) =>
+							String(input).endsWith("/api/ptys/term-1") && (init as RequestInit | undefined)?.method === "DELETE",
+					),
+			).toBe(true);
+			expect(router.state.location.pathname).toBe("/terminals");
+		});
+	});
+
+	test("closing an exited terminal deletes it immediately without a confirmation dialog", async () => {
+		route.params = { id: "term-1" };
+		mockApi({ terminal: terminal({ state: "exited", exitCode: 0 }) });
+		const { router } = await renderTerminalPage(<TerminalPage />);
+
+		await userEvent.setup().click(await screen.findByTestId("terminal-close"));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		await waitFor(() => {
+			expect(
+				vi
+					.mocked(fetch)
+					.mock.calls.some(
+						([input, init]) =>
+							String(input).endsWith("/api/ptys/term-1") && (init as RequestInit | undefined)?.method === "DELETE",
+					),
+			).toBe(true);
+			expect(router.state.location.pathname).toBe("/terminals");
+		});
 	});
 
 	test("the size opens a resize dialog prefilled with the live size", async () => {

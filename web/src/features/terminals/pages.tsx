@@ -415,8 +415,18 @@ export function TerminalPage() {
 	const size = live?.rows !== undefined && live.cols !== undefined ? { rows: live.rows, cols: live.cols } : view?.size;
 	const viewers = live?.viewers ?? view?.viewers ?? [];
 	const liveState: PtyState | undefined = live?.state ?? view?.state;
-	const exited = view?.state === "exited" || exit !== undefined;
+	const exited = live?.state === "exited" || view?.state === "exited" || exit !== undefined;
 	const exitCode = exit?.code ?? view?.exitCode ?? -1;
+
+	const closeTerminal = () => {
+		if (view === undefined) return;
+		close.mutate(view.id, {
+			onSuccess: () => {
+				setConfirmingClose(false);
+				void navigate({ to: "/terminals" });
+			},
+		});
+	};
 
 	if (terminal.isPending) {
 		return (
@@ -488,7 +498,7 @@ export function TerminalPage() {
 							size="sm"
 							variant="destructive"
 							disabled={close.isPending}
-							onClick={() => setConfirmingClose(true)}
+							onClick={() => (exited ? closeTerminal() : setConfirmingClose(true))}
 							data-testid="terminal-close"
 						>
 							<Trans>Close terminal</Trans>
@@ -646,14 +656,7 @@ export function TerminalPage() {
 				terminal={view}
 				busy={close.isPending}
 				onOpenChange={setConfirmingClose}
-				onConfirm={() => {
-					close.mutate(view.id, {
-						onSuccess: () => {
-							setConfirmingClose(false);
-							void navigate({ to: "/terminals" });
-						},
-					});
-				}}
+				onConfirm={closeTerminal}
 			/>
 		</Page>
 	);
