@@ -12,9 +12,10 @@ ignores messages, because it is unclear whose account a group message would run 
 1. In Telegram, open [@BotFather](https://t.me/BotFather) and send `/newbot`.
 2. Give the bot a name and a username. BotFather replies with a token such as
    `123456789:AA…`; treat it like a password.
-3. If you want one session per topic, open the chat with the bot and enable topics in the chat's
-   settings. Each topic is then its own session. Without topics the chat has one current session and
-   you switch between sessions with `/sessions`.
+3. Open the main private chat with the bot. Use `/sessions` to switch the chat to a different session.
+
+Messages and commands you send from a private-chat topic use the same current session. The bot's
+replies and usable buttons are in the main private chat.
 
 An administrator adds the channel in **Admin → Channels**: the name and the bot token. The token is
 encrypted with the master key and never shown again. The page shows whether the bot is connected, its username and the last error. Links in
@@ -102,9 +103,11 @@ discards the draft.
   as well as the final answer. Telegram renders its Markdown formatting, and long text is split at
   Telegram's limit. A Satori channel receives plain text, so Markdown syntax shows literally; long text
   is split at 4,000 characters.
+- Telegram shows live progress for the chat's current session. After you switch, other sessions can
+  still send replies and requests through your notification settings.
 - A Satori channel shows no progress status while a turn runs, and sends no buttons: choices and
   approvals use the commands above. Its files arrive through the gateway's file proxy.
-- When a new session starts — with the first message after `/new`, in a new topic, or because the old
+- When a new session starts — with the first message after `/new`, in a new private chat, or because the old
   session was archived or is no longer yours — the chat announces it and links to it in the WebUI.
 - Files you send must fit your library's single-file limit set by an administrator; a larger one is
   refused with a message.

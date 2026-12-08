@@ -134,7 +134,7 @@ export function ChannelDialog({ existing, onClose }: { existing: ChannelView | u
 							A Satori gateway bot. Private chats only; one bot per channel, with a gateway URL, platform and bot id.
 						</Trans>
 					) : (
-						<Trans>A Telegram bot. Private chats only; a topic is its own session.</Trans>
+						<Trans>A Telegram bot. Use the main private chat.</Trans>
 					)
 				}
 				options={[

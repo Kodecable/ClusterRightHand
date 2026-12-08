@@ -211,7 +211,6 @@ export class SatoriChannel extends ChannelConnection implements ChannelAdapter {
 	readonly channelId: string;
 	readonly capabilities: ChannelCapabilities = {
 		drafts: false,
-		topics: false,
 		buttons: false,
 		progress: false,
 		markdown: false,
@@ -435,7 +434,6 @@ export class SatoriChannel extends ChannelConnection implements ChannelAdapter {
 				: {}),
 			platformUserId: user.id,
 			chatId: event.channel.id,
-			topicId: null,
 			displayName: user.nick ?? user.name ?? user.id,
 			languageCode: undefined,
 			text,

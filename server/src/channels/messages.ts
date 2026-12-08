@@ -538,7 +538,6 @@ export interface BotMessages {
 	 */
 	jobNotice: (notice: JobNotice) => string;
 	sessionBody: (title: string, text: string) => string;
-	statusUntrackedSession: (status: string, title: string) => string;
 	working: string;
 	thinking: string;
 	running: (toolName: string) => string;
@@ -643,7 +642,6 @@ const en: BotMessages = {
 	jobNotice: (notice) =>
 		`Background job finished: ${actionLine(notice, "en")}${notice.woke ? " · the agent was woken" : ""}`,
 	sessionBody: (title, text) => `Session "${escapeMarkdown(title)}":\n\n${text}`,
-	statusUntrackedSession: (status, title) => `${status}\n\nThis is the session "${escapeMarkdown(title)}".`,
 	working: "Working…",
 	thinking: "Thinking…",
 	running: (toolName) => `Running ${toolName}…`,
@@ -787,7 +785,6 @@ const zhCN: BotMessages = {
 	reportError: (problem) => `错误：\n${codeBlock(problem)}`,
 	jobNotice: (notice) => `后台任务已完成：${actionLine(notice, "zh-CN")}${notice.woke ? " · 已唤醒 Agent" : ""}`,
 	sessionBody: (title, text) => `会话“${escapeMarkdown(title)}”：\n\n${text}`,
-	statusUntrackedSession: (status, title) => `${status}\n\n这是会话“${escapeMarkdown(title)}”。`,
 	working: "处理中…",
 	thinking: "思考中…",
 	running: (toolName) => `正在运行 ${toolName}…`,

@@ -138,7 +138,6 @@ export async function startFakeTelegram(options: FakeTelegramOptions = {}): Prom
 	const polls = new Map<string, { start: number; end?: number }[]>();
 	let nextUpdateId = 1;
 	let nextMessageId = 1000;
-	let nextTopicId = 500;
 	let richFailure: string | null = null;
 	let deleteFailure: { description: string; chatId?: string } | null = null;
 	let editFailure: { description: string; chatId?: string; sticky?: boolean } | null = null;
@@ -445,12 +444,6 @@ export async function startFakeTelegram(options: FakeTelegramOptions = {}): Prom
 				return json(res, { ok: true, result: true });
 			case "sendMessageDraft": {
 				return json(res, { ok: true, result: true });
-			}
-			case "createForumTopic": {
-				return json(res, {
-					ok: true,
-					result: { message_thread_id: ++nextTopicId, name: body.name, icon_color: 0 },
-				});
 			}
 			case "getFile": {
 				const file = files.get(String(body.file_id));

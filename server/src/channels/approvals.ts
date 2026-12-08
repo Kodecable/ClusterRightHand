@@ -241,7 +241,7 @@ export class ChannelApprovals {
 		args: readonly string[],
 		m: BotMessages,
 	): Promise<void> {
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId);
 		if (!thread) {
 			await adapter.sendText(target, m.noSessionInChat);
 			return;
@@ -357,7 +357,7 @@ export class ChannelApprovals {
 			await adapter.sendText(target, m.decideUsage(command.name, command.name === "reject"));
 			return;
 		}
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId);
 		const result = await this.#decideApproval(user, id, decision, reason || undefined);
 		if (!result) {
 			await adapter.sendText(target, m.noWaitingApproval);
@@ -440,7 +440,6 @@ export class ChannelApprovals {
 		for (const [key, tracked] of this.#tracked) {
 			if (tracked.adapterName !== row.name) continue;
 			if (tracked.target.chatId !== target.chatId) continue;
-			if ((tracked.target.topicId ?? null) !== (target.topicId ?? null)) continue;
 			if (key.startsWith("quota:")) continue;
 			const [kind, id] = key.split(":");
 			if (!id || (kind !== "task" && kind !== "task_group" && kind !== "external_call" && kind !== "pty")) continue;
@@ -619,7 +618,7 @@ export class ChannelApprovals {
 							: undefined;
 		if (!approvalKind || (action !== "a" && action !== "r")) return;
 		const decision = action === "a" ? "approved" : "rejected";
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, press.chatId, press.topicId);
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, press.chatId);
 		const result = await this.#decideApproval(user, id, decision);
 		if (!result) {
 			await adapter.sendText(target, m.approvalNoLongerWaiting);

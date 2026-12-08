@@ -223,7 +223,7 @@ describe("Telegram through the outbound proxy", () => {
 				initialCursor: 0,
 				onCursor: async () => {},
 			});
-			const sent = await channel.sendText({ chatId: "42", topicId: null }, "hello proxy");
+			const sent = await channel.sendText({ chatId: "42" }, "hello proxy");
 			expect(sent.messageId).not.toBe("");
 			expect(fake.callsOf("sendRichMessage")).toHaveLength(1);
 			expect(proxy.requests).toEqual([`${fake.apiRoot}/bot${fake.token}/sendRichMessage`]);

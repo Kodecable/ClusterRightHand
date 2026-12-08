@@ -260,10 +260,10 @@ user; the same platform account cannot belong to two users. Its `language_code` 
 language tag most recently reported by that account, so pushed messages can follow it when the user has
 no saved locale. `channel_link_codes` stores only a code's
 SHA-256 hash, its expiry and whether it was used, because the code is a one-time credential.
-`channel_threads` maps a private chat (and topic, when the platform has them) to a session; while
-`/new` holds a draft, `session_id` is null and `draft` is the JSON of its model, rule preset and
-disabled extensions. `current` marks the chat's current session where the platform has no topics. The
-user's chat preferences and session defaults are in `user_settings` ([User settings](#user-settings)).
+`channel_threads` stores one binding per private chat, unique on `(channel_id, platform, chat_id)`.
+While `/new` holds a draft, `session_id` is null and `draft` is the JSON of its model, rule preset and
+disabled extensions. The user's chat preferences and session defaults are in `user_settings`
+([User settings](#user-settings)).
 See [Chat channels](channels.md).
 
 ## Libraries

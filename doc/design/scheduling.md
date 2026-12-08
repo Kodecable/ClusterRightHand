@@ -84,9 +84,9 @@ The report is sent once, when the run's status becomes final and the filter matc
 - the recorded error when the run failed;
 - the session's WebUI link, or on Telegram an **Open session** button, like a default-account notice.
 
-It goes to the private chat's main conversation, not a new topic, and is formatted as a message naming the
-session, like the default-account notice. When the run has no final reply (failed or preempted mid-turn) the
-report is the status line, the link and, when one is recorded, the error.
+The report goes to the main private chat and names the session, like the default-account notice. When the run
+has no final reply (failed or preempted mid-turn) the report is the status line, the link and, when one is
+recorded, the error.
 
 A sent report marks the run's session read for its owner, so it shows no unread dot in the WebUI
 ([Messages](channels.md#messages)).

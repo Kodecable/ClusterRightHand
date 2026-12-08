@@ -1,5 +1,5 @@
 import { Api, GrammyError } from "grammy";
-import type { InlineKeyboardMarkup, Message, Update } from "grammy/types";
+import type { InlineKeyboardMarkup, Update } from "grammy/types";
 import { imageMediaTypeOf } from "../library/media-type.ts";
 import { errorText } from "../util/errors.ts";
 import { ChannelConnection, type ChannelConnectionOptions } from "./connection.ts";
@@ -28,8 +28,8 @@ import {
 
 /**
  * The Telegram kind (doc/design/channels.md "Channel kinds"): grammY's API client with long polling, no
- * middleware and Node's global `fetch`. Private chats only; a topic is its own conversation. The last handled
- * update id is persisted after each update, so a restart does not handle one twice.
+ * middleware and Node's global `fetch`. Messages from private chats and their topics share one conversation.
+ * The last handled update id is persisted after each update, so a restart does not handle one twice.
  */
 
 export const TELEGRAM_PLATFORM = "telegram";
@@ -58,11 +58,6 @@ export interface TelegramChannelOptions {
 function displayName(user: { first_name: string; last_name?: string; username?: string }): string {
 	const full = [user.first_name, user.last_name].filter(Boolean).join(" ").trim();
 	return full || user.username || String(user);
-}
-
-function topicOf(message: Pick<Message, "is_topic_message" | "message_thread_id">): string | null {
-	if (message.is_topic_message !== true || message.message_thread_id === undefined) return null;
-	return String(message.message_thread_id);
 }
 
 function chatIdOf(chatId: number | string): string {
@@ -115,7 +110,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 	readonly channelId: string;
 	readonly capabilities: ChannelCapabilities = {
 		drafts: true,
-		topics: true,
 		buttons: true,
 		progress: true,
 		markdown: true,
@@ -206,12 +200,11 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 		}
 		if (update.stopped_message_generation) {
 			const stopped = update.stopped_message_generation;
-			if (stopped.chat.type !== "private") return;
+			if (stopped.chat.type !== "private" || stopped.message_thread_id !== undefined) return;
 			await this.#handlers?.onGenerationStopped({
 				updateId: update.update_id,
 				platformUserId: chatIdOf(stopped.chat.id),
 				chatId: chatIdOf(stopped.chat.id),
-				topicId: stopped.message_thread_id === undefined ? null : String(stopped.message_thread_id),
 				// Bot API typings say number, but the update carries the id as a string: compare it as a number.
 				draftId: draftIdOf(stopped.draft_id),
 			});
@@ -237,7 +230,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 			updateId: update.update_id,
 			platformUserId: String(message.from.id),
 			chatId: chatIdOf(message.chat.id),
-			topicId: topicOf(message),
 			displayName: displayName(message.from),
 			languageCode: message.from.language_code ?? null,
 			text: message.text ?? message.caption ?? null,
@@ -253,12 +245,18 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 		} catch {
 			// The query may already have timed out; the decision below is still the user's.
 		}
-		if (message?.chat.type !== "private" || !query.from || !query.data) return;
+		if (
+			message?.chat.type !== "private" ||
+			message.date === 0 ||
+			message.is_topic_message ||
+			!query.from ||
+			!query.data
+		)
+			return;
 		const press: ButtonPress = {
 			updateId,
 			platformUserId: String(query.from.id),
 			chatId: chatIdOf(message.chat.id),
-			topicId: topicOf(message),
 			messageId: String(message.message_id),
 			data: query.data,
 			displayName: displayName(query.from),
@@ -269,7 +267,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 
 	async sendText(target: ChannelTarget, text: string, options: ChannelSendOptions = {}): Promise<SentMessage> {
 		const chunks = splitMarkdown(text, options.plain ? TELEGRAM_PLAIN_TEXT_LIMIT - 8 : undefined);
-		const thread = target.topicId ? { message_thread_id: Number(target.topicId) } : {};
 		let sent: { message_id: number } | undefined;
 		for (let index = 0; index < chunks.length; index++) {
 			const markdown = chunks[index] ?? "";
@@ -284,7 +281,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 			if (options.plain) {
 				// Already plain: do not interpret it as Markdown (a card rendered for a plain surface).
 				sent = await this.#api.sendMessage(target.chatId, markdown, {
-					...thread,
 					...(markup ? { reply_markup: markup } : {}),
 					...(options.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
 				});
@@ -295,14 +291,13 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 				sent = await this.#api.sendRichMessage(
 					target.chatId,
 					{ markdown: neutralizeTelegramButtons(markdown) },
-					{ ...thread, ...(markup ? { reply_markup: markup } : {}) },
+					markup ? { reply_markup: markup } : {},
 				);
 			} catch (err) {
 				// Telegram rejects a rich message it cannot parse or that breaks its limits with a 400; the
 				// text is still worth delivering as plain text.
 				if (!isBadRequest(err)) throw err;
 				sent = await this.#sendPlain(target.chatId, markdown, {
-					...(target.topicId ? { messageThreadId: Number(target.topicId) } : {}),
 					...(markup ? { replyMarkup: markup } : {}),
 					...(options.disablePreview ? { disablePreview: true } : {}),
 				});
@@ -316,7 +311,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 		chatId: string,
 		text: string,
 		options: {
-			messageThreadId?: number;
 			replyMarkup?: InlineKeyboardMarkup;
 			disablePreview?: boolean;
 		},
@@ -327,7 +321,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 			const last = index === chunks.length - 1;
 			// Plain text shows Markdown escapes literally; the punctuation they escape is what was meant.
 			sent = await this.#api.sendMessage(chatId, markdownEscapesToText(chunks[index] ?? ""), {
-				...(options.messageThreadId !== undefined ? { message_thread_id: options.messageThreadId } : {}),
 				...(last && options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
 				...(options.disablePreview ? { link_preview_options: { is_disabled: true } } : {}),
 			});
@@ -382,7 +375,6 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 
 	async sendDraft(target: ChannelTarget, draftId: number, text: string): Promise<void> {
 		await this.#api.sendMessageDraft(Number(target.chatId), draftId, text.slice(0, TELEGRAM_PLAIN_TEXT_LIMIT), {
-			...(target.topicId ? { message_thread_id: Number(target.topicId) } : {}),
 			can_stop: true,
 			keep_on_stop: false,
 		});
@@ -416,10 +408,5 @@ export class TelegramChannel extends ChannelConnection implements ChannelAdapter
 			name: file.name ?? fromPath ?? `${file.fileId}.bin`,
 			mediaType: fileMediaType(info.file_path, file.mediaType ?? undefined),
 		};
-	}
-
-	async createTopic(chatId: string, name: string): Promise<string> {
-		const topic = await this.#api.createForumTopic(chatId, name.slice(0, 128));
-		return String(topic.message_thread_id);
 	}
 }

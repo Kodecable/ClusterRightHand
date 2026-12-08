@@ -466,8 +466,8 @@ msgid "A subagent's quota ran out"
 msgstr "子 Agent 的配额已用完"
 
 #: src/features/channels/channel-dialog.tsx
-msgid "A Telegram bot. Private chats only; a topic is its own session."
-msgstr "一个 Telegram 机器人。仅限私聊；每个话题是独立的会话。"
+msgid "A Telegram bot. Use the main private chat."
+msgstr "一个 Telegram 机器人。请在主私聊中使用。"
 
 #: src/features/system-settings/attachments-section.tsx
 msgid "A text file up to the per-file limit has its content appended to its message block; no more than the per-message limit is inlined over one message. Images are never inlined."

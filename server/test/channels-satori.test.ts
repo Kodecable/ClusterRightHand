@@ -161,7 +161,6 @@ const chatSession = async (userId: string): Promise<{ id: string; session_id: st
 		.selectFrom("channel_threads")
 		.selectAll()
 		.where("chat_id", "=", userId)
-		.where("topic_id", "is", null)
 		.executeTakeFirstOrThrow();
 	expect(thread.session_id).not.toBeNull();
 	return { id: thread.id, session_id: thread.session_id ?? "" };

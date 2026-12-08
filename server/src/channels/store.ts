@@ -541,34 +541,18 @@ export async function channelThread(
 	channelId: string,
 	platform: string,
 	chatId: string,
-	topicId: string | null,
-): Promise<ChannelThreadRow | undefined> {
-	let query = db
-		.selectFrom("channel_threads")
-		.selectAll()
-		.where("channel_id", "=", channelId)
-		.where("platform", "=", platform)
-		.where("chat_id", "=", chatId);
-	query = topicId === null ? query.where("topic_id", "is", null) : query.where("topic_id", "=", topicId);
-	return query.orderBy("created_at", "desc").executeTakeFirst();
-}
-
-export async function threadById(db: Db, id: string): Promise<ChannelThreadRow | undefined> {
-	return db.selectFrom("channel_threads").selectAll().where("id", "=", id).executeTakeFirst();
-}
-
-export async function threadForSession(
-	db: Db,
-	channelId: string,
-	sessionId: string,
 ): Promise<ChannelThreadRow | undefined> {
 	return db
 		.selectFrom("channel_threads")
 		.selectAll()
 		.where("channel_id", "=", channelId)
-		.where("session_id", "=", sessionId)
-		.orderBy("updated_at", "desc")
+		.where("platform", "=", platform)
+		.where("chat_id", "=", chatId)
 		.executeTakeFirst();
+}
+
+export async function threadById(db: Db, id: string): Promise<ChannelThreadRow | undefined> {
+	return db.selectFrom("channel_threads").selectAll().where("id", "=", id).executeTakeFirst();
 }
 
 export async function threadsForSession(db: Db, sessionId: string): Promise<ChannelThreadRow[]> {
@@ -580,8 +564,7 @@ export async function listThreads(db: Db): Promise<ChannelThreadRow[]> {
 }
 
 /**
- * Points a thread at a session. A thread without a topic is the chat's current one: every other thread of that
- * chat stops being current in the same transaction, so `/sessions` switches instead of duplicating.
+ * Points the chat's current thread at a session, so `/sessions` switches instead of duplicating.
  */
 export async function bindThread(
 	db: Db,
@@ -589,56 +572,10 @@ export async function bindThread(
 		channelId: string;
 		platform: string;
 		chatId: string;
-		topicId: string | null;
 		sessionId: string;
 	},
 ): Promise<ChannelThreadRow> {
-	const { channelId, platform, chatId, topicId, sessionId } = options;
-	return db.transaction().execute(async (trx) => {
-		if (topicId === null) {
-			await trx
-				.updateTable("channel_threads")
-				.set({ current: 0, updated_at: new Date().toISOString() })
-				.where("channel_id", "=", channelId)
-				.where("platform", "=", platform)
-				.where("chat_id", "=", chatId)
-				.where("topic_id", "is", null)
-				.where("current", "=", 1)
-				.execute();
-		}
-		let threadQuery = trx
-			.selectFrom("channel_threads")
-			.selectAll()
-			.where("channel_id", "=", channelId)
-			.where("platform", "=", platform)
-			.where("chat_id", "=", chatId);
-		threadQuery =
-			topicId === null ? threadQuery.where("topic_id", "is", null) : threadQuery.where("topic_id", "=", topicId);
-		const existing = await threadQuery.executeTakeFirst();
-		const now = new Date().toISOString();
-		if (existing) {
-			await trx
-				.updateTable("channel_threads")
-				.set({ session_id: sessionId, draft: null, current: topicId === null ? 1 : 0, updated_at: now })
-				.where("id", "=", existing.id)
-				.execute();
-			return { ...existing, session_id: sessionId, draft: null, current: topicId === null ? 1 : 0, updated_at: now };
-		}
-		const row = {
-			id: newId(),
-			channel_id: channelId,
-			platform,
-			chat_id: chatId,
-			topic_id: topicId,
-			session_id: sessionId,
-			draft: null,
-			current: topicId === null ? 1 : 0,
-			created_at: now,
-			updated_at: now,
-		};
-		await trx.insertInto("channel_threads").values(row).execute();
-		return row;
-	});
+	return writeThreadBinding(db, options, { session_id: options.sessionId, draft: null });
 }
 
 /** A thread's draft settings before its first message starts the session (doc/design/channels.md "Conversations"). */
@@ -667,67 +604,41 @@ export function parseThreadDraft(raw: string | null): ChannelDraft | null {
 	}
 }
 
-/**
- * Records a draft in a thread, replacing any session it was on and discarding a previous draft. A thread without
- * a topic is the chat's current one, like `bindThread`.
- */
+/** Records a draft in the chat's current thread, replacing any session or previous draft. */
 export async function saveDraftThread(
 	db: Db,
 	options: {
 		channelId: string;
 		platform: string;
 		chatId: string;
-		topicId: string | null;
 		draft: ChannelDraft;
 	},
 ): Promise<ChannelThreadRow> {
-	const { channelId, platform, chatId, topicId, draft } = options;
-	const encoded = JSON.stringify(draft);
-	return db.transaction().execute(async (trx) => {
-		if (topicId === null) {
-			await trx
-				.updateTable("channel_threads")
-				.set({ current: 0, updated_at: new Date().toISOString() })
-				.where("channel_id", "=", channelId)
-				.where("platform", "=", platform)
-				.where("chat_id", "=", chatId)
-				.where("topic_id", "is", null)
-				.where("current", "=", 1)
-				.execute();
-		}
-		let threadQuery = trx
-			.selectFrom("channel_threads")
-			.selectAll()
-			.where("channel_id", "=", channelId)
-			.where("platform", "=", platform)
-			.where("chat_id", "=", chatId);
-		threadQuery =
-			topicId === null ? threadQuery.where("topic_id", "is", null) : threadQuery.where("topic_id", "=", topicId);
-		const existing = await threadQuery.executeTakeFirst();
-		const now = new Date().toISOString();
-		if (existing) {
-			await trx
-				.updateTable("channel_threads")
-				.set({ session_id: null, draft: encoded, current: topicId === null ? 1 : 0, updated_at: now })
-				.where("id", "=", existing.id)
-				.execute();
-			return { ...existing, session_id: null, draft: encoded, current: topicId === null ? 1 : 0, updated_at: now };
-		}
-		const row = {
+	return writeThreadBinding(db, options, { session_id: null, draft: JSON.stringify(options.draft) });
+}
+
+async function writeThreadBinding(
+	db: Db,
+	{ channelId, platform, chatId }: { channelId: string; platform: string; chatId: string },
+	binding: Pick<ChannelThreadRow, "session_id" | "draft">,
+): Promise<ChannelThreadRow> {
+	const now = new Date().toISOString();
+	return db
+		.insertInto("channel_threads")
+		.values({
 			id: newId(),
 			channel_id: channelId,
 			platform,
 			chat_id: chatId,
-			topic_id: topicId,
-			session_id: null,
-			draft: encoded,
-			current: topicId === null ? 1 : 0,
+			...binding,
 			created_at: now,
 			updated_at: now,
-		};
-		await trx.insertInto("channel_threads").values(row).execute();
-		return row;
-	});
+		})
+		.onConflict((conflict) =>
+			conflict.columns(["channel_id", "platform", "chat_id"]).doUpdateSet({ ...binding, updated_at: now }),
+		)
+		.returningAll()
+		.executeTakeFirstOrThrow();
 }
 
 /** Replaces a draft's settings; the thread stays on no session. */

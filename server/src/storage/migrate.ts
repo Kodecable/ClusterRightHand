@@ -5,6 +5,7 @@ import * as m0002 from "./migrations/0002_metrics.ts";
 import * as m0003 from "./migrations/0003_node_extras.ts";
 import * as m0004 from "./migrations/0004_session_title_length.ts";
 import * as m0005 from "./migrations/0005_session_goals_and_thinking_levels.ts";
+import * as m0006 from "./migrations/0006_channel_chat_bindings.ts";
 
 /**
  * Migrations are listed explicitly so they work the same from source and from a bundle, and append-only
@@ -17,6 +18,7 @@ const migrations: Record<string, Migration> = {
 	"0004_session_title_length": m0004,
 	// Demo already recorded this key before the thinking-level backfill was added.
 	"0005_session_goals": m0005,
+	"0006_channel_chat_bindings": m0006,
 };
 
 /** Options shared by the migration entry points. */

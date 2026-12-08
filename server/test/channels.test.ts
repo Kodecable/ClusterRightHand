@@ -220,15 +220,12 @@ const linkAs = async (cookie: string, userId: number, expected: string): Promise
 
 const link = (userId: number): Promise<void> => linkAs(aliceCookie, userId, "Linked.");
 
-const rawThreadFor = async (userId: number, topicId?: number) => {
-	let query = db.selectFrom("channel_threads").selectAll().where("chat_id", "=", String(userId));
-	query = topicId === undefined ? query.where("topic_id", "is", null) : query.where("topic_id", "=", String(topicId));
-	return query.executeTakeFirst();
-};
+const rawThreadFor = (userId: number) =>
+	db.selectFrom("channel_threads").selectAll().where("chat_id", "=", String(userId)).executeTakeFirst();
 
 /** The chat's thread; a draft thread (no session yet) is an error here, so a caller can use its session id. */
-const threadFor = async (userId: number, topicId?: number) => {
-	const row = await rawThreadFor(userId, topicId);
+const threadFor = async (userId: number) => {
+	const row = await rawThreadFor(userId);
 	if (!row) return undefined;
 	if (row.session_id === null) throw new Error("the thread holds a draft, not a session");
 	return row as typeof row & { session_id: string };
@@ -483,13 +480,6 @@ describe("channels", () => {
 		await fake.waitForSent((call) => plainText(call).includes("draft answer"));
 		await runtime.waitForIdle();
 
-		// A new topic starts its own session too.
-		faux.setResponses([fauxAssistantMessage("topic answer")]);
-		fake.text(userId, "topic first", { topicId: 31 });
-		await waitForMessage("Started a new session.", 3);
-		await fake.waitForSent((call) => plainText(call).includes("topic answer"));
-		await runtime.waitForIdle();
-
 		// A bound session that was archived is replaced, and the notice says why.
 		const current = await threadFor(userId);
 		if (!current) throw new Error("no thread");
@@ -701,46 +691,37 @@ describe("channels", () => {
 		expect(fake.callsOf("fileDownload").length).toBe(downloads);
 	});
 
-	it("creates one session per topic and switches with /sessions and history replay", async () => {
+	it("uses the private chat binding for topic messages and commands while ignoring topic buttons", async () => {
 		const userId = 7601;
 		await link(userId);
-		faux.setResponses([fauxAssistantMessage("the answer")]);
-		fake.text(userId, "hello", { topicId: 11 });
-		await fake.waitForSent((call) => plainText(call).includes("the answer"));
-		const topicThread = await db
-			.selectFrom("channel_threads")
-			.selectAll()
-			.where("chat_id", "=", String(userId))
-			.where("topic_id", "=", "11")
-			.executeTakeFirst();
-		expect(topicThread).toBeDefined();
-		expect(await threadFor(userId)).toBeUndefined();
+		const main = await chatSession(userId);
+		const alice = { sessionId: "test", userId: aliceId, username: "alice", kind: "member" as const };
+		const other = await runtime.createSession(alice, { model: model(), rulePreset: "yolo" });
 
-		await newSession(userId, { topicId: 11 });
-		expect((await rawThreadFor(userId, 11))?.session_id).toBeNull();
-		faux.setResponses([fauxAssistantMessage("second topic answer")]);
-		fake.text(userId, "second topic", { topicId: 11 });
-		await fake.waitForSent((call) => plainText(call).includes("second topic answer"));
+		faux.setResponses([fauxAssistantMessage("answer to a topic message")]);
+		fake.text(userId, "message from a topic", { topicId: 11 });
+		await fake.waitForSent((call) => plainText(call).includes("answer to a topic message"));
 		await runtime.waitForIdle();
-		const afterNew = await rawThreadFor(userId, 11);
-		expect(afterNew?.session_id).not.toBe(topicThread?.session_id);
+		const entries = await runtime.entriesPage(main.sessionId, undefined, 20);
+		const inputs = entries.entries.filter((entry) => entry.kind === "crh.user_input");
+		expect(inputs.at(-1)?.model?.[0]).toMatchObject({
+			role: "user",
+			content: expect.arrayContaining([{ type: "text", text: "message from a topic" }]),
+		});
 
-		fake.text(userId, "/sessions", { topicId: 11 });
-		const list = await fake.waitForSent((call) => plainText(call).includes("Switch this chat to a session"));
-		const buttons = (list.body.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] })
-			.inline_keyboard;
-		const oldButton = buttons.flat().find((button) => button.callback_data === `switch:${topicThread?.session_id}`);
-		expect(oldButton).toBeDefined();
-		fake.callback(userId, `switch:${topicThread?.session_id}`, { topicId: 11 });
-		await fake.waitForSent((call) => plainText(call).includes("**You**\n\nhello"));
-		await fake.waitForSent((call) => plainText(call).includes("**Assistant**\n\nthe answer"));
-		const reattached = await db
-			.selectFrom("channel_threads")
-			.selectAll()
-			.where("chat_id", "=", String(userId))
-			.where("topic_id", "=", "11")
-			.executeTakeFirst();
-		expect(reattached?.session_id).toBe(topicThread?.session_id);
+		fake.text(userId, "/new", { topicId: 11 });
+		const lastUpdate = fake.callback(userId, `switch:${other.id}`, { topicId: 11 });
+		await until(async () => {
+			const row = await db.selectFrom("channels").select("cursor").where("name", "=", "testbot").executeTakeFirst();
+			return Number(row?.cursor) >= lastUpdate;
+		});
+		const rows = await db.selectFrom("channel_threads").selectAll().where("chat_id", "=", String(userId)).execute();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(main.id);
+		expect(rows[0]?.session_id).toBeNull();
+		expect(rows[0]?.draft).toBeTruthy();
+		expect(fake.sentCalls().every((call) => String(call.body.chat_id) === String(userId))).toBe(true);
+		expect(fake.sentCalls().some((call) => call.body.message_thread_id !== undefined)).toBe(false);
 	});
 
 	it("replays history in full: the assistant's Markdown and a user's text literally", async () => {
@@ -856,18 +837,18 @@ describe("channels", () => {
 		expect(plainText(empty)).toContain("You have no sessions yet");
 	});
 
-	it("uses one current session without topics", async () => {
+	it("keeps one private chat binding when starting a new session", async () => {
 		const userId = 7701;
 		await link(userId);
 		faux.setResponses([fauxAssistantMessage("plain answer")]);
 		fake.text(userId, "plain hello");
 		await fake.waitForSent((call) => plainText(call).includes("plain answer"));
 		const first = await threadFor(userId);
-		expect(first?.current).toBe(1);
-		expect(first?.topic_id).toBeNull();
+		expect(first?.id).toBeDefined();
 		await newSession(userId);
 		const draft = await rawThreadFor(userId);
 		expect(draft?.session_id).toBeNull();
+		expect(draft?.id).toBe(first?.id);
 		faux.setResponses([fauxAssistantMessage("second plain answer")]);
 		fake.text(userId, "plain second");
 		await fake.waitForSent((call) => plainText(call).includes("second plain answer"));
@@ -875,7 +856,7 @@ describe("channels", () => {
 		const rows = await db.selectFrom("channel_threads").selectAll().where("chat_id", "=", String(userId)).execute();
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.session_id).not.toBe(first?.session_id);
-		expect(rows[0]?.current).toBe(1);
+		expect(rows[0]?.id).toBe(first?.id);
 	});
 
 	it("sends each assistant text piece as its own message and shows a progress draft", async () => {
@@ -912,7 +893,7 @@ describe("channels", () => {
 			mediaType: "image/png",
 		});
 		faux.setResponses([fauxAssistantMessage("nice photo")]);
-		fake.photo(userId, "photo-1", { caption: "look at this" });
+		fake.photo(userId, "photo-1", { caption: "look at this", topicId: 11 });
 		await fake.waitForSent((call) => plainText(call).includes("nice photo"));
 		await waitIdle();
 		const file = await db
@@ -1885,16 +1866,65 @@ describe("channels", () => {
 		expect(fake.sentCalls().some((call) => plainText(call).includes(`/reject ${onlineCall} reason`))).toBe(false);
 		await db.updateTable("external_calls").set({ state: "rejected" }).where("id", "=", onlineCall).execute();
 
-		// Offline: a topic is created on the default channel and the message goes there.
+		// Offline: the card goes to the default channel's private chat.
 		channels.presence.forget(aliceId);
 		const offlineCall = await insertExternalCall(plain.id, "call-offline");
 		await wakeWait(plain.id);
 		const sent = await fake.waitForSent((call) => plainText(call).includes(`/reject ${offlineCall} reason`));
-		expect(fake.callsOf("createForumTopic").length).toBeGreaterThan(0);
-		expect(sent.body.message_thread_id).toBeDefined();
-		// A notification topic is still the default account, not the session's source thread.
+		expect(fake.callsOf("createForumTopic")).toHaveLength(0);
+		expect(sent.body.chat_id).toBe(String(userId));
+		expect(sent.body.message_thread_id).toBeUndefined();
 		expect(plainText(sent)).toContain("Source: Session ");
 		await patchUserSettings(db, aliceId, { defaultChannelAccountId: null, showProgress: true });
+	});
+
+	it("clears progress on switch while the previous session still pushes its reply", async () => {
+		const userId = 8521;
+		await link(userId);
+		const previous = await chatSession(userId);
+		const alice = { sessionId: "test", userId: aliceId, username: "alice", kind: "member" as const };
+		const next = await runtime.createSession(alice, { model: model(), rulePreset: "yolo" });
+		const account = await db
+			.selectFrom("channel_accounts")
+			.select("id")
+			.where("platform_user_id", "=", String(userId))
+			.executeTakeFirstOrThrow();
+		await patchUserSettings(db, aliceId, { defaultChannelAccountId: account.id, showProgress: true });
+		channels.presence.forget(aliceId);
+		let release = (): void => {};
+		const paused = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		try {
+			await channels.sessionEventsSettled(previous.sessionId);
+			const before = fake.calls.length;
+			faux.setResponses([
+				async () => {
+					await paused;
+					return fauxAssistantMessage([fauxToolCall("subagent_list", {})], { stopReason: "toolUse" });
+				},
+				fauxAssistantMessage("previous session's final reply"),
+			]);
+			fake.text(userId, "continue after I switch");
+			const draft = await fake.waitFor("sendMessageDraft", (call) => fake.calls.indexOf(call) >= before);
+			fake.callback(userId, `switch:${next.id}`);
+			const switched = await fake.waitForSent((call) => plainText(call).includes("Switched to"));
+			expect((await threadFor(userId))?.session_id).toBe(next.id);
+			fake.stopGeneration(userId, { draftId: Number(draft.body.draft_id) });
+			release();
+			const reply = await fake.waitForSent((call) => plainText(call).includes("previous session's final reply"));
+			expect(String(reply.body.chat_id)).toBe(String(userId));
+			await settle();
+			await channels.sessionEventsSettled(previous.sessionId);
+			const afterSwitch = fake.calls.slice(fake.calls.indexOf(switched) + 1);
+			expect(afterSwitch.some((call) => call.method === "sendMessageDraft")).toBe(false);
+			expect(afterSwitch.some((call) => plainText(call).includes("This is the session"))).toBe(false);
+			expect(afterSwitch.some((call) => plainText(call) === "Stopped.")).toBe(false);
+		} finally {
+			release();
+			await settle();
+			await patchUserSettings(db, aliceId, { defaultChannelAccountId: null, showProgress: true });
+		}
 	});
 
 	it("routes a session away from a chat relinked to another user", async () => {
@@ -1928,44 +1958,6 @@ describe("channels", () => {
 			).toBe(false);
 		} finally {
 			await patchUserSettings(db, aliceId, { defaultChannelAccountId: null, showProgress: true });
-		}
-	});
-
-	it("retries a notification topic whose creation failed instead of caching the failure", async () => {
-		const userId = 8802;
-		await settle();
-		await link(userId);
-		const alice = { sessionId: "test", userId: aliceId, username: "alice", kind: "member" as const };
-		const session = await runtime.createSession(alice, { model: model(), rulePreset: "yolo" });
-		const account = await db
-			.selectFrom("channel_accounts")
-			.select("id")
-			.where("platform_user_id", "=", String(userId))
-			.executeTakeFirstOrThrow();
-		await patchUserSettings(db, aliceId, { defaultChannelAccountId: account.id, showProgress: false });
-		channels.presence.forget(aliceId);
-		const callId = await insertExternalCall(session.id, "call-topic-retry");
-		const original = runtime.getSession.bind(runtime);
-		let failures = 1;
-		const spy = vi.spyOn(runtime, "getSession").mockImplementation(async (id: string) => {
-			if (id === session.id && failures > 0) {
-				failures -= 1;
-				throw new Error("database is busy");
-			}
-			return original(id);
-		});
-		try {
-			// Reading the session's title fails once while the topic is being created; the rejected creation must
-			// not stay cached, so the next notification can still create the topic and go to the chat.
-			await channels.refreshWaits(session.id);
-			expect(fake.sentCalls().some((call) => plainText(call).includes(`/reject ${callId} reason`))).toBe(false);
-			await channels.refreshWaits(session.id);
-			const sent = await fake.waitForSent((call) => plainText(call).includes(`/reject ${callId} reason`));
-			expect(sent.body.message_thread_id).toBeDefined();
-		} finally {
-			spy.mockRestore();
-			await patchUserSettings(db, aliceId, { defaultChannelAccountId: null, showProgress: true });
-			await db.updateTable("external_calls").set({ state: "rejected" }).where("id", "=", callId).execute();
 		}
 	});
 
@@ -3530,7 +3522,6 @@ describe("channels", () => {
 				channelId: channel.id,
 				platform: "telegram",
 				chatId: String(userId),
-				topicId: null,
 				sessionId,
 			});
 			fake.text(userId, "/quota stop");
@@ -3689,9 +3680,9 @@ describe("channels", () => {
 });
 
 /** Sends /new and waits for the draft it records, not for an earlier message. */
-async function newSession(userId: number, options?: { topicId?: number }): Promise<void> {
+async function newSession(userId: number): Promise<void> {
 	const before = fake.calls.length;
-	fake.text(userId, "/new", options);
+	fake.text(userId, "/new");
 	await fake.waitForSent(
 		(call) =>
 			fake.calls.indexOf(call) >= before &&

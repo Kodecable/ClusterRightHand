@@ -811,19 +811,16 @@ export interface ChannelLinkCodesTable {
 	created_at: CreatedAt;
 }
 
-/** A private chat (and topic) mapped to one session (doc/design/channels.md "Conversations"). */
+/** The session or draft bound to a private chat (doc/design/channels.md "Conversations"). */
 export interface ChannelThreadsTable {
 	id: string;
 	channel_id: string;
 	platform: string;
 	chat_id: string;
-	topic_id: string | null;
 	/** The session the thread is on; null while the thread holds a draft. */
 	session_id: string | null;
 	/** JSON draft settings before the first message starts a session; null on a thread with a session. */
 	draft: string | null;
-	/** 1 for a chat's current session; platforms with topics keep 0. */
-	current: number;
 	created_at: CreatedAt;
 	updated_at: string;
 }

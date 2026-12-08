@@ -3,8 +3,10 @@ import type { Migration } from "kysely/migration";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../src/storage/db.ts";
 import { migrateToLatest, runMigrations } from "../src/storage/migrate.ts";
+import * as m0001 from "../src/storage/migrations/0001_initial.ts";
 import * as m0004 from "../src/storage/migrations/0004_session_title_length.ts";
 import { backfillExplicitThinkingLevels } from "../src/storage/migrations/0005_session_goals_and_thinking_levels.ts";
+import * as m0006 from "../src/storage/migrations/0006_channel_chat_bindings.ts";
 import { type Backend, describeBackends, openTestDb, withDdlLockOn } from "./helpers/db.ts";
 
 // Opening a schema runs the migrator or creates tables under the shared DDL lock; in the full parallel
@@ -298,9 +300,16 @@ describeBackends("initial migration", (backend) => {
 		);
 		expect(await tableColumns(backend, db, "channels")).not.toContain("default_model");
 		expect(await tableColumns(backend, db, "channels")).not.toContain("default_rule_preset");
-		expect(await tableColumns(backend, db, "channel_threads")).toEqual(
-			expect.arrayContaining(["chat_id", "topic_id", "session_id", "draft", "current"]),
-		);
+		expect(await tableColumns(backend, db, "channel_threads")).toEqual([
+			"id",
+			"channel_id",
+			"platform",
+			"chat_id",
+			"session_id",
+			"draft",
+			"created_at",
+			"updated_at",
+		]);
 		// A thread without a session holds a draft until its first message starts the session.
 		expect(await isNotNull(backend, db, "channel_threads", "session_id")).toBe(false);
 		expect(await tableColumns(backend, db, "user_settings")).toEqual([
@@ -378,6 +387,7 @@ describeBackends("initial migration", (backend) => {
 			{ name: "0003_node_extras" },
 			{ name: "0004_session_title_length" },
 			{ name: "0005_session_goals" },
+			{ name: "0006_channel_chat_bindings" },
 		]);
 		expect(await tableNames(backend, db)).toEqual(TABLES);
 	});
@@ -453,8 +463,8 @@ describeBackends("explicit thinking level migration", (backend) => {
 				values ('u1', ${legacy}, ${timestamp}), ('unreadable', 'invalid', ${timestamp})`.execute(db);
 			await sql`insert into model_presets (org_id, kind, model, updated_at)
 				values (${org}, 'title', ${legacy}, ${timestamp}), (${org}, 'review', ${explicit}, ${timestamp})`.execute(db);
-			await sql`insert into channel_threads (id, channel_id, platform, chat_id, draft, current, created_at, updated_at)
-				values ('t1', 'channel', 'test', 'chat', ${JSON.stringify(draft)}, 1, ${timestamp}, ${timestamp})`.execute(db);
+			await sql`insert into channel_threads (id, channel_id, platform, chat_id, draft, created_at, updated_at)
+				values ('t1', 'channel', 'test', 'chat', ${JSON.stringify(draft)}, ${timestamp}, ${timestamp})`.execute(db);
 
 			await backfillExplicitThinkingLevels(db as unknown as Kysely<unknown>);
 
@@ -480,6 +490,74 @@ describeBackends("explicit thinking level migration", (backend) => {
 				{ kind: "title", model: JSON.stringify(stored) },
 			]);
 			expect(JSON.parse(thread.draft ?? "null")).toEqual({ ...draft, model: stored });
+		} finally {
+			await db.destroy();
+		}
+	});
+});
+
+describeBackends("private chat binding migration", (backend) => {
+	it("retires topic and duplicate bindings and preserves live chat bindings and their IDs", async () => {
+		const db = await openTestDb(backend, { migrate: false });
+		try {
+			const schema =
+				backend === "postgres"
+					? (await sql<{ name: string }>`select current_schema() as name`.execute(db)).rows[0]?.name
+					: undefined;
+			const initial = { "0001_initial": m0001 };
+			await withDdlLockOn(backend, () => runMigrations(db, initial, { schema }));
+			const org = await db.selectFrom("orgs").select("id").executeTakeFirstOrThrow();
+			const timestamp = "2026-01-01T00:00:00Z";
+			const old = "2025-12-31T00:00:00Z";
+			const draft = JSON.stringify({ model: { provider: "p", modelId: "m" }, rulePreset: "ask" });
+			await sql`insert into users (id, org_id, username, display_name, kind, status, created_at)
+				values ('u1', ${org.id}, 'u1', 'U1', 'member', 'active', ${timestamp})`.execute(db);
+			for (const [id, source] of [
+				["main", "main-thread"],
+				["duplicate", "old-thread"],
+				["topic", "topic-thread"],
+				["scheduled", null],
+			]) {
+				await sql`insert into sessions (
+					id, org_id, owner_user_id, conversation_id, model, status, created_at, updated_at, root_session_id, last_used_from
+				) values (${id}, ${org.id}, 'u1', ${id}, '{}', 'active', ${timestamp}, ${timestamp}, ${id}, ${source})`.execute(
+					db,
+				);
+			}
+			await sql`insert into channel_threads (
+				id, channel_id, platform, chat_id, topic_id, session_id, draft, current, created_at, updated_at
+			) values
+				('old-thread', 'bot', 'telegram', 'chat', null, 'duplicate', null, 0, ${old}, ${timestamp}),
+				('main-thread', 'bot', 'telegram', 'chat', null, 'main', null, 1, ${timestamp}, ${timestamp}),
+				('topic-thread', 'bot', 'telegram', 'chat', '17', 'topic', null, 0, ${timestamp}, ${timestamp}),
+				('draft-thread', 'bot', 'telegram', 'other', null, null, ${draft}, 1, ${timestamp}, ${timestamp})`.execute(db);
+
+			await withDdlLockOn(backend, () =>
+				runMigrations(db, { ...initial, "0006_channel_chat_bindings": m0006 }, { schema }),
+			);
+
+			const threads = await db.selectFrom("channel_threads").selectAll().orderBy("id").execute();
+			expect(threads).toMatchObject([
+				{ id: "draft-thread", session_id: null, draft },
+				{ id: "main-thread", session_id: "main", draft: null },
+			]);
+			expect(await db.selectFrom("sessions").select(["id", "last_used_from"]).orderBy("id").execute()).toEqual([
+				{ id: "duplicate", last_used_from: "web" },
+				{ id: "main", last_used_from: "main-thread" },
+				{ id: "scheduled", last_used_from: null },
+				{ id: "topic", last_used_from: "web" },
+			]);
+			const kept = await db
+				.selectFrom("channel_threads")
+				.selectAll()
+				.where("id", "=", "main-thread")
+				.executeTakeFirstOrThrow();
+			await expect(
+				db
+					.insertInto("channel_threads")
+					.values({ ...kept, id: "another-thread" })
+					.execute(),
+			).rejects.toThrow(/unique/i);
 		} finally {
 			await db.destroy();
 		}

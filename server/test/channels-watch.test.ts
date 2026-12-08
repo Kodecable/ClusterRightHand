@@ -55,10 +55,8 @@ beforeEach(async () => {
 			channel_id: channelId,
 			platform: "telegram",
 			chat_id: "4242",
-			topic_id: null,
 			session_id: sessionId,
 			draft: null,
-			current: 1,
 			created_at: now,
 			updated_at: now,
 		})

@@ -86,7 +86,6 @@ import {
 	sessionOwner,
 	setChannelCursor,
 	threadById,
-	threadForSession,
 	threadsForSession,
 	unlinkAccount,
 	unlinkUserAccounts,
@@ -174,7 +173,6 @@ interface StatusState {
 	messageId: string;
 	lastSentAt: number;
 	lastText: string;
-	locale: UserSettingsLocale;
 }
 
 interface RunState {
@@ -260,13 +258,13 @@ export class ChannelManager {
 	/** Sessions whose final answer or report reached the owner's chat, until the read mark lands after the run's reply. */
 	readonly #chatReplies = new Set<string>();
 	readonly #drafts = new Map<string, DraftState>();
+	readonly #draftSends = new KeyedQueue("channel draft sends");
 	readonly #statuses = new Map<string, StatusState>();
 	readonly #unlinkedReplied = new Set<string>();
 	/** Wrong link codes are online guesses: the login limiter's per-key failure count fits the chat account. */
 	readonly #linkCodeLimiter = new LoginLimiter();
 	/** Each channel's admin operations, so a reload never overlaps another for the same name. */
 	readonly #channelOps = new KeyedQueue("channel admin queue");
-	readonly #topicCreations = new SingleFlight<ChannelThreadRow | undefined>();
 	/** Set while the manager follows external-call wait changes; cleared on stop. */
 	#unsubscribeExternalCalls: (() => void) | undefined;
 	#waitSyncTimer: ReturnType<typeof setInterval> | undefined;
@@ -352,7 +350,7 @@ export class ChannelManager {
 		this.#waitSyncTimer.unref?.();
 		// A thread's session may be mid-run when crh restarts; watch it so its output still reaches the chat.
 		for (const thread of await listThreads(this.#options.db))
-			if (thread.session_id !== null && (thread.current === 1 || thread.topic_id !== null)) {
+			if (thread.session_id !== null) {
 				await this.#ensureWatcher(thread.session_id);
 			}
 	}
@@ -529,7 +527,6 @@ export class ChannelManager {
 			for (const [sessionId, draft] of this.#drafts) {
 				if (this.#adapters.get(draft.adapterName)?.adapter !== adapter) continue;
 				if (draft.target.chatId !== target.chatId) continue;
-				if ((draft.target.topicId ?? null) !== (target.topicId ?? null)) continue;
 				draft.draftId = this.#nextDraftId();
 				cleared.push([sessionId, draft]);
 			}
@@ -609,7 +606,7 @@ export class ChannelManager {
 	async #onMessage(row: ChannelRow, message: import("./model.ts").InboundMessage): Promise<void> {
 		const adapter = this.#adapters.get(row.name)?.adapter;
 		if (!adapter) return;
-		const target: ChannelTarget = { chatId: message.chatId, topicId: message.topicId };
+		const target: ChannelTarget = { chatId: message.chatId };
 		const command = parseCommand(message.text);
 		if (command !== undefined) {
 			const sender = await this.#runCommand(adapter, row, message, command, target);
@@ -824,9 +821,8 @@ export class ChannelManager {
 		target: ChannelTarget,
 		locale: UserSettingsLocale,
 	): Promise<{ thread: ChannelThreadRow; draft: ChannelDraft | null } | undefined> {
-		const existing = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
-		let previous: "archived" | "unavailable" | undefined;
-		let replacedSessionId: string | null = null;
+		const existing = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId);
+		let previous: { sessionId: string; reason: "archived" | "unavailable" } | undefined;
 		if (existing) {
 			if (existing.session_id === null) {
 				// A draft waits for its first ordinary message to create the session it starts.
@@ -837,21 +833,13 @@ export class ChannelManager {
 				if (session && session.ownerUserId === user.userId && session.status === "active") {
 					return { thread: existing, draft: null };
 				}
-				previous = session?.status === "archived" ? "archived" : "unavailable";
-				replacedSessionId = existing.session_id;
+				previous = {
+					sessionId: existing.session_id,
+					reason: session?.status === "archived" ? "archived" : "unavailable",
+				};
 			}
 		}
-		const thread = await this.#createSessionThread(
-			row,
-			message.chatId,
-			message.topicId,
-			user,
-			adapter,
-			target,
-			locale,
-			previous,
-		);
-		if (replacedSessionId !== null) await this.#releaseWatcherIfUnused(replacedSessionId);
+		const thread = await this.#createSessionThread(row, user, adapter, target, locale, previous);
 		return thread ? { thread, draft: null } : undefined;
 	}
 
@@ -866,16 +854,14 @@ export class ChannelManager {
 		return { ...resolved, rulePreset: settings.defaultRulePreset ?? "ask" };
 	}
 
-	/** Creates a session directly, for a chat or topic with no thread at all or a thread whose session went away. */
+	/** Creates a session directly, for a chat with no thread at all or a thread whose session went away. */
 	async #createSessionThread(
 		row: ChannelRow,
-		chatId: string,
-		topicId: string | null,
 		user: SessionUser,
 		adapter: ChannelAdapter,
 		target: ChannelTarget,
 		locale: UserSettingsLocale,
-		previous?: "archived" | "unavailable",
+		previous?: { sessionId: string; reason: "archived" | "unavailable" },
 	): Promise<ChannelThreadRow | undefined> {
 		const m = messagesFor(locale);
 		const defaults = await this.#sessionDefaults(user);
@@ -891,11 +877,11 @@ export class ChannelManager {
 			const thread = await bindThread(this.#options.db, {
 				channelId: row.id,
 				platform: adapter.platform,
-				chatId,
-				topicId,
+				chatId: target.chatId,
 				sessionId: session.id,
 			});
-			await this.#announceSession(adapter, target, session.id, m, previous);
+			if (previous) await this.#releaseReplacedBinding(previous.sessionId, row.name, target);
+			await this.#announceSession(adapter, target, session.id, m, previous?.reason);
 			return thread;
 		} catch (err) {
 			await adapter.sendText(target, m.couldNotStartSession(errorText(err)));
@@ -942,7 +928,6 @@ export class ChannelManager {
 				channelId: row.id,
 				platform: adapter.platform,
 				chatId: thread.chat_id,
-				topicId: thread.topic_id,
 				sessionId: session.id,
 			});
 			await this.#announceSession(adapter, target, session.id, m);
@@ -1026,7 +1011,7 @@ export class ChannelManager {
 			if (oldest !== undefined) this.#unlinkedReplied.delete(oldest);
 		}
 		const m = messagesFor(localeFromLanguageCode(message.languageCode));
-		await adapter.sendText({ chatId: message.chatId, topicId: message.topicId }, m.linkHelp);
+		await adapter.sendText({ chatId: message.chatId }, m.linkHelp);
 	}
 
 	async #link(
@@ -1035,7 +1020,7 @@ export class ChannelManager {
 		message: import("./model.ts").InboundMessage,
 		code: string,
 	): Promise<void> {
-		const target: ChannelTarget = { chatId: message.chatId, topicId: message.topicId };
+		const target: ChannelTarget = { chatId: message.chatId };
 		const platform = messagesFor(localeFromLanguageCode(message.languageCode));
 		if (code.trim() === "") {
 			await adapter.sendText(target, platform.linkMissingCode);
@@ -1119,10 +1104,10 @@ export class ChannelManager {
 				await adapter.sendText(target, m.invalidChoice("sessions"));
 				return;
 			}
-			await this.#switchToSession(row, adapter, user, session.id, message.chatId, message.topicId, target, m);
+			await this.#switchToSession(row, adapter, user, session.id, target, m);
 			return;
 		}
-		const page = await this.#sessionPage(row, adapter, user, message.chatId, message.topicId, parsed.page, m);
+		const page = await this.#sessionPage(row, adapter, user, message.chatId, parsed.page, m);
 		if (!page) {
 			await adapter.sendText(target, m.noSessions);
 			return;
@@ -1151,7 +1136,6 @@ export class ChannelManager {
 		adapter: ChannelAdapter,
 		user: SessionUser,
 		chatId: string,
-		topicId: string | null,
 		page: number,
 		m: BotMessages,
 	): Promise<{ text: string; buttons: import("./model.ts").ChannelButton[][] } | undefined> {
@@ -1168,7 +1152,7 @@ export class ChannelManager {
 		const currentPage = Math.min(Math.max(page, 1), pages);
 		const sessions = await this.#options.db
 			.selectFrom("sessions")
-			.select(["id", "title", "last_used_from"])
+			.select(["id", "title"])
 			.where("owner_user_id", "=", user.userId)
 			.where("parent_session_id", "is", null)
 			.where("status", "=", "active")
@@ -1177,7 +1161,7 @@ export class ChannelManager {
 			.limit(SESSION_PAGE_SIZE)
 			.offset((currentPage - 1) * SESSION_PAGE_SIZE)
 			.execute();
-		const current = await channelThread(this.#options.db, row.id, adapter.platform, chatId, topicId);
+		const current = await channelThread(this.#options.db, row.id, adapter.platform, chatId);
 		const buttons: import("./model.ts").ChannelButton[][] = sessions.map((session) => [
 			{
 				text: `${session.id === current?.session_id ? "✓ " : ""}${clip(displaySessionTitle(session.title, m), 40)}`,
@@ -1220,15 +1204,14 @@ export class ChannelManager {
 			rulePreset: defaults.rulePreset,
 			disabledExtensions: [],
 		};
-		const previous = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
+		const previous = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId);
 		await saveDraftThread(this.#options.db, {
 			channelId: row.id,
 			platform: adapter.platform,
 			chatId: message.chatId,
-			topicId: message.topicId,
 			draft,
 		});
-		if (previous?.session_id) await this.#releaseWatcherIfUnused(previous.session_id);
+		if (previous?.session_id) await this.#releaseReplacedBinding(previous.session_id, row.name, target);
 		await adapter.sendText(
 			target,
 			m.draftStarted(
@@ -1247,7 +1230,7 @@ export class ChannelManager {
 		target: ChannelTarget,
 		m: BotMessages,
 	): Promise<void> {
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId, message.topicId);
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, message.chatId);
 		if (
 			!thread ||
 			thread.session_id === null ||
@@ -1276,7 +1259,7 @@ export class ChannelManager {
 	async #onButton(row: ChannelRow, press: import("./model.ts").ButtonPress): Promise<void> {
 		const adapter = this.#adapters.get(row.name)?.adapter;
 		if (!adapter) return;
-		const target: ChannelTarget = { chatId: press.chatId, topicId: press.topicId };
+		const target: ChannelTarget = { chatId: press.chatId };
 		const account = await accountByPlatform(this.#options.db, row.id, adapter.platform, press.platformUserId);
 		const user = account ? await this.#sessionUser(account) : undefined;
 		if (!user || !account) {
@@ -1288,7 +1271,7 @@ export class ChannelManager {
 		const m = messagesFor(locale);
 		if (press.data.startsWith("switch:")) {
 			const sessionId = press.data.slice("switch:".length);
-			await this.#switchSession(row, press, user, sessionId, adapter, target, m);
+			await this.#switchToSession(row, adapter, user, sessionId, target, m);
 			return;
 		}
 		if (press.data.startsWith("sessions:")) {
@@ -1325,18 +1308,6 @@ export class ChannelManager {
 		}
 	}
 
-	async #switchSession(
-		row: ChannelRow,
-		press: import("./model.ts").ButtonPress,
-		user: SessionUser,
-		sessionId: string,
-		adapter: ChannelAdapter,
-		target: ChannelTarget,
-		m: BotMessages,
-	): Promise<void> {
-		await this.#switchToSession(row, adapter, user, sessionId, press.chatId, press.topicId, target, m);
-	}
-
 	/**
 	 * Binds a chat to one of the user's sessions and replays its recent history. The reply names the session, so a
 	 * list that changed between showing and choosing is noticed.
@@ -1346,8 +1317,6 @@ export class ChannelManager {
 		adapter: ChannelAdapter,
 		user: SessionUser,
 		sessionId: string,
-		chatId: string,
-		topicId: string | null,
 		target: ChannelTarget,
 		m: BotMessages,
 	): Promise<void> {
@@ -1356,17 +1325,16 @@ export class ChannelManager {
 			await adapter.sendText(target, m.sessionNotYours);
 			return;
 		}
-		const previous = await channelThread(this.#options.db, row.id, adapter.platform, chatId, topicId);
+		const previous = await channelThread(this.#options.db, row.id, adapter.platform, target.chatId);
 		await bindThread(this.#options.db, {
 			channelId: row.id,
 			platform: adapter.platform,
-			chatId,
-			topicId,
+			chatId: target.chatId,
 			sessionId: session.id,
 		});
 		await this.#ensureWatcher(session.id);
 		if (previous?.session_id && previous.session_id !== session.id) {
-			await this.#releaseWatcherIfUnused(previous.session_id);
+			await this.#releaseReplacedBinding(previous.session_id, row.name, target);
 		}
 		await adapter.sendText(target, m.sessionSwitched(displaySessionTitle(session.title, m)));
 		await this.#replayHistory(adapter, target, session.id, m);
@@ -1382,7 +1350,7 @@ export class ChannelManager {
 		page: number,
 		m: BotMessages,
 	): Promise<void> {
-		const view = await this.#sessionPage(row, adapter, user, press.chatId, press.topicId, page, m);
+		const view = await this.#sessionPage(row, adapter, user, press.chatId, page, m);
 		try {
 			if (!view) await adapter.editText(target, press.messageId, m.noSessions);
 			else await adapter.editText(target, press.messageId, view.text, { buttons: view.buttons });
@@ -1485,6 +1453,22 @@ export class ChannelManager {
 			} catch (err) {
 				if (!this.#options.runtime.closing) console.error("channels: watching a session failed:", err);
 			}
+		});
+	}
+
+	/** Clears the old session's progress in this chat before the confirmation message clears its Telegram draft. */
+	async #releaseReplacedBinding(sessionId: string, adapterName: string, target: ChannelTarget): Promise<void> {
+		await this.#eventQueue.run(sessionId, async () => {
+			const draft = this.#drafts.get(sessionId);
+			if (draft?.adapterName === adapterName && draft.target.chatId === target.chatId) {
+				this.#dropDraft(sessionId);
+			}
+			await this.#draftSends.tail(sessionId);
+			const status = this.#statuses.get(sessionId);
+			if (status?.adapterName === adapterName && status.target.chatId === target.chatId) {
+				await this.#clearProgress(sessionId);
+			}
+			await this.#releaseWatcherIfUnused(sessionId);
 		});
 	}
 
@@ -1707,16 +1691,23 @@ export class ChannelManager {
 	async #showProgress(sessionId: string, status: (m: BotMessages) => string): Promise<void> {
 		if (!(await this.#textPushAllowed(sessionId))) return;
 		const route = await this.#routeForSession(sessionId);
-		if (!route) return;
-		if (!route.adapter.capabilities.progress) return;
+		if (!route?.adapter.capabilities.progress) return;
+		const binding =
+			route.thread ??
+			(await channelThread(this.#options.db, route.channelRow.id, route.adapter.platform, route.target.chatId));
+		if (binding?.session_id !== sessionId) return;
 		const settings = await getUserSettings(this.#options.db, route.account.user_id);
 		if (!settings.showProgress) return;
 		const locale = botLocale(settings.locale, route.account.language_code);
 		const m = messagesFor(locale);
 		const text = status(m);
 		const now = this.#now();
-		if (route.adapter.capabilities.drafts && route.adapter.sendDraft && route.thread) {
+		if (route.adapter.capabilities.drafts && route.adapter.sendDraft) {
 			let draft = this.#drafts.get(sessionId);
+			if (draft && (draft.adapterName !== route.adapterName || draft.target.chatId !== route.target.chatId)) {
+				this.#dropDraft(sessionId);
+				draft = undefined;
+			}
 			if (draft) {
 				draft.step = text;
 				// The turn went on after its last message: show progress again without the old throttle or dedupe.
@@ -1738,18 +1729,8 @@ export class ChannelManager {
 				this.#drafts.set(sessionId, draft);
 			}
 			if (now - draft.lastSentAt < this.#progressIntervalMs) return;
-			const shown = draft.step;
-			if (draft.lastText === shown) return;
-			try {
-				await route.adapter.sendDraft(route.target, draft.draftId, shown);
-				draft.adapterName = route.adapterName;
-				draft.target = route.target;
-				draft.lastSentAt = now;
-				draft.lastText = shown;
-				this.#armDraftKeepalive(sessionId, draft);
-			} catch (err) {
-				console.error("channels: sending a progress draft failed:", err);
-			}
+			if (draft.lastText === draft.step) return;
+			await this.#sendProgressDraft(sessionId, draft);
 			return;
 		}
 		// A platform without drafts gets one status message, edited at most every few seconds.
@@ -1758,18 +1739,13 @@ export class ChannelManager {
 		if (existing?.lastText === text) return;
 		try {
 			if (!existing) {
-				const sent = await route.adapter.sendText(
-					route.target,
-					route.thread ? text : m.statusUntrackedSession(text, await this.#sessionTitle(sessionId, locale)),
-					{ disablePreview: true },
-				);
+				const sent = await route.adapter.sendText(route.target, text, { disablePreview: true });
 				this.#statuses.set(sessionId, {
 					adapterName: route.adapterName,
 					target: route.target,
 					messageId: sent.messageId,
 					lastSentAt: now,
 					lastText: text,
-					locale,
 				});
 			} else {
 				await route.adapter.editText(existing.target, existing.messageId, text, { disablePreview: true });
@@ -1789,19 +1765,24 @@ export class ChannelManager {
 	async #resendDraft(sessionId: string): Promise<void> {
 		if (!this.#runs.has(sessionId)) return;
 		const draft = this.#drafts.get(sessionId);
-		if (!draft || draft.suppressed) return;
-		const adapter = this.#adapters.get(draft.adapterName)?.adapter;
-		const sendDraft = adapter?.sendDraft?.bind(adapter);
-		if (!sendDraft) return;
-		const shown = draft.step;
-		try {
-			await sendDraft(draft.target, draft.draftId, shown);
-			draft.lastSentAt = this.#now();
-			draft.lastText = shown;
-			this.#armDraftKeepalive(sessionId, draft);
-		} catch (err) {
-			console.error("channels: restoring a progress draft failed:", err);
-		}
+		if (draft) await this.#sendProgressDraft(sessionId, draft);
+	}
+
+	async #sendProgressDraft(sessionId: string, draft: DraftState): Promise<void> {
+		await this.#draftSends.run(sessionId, async () => {
+			if (this.#drafts.get(sessionId) !== draft || draft.suppressed) return;
+			const adapter = this.#adapters.get(draft.adapterName)?.adapter;
+			if (!adapter?.sendDraft) return;
+			const shown = draft.step;
+			try {
+				await adapter.sendDraft(draft.target, draft.draftId, shown);
+				draft.lastSentAt = this.#now();
+				draft.lastText = shown;
+				this.#armDraftKeepalive(sessionId, draft);
+			} catch (err) {
+				console.error("channels: sending a progress draft failed:", err);
+			}
+		});
 	}
 
 	/** Removes the fallback status message a turn used; a draft disappears by itself. */
@@ -1855,7 +1836,7 @@ export class ChannelManager {
 	async #onGenerationStopped(row: ChannelRow, stop: import("./model.ts").GenerationStopped): Promise<void> {
 		const adapter = this.#adapters.get(row.name)?.adapter;
 		if (!adapter) return;
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, stop.chatId, stop.topicId);
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, stop.chatId);
 		if (!thread || thread.session_id === null) return;
 		const sessionId = thread.session_id;
 		// Telegram keeps stopped drafts around for hours. Only the session's current live draft may stop the
@@ -1868,15 +1849,14 @@ export class ChannelManager {
 			draft.draftId === stop.draftId &&
 			draft.adapterName === row.name &&
 			draft.target.chatId === stop.chatId &&
-			(draft.target.topicId ?? null) === stop.topicId &&
 			!draft.suppressed &&
 			this.#runs.has(sessionId);
 		if (!live) {
 			const seen = draft
-				? `live draft ${draft.draftId} in ${draft.adapterName}:${draft.target.chatId}/${draft.target.topicId ?? "-"}${draft.suppressed ? ", suppressed" : ""}`
+				? `live draft ${draft.draftId} in ${draft.adapterName}:${draft.target.chatId}${draft.suppressed ? ", suppressed" : ""}`
 				: "no live draft";
 			console.log(
-				`channels: ignoring a generation stop for draft ${stop.draftId ?? "?"} in ${row.name}:${stop.chatId}/${stop.topicId ?? "-"} on session ${sessionId}: ${seen}${this.#runs.has(sessionId) ? "" : ", no run"}`,
+				`channels: ignoring a generation stop for draft ${stop.draftId ?? "?"} in ${row.name}:${stop.chatId} on session ${sessionId}: ${seen}${this.#runs.has(sessionId) ? "" : ", no run"}`,
 			);
 			return;
 		}
@@ -1911,17 +1891,13 @@ export class ChannelManager {
 				},
 			);
 			// Stopping from the draft's control answers like /stop does.
-			await adapter.sendText({ chatId: stop.chatId, topicId: stop.topicId }, m.stopped);
+			await adapter.sendText({ chatId: stop.chatId }, m.stopped);
 		} catch (err) {
 			console.error("channels: stopping a turn from a draft failed:", err);
 		}
 	}
 
-	/**
-	 * Where an approval without a session goes: the same rule a session with no chat source uses — nothing
-	 * while the owner is online in the WebUI, otherwise their default notification account. There is no
-	 * session, so no notification topic is created.
-	 */
+	/** The owner's default notification account while they are offline in the WebUI. */
 	async #routeForOwner(owner: string): Promise<Route | undefined> {
 		if (this.#presence.online(owner)) return undefined;
 		const fallback = await defaultNotificationAccount(this.#options.db, owner);
@@ -1946,54 +1922,13 @@ export class ChannelManager {
 		const last = await lastUsedFrom(this.#options.db, sessionId);
 		if (last !== null && last !== "web") {
 			const thread = await threadById(this.#options.db, last);
+			// The source must be a main chat that is still linked to the session owner.
 			if (thread && thread.session_id === sessionId) {
-				// A thread is the source only while the account linked for its chat is the session owner's;
-				// after a relink the session is treated as last used from the WebUI.
 				const route = await this.#routeForThread(thread, owner);
 				if (route) return route;
 			}
 		}
-		if (this.#presence.online(owner)) return undefined;
-		const fallback = await defaultNotificationAccount(this.#options.db, owner);
-		if (!fallback) return undefined;
-		const entry = this.#adapters.get(fallback.channel.name);
-		if (!entry) return undefined;
-		if (entry.adapter.capabilities.topics && entry.adapter.createTopic) {
-			const existing = await threadForSession(this.#options.db, fallback.channel.id, sessionId);
-			const chatId = fallback.account.platform_chat_id ?? fallback.account.platform_user_id;
-			if (existing && existing.chat_id === chatId) {
-				return {
-					adapterName: entry.row.name,
-					adapter: entry.adapter,
-					target: { chatId: existing.chat_id, topicId: existing.topic_id },
-					thread: existing,
-					notification: true,
-					channelRow: entry.row,
-					account: fallback.account,
-				};
-			}
-			const created = await this.#createNotificationTopic(entry.row, entry.adapter, fallback.account, sessionId);
-			if (created) {
-				return {
-					adapterName: entry.row.name,
-					adapter: entry.adapter,
-					target: { chatId: created.chat_id, topicId: created.topic_id },
-					thread: created,
-					notification: true,
-					channelRow: entry.row,
-					account: fallback.account,
-				};
-			}
-		}
-		return {
-			adapterName: entry.row.name,
-			adapter: entry.adapter,
-			target: { chatId: fallback.account.platform_chat_id ?? fallback.account.platform_user_id },
-			thread: undefined,
-			notification: true,
-			channelRow: entry.row,
-			account: fallback.account,
-		};
+		return this.#routeForOwner(owner);
 	}
 
 	async #routeForThread(thread: ChannelThreadRow, owner: string): Promise<Route | undefined> {
@@ -2012,42 +1947,13 @@ export class ChannelManager {
 			return {
 				adapterName: entry.row.name,
 				adapter: entry.adapter,
-				target: { chatId: thread.chat_id, topicId: thread.topic_id },
+				target: { chatId: thread.chat_id },
 				thread,
 				channelRow: entry.row,
 				account,
 			};
 		}
 		return undefined;
-	}
-
-	async #createNotificationTopic(
-		row: ChannelRow,
-		adapter: ChannelAdapter,
-		account: ChannelAccountRow,
-		sessionId: string,
-	): Promise<ChannelThreadRow | undefined> {
-		const key = `${row.id}:${sessionId}`;
-		return this.#topicCreations.run(key, async () => {
-			// A rejected creation must not be cached: SingleFlight removes the entry when it settles, also on throw.
-			const createTopic = adapter.createTopic?.bind(adapter);
-			if (!createTopic) return undefined;
-			const locale = botLocale(await this.#userLocale(account.user_id), account.language_code);
-			const title = clip(await this.#sessionTitle(sessionId, locale), 60);
-			try {
-				const topicId = await createTopic(account.platform_chat_id ?? account.platform_user_id, `CRH: ${title}`);
-				return await bindThread(this.#options.db, {
-					channelId: row.id,
-					platform: adapter.platform,
-					chatId: account.platform_chat_id ?? account.platform_user_id,
-					topicId,
-					sessionId,
-				});
-			} catch (err) {
-				console.error("channels: creating a notification topic failed:", err);
-				return undefined;
-			}
-		});
 	}
 
 	// ---- runtime notifications ----

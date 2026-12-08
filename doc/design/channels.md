@@ -60,15 +60,15 @@ answered once with how to link and otherwise ignored.
 
 ## Conversations
 
-A conversation is one thread of a private chat, mapped to one session (`channel_threads`).
+Each private chat has one current session (`channel_threads`). `/new` starts a draft and
+`/sessions` switches between the user's active sessions, five per page. Messages and commands from
+Telegram private-chat topics act on the same binding. The bot replies in the main private chat and
+handles buttons there. Sessions previously bound to a Telegram topic are still available through
+`/sessions` and the WebUI.
 
-- **Telegram** uses topics in private chats: each topic is one session, and the first message in a new
-  topic starts a session. Without topics, the chat has one current session; `/new` starts a draft and
-  `/sessions` switches between the user's active sessions, five per page.
-- **Satori** has no topics; it uses the current-session commands.
 - **A session created from a chat uses the user's defaults**, the same resolution as the WebUI's new
   session page: the default model (with its thinking level), then the session model preset, then the
-  first offered model, and the default rule preset, else Ask. A chat or topic with no thread yet creates
+  first offered model, and the default rule preset, else Ask. A chat with no thread yet creates
   the session directly on the first message and sends the usual notice. `/sessions` can also attach an
   existing session of that user to the thread.
 - **`/new` records a draft** instead of creating a session at once (`session_id` null and the `draft`
@@ -82,7 +82,7 @@ A conversation is one thread of a private chat, mapped to one session (`channel_
   [Library skill](library.md#skills) is sent as a message with its attachments. Built-in chat
   commands take precedence. An unknown command receives a hint. Files attached to built-in and
   unknown commands are not downloaded or sent.
-- **A new session is announced.** `/new`, the first ordinary message in a chat or topic without a
+- **A new session is announced.** `/new`, the first ordinary message in a chat without a
   thread, and a thread whose session is archived or no longer the user's all send the same notice with
   the session's WebUI link. When the old session is archived or unavailable, the notice says so. It is
   sent before the user's message is submitted, so it appears before the reply.
@@ -185,8 +185,9 @@ Satori, and are never converted from one to the other.
   the mark waits while the tree runs and is written after the reply, and only once the tree is idle: a
   tree that waits for an approval, a signature or a quota stays unread. Approval, signature and quota
   cards never mark a session read, and a send that failed leaves it unread.
-- **Progress** (optional, per user, on by default where the kind has it). Tool calls and thinking are never
-  sent as messages; they can only appear as a status. On Telegram the current step shows as a draft
+- **Progress** (optional, per user, on by default where the kind has it) is shown only for the session
+  currently bound to the destination chat. Switching sessions clears the previous session's progress.
+  Tool calls and thinking can appear as a status. On Telegram the current step shows as a draft
   (`sendMessageDraft`), and each real message starts a new draft. A shown draft is re-sent every 20 seconds
   while the run goes on so it does not expire. While the run waits **for the user** — an approval or a
   signature — no draft is kept: the wait's request message clears it, and neither the keep-alive nor a
@@ -232,12 +233,11 @@ A scheduled run also has its own report, sent to the account its owner chose on 
 
 - **Online in the WebUI** means a request from the user's WebUI in the last 10 minutes, or an open event
   stream. crhs is one process, so presence is kept in memory.
-- A notification to the default channel goes to the session's thread there, creating one when needed:
-  a new topic on Telegram, otherwise a message naming the session with a button to switch to it.
+- A notification to the default channel goes to its private chat and identifies the session. Telegram
+  includes a button to switch to the session where applicable.
 - **A chat thread counts as the session's source only while the account linked for that chat belongs to
-  the session owner.** A session whose chat was unlinked and linked to another user is treated as last
-  used from the WebUI. A shared user's message also records the WebUI as the source, so notifications
-  keep following the owner.
+  the session owner.** Relinked chats use the WebUI routing rule. A shared user's message also records the
+  WebUI as the source, so notifications keep following the owner.
 - Notifications follow the session owner. Users a session is shared with are not notified.
 - **Completion notices.** When a `crh.notice` entry whose data is `{ "type": "jobs", … }` is placed in a
   session, one line per finished job is sent where the session's text goes, rendered from the compact,
@@ -353,7 +353,7 @@ outside a thread carries the session link (a signature card carries its own WebU
 ## Channel kinds
 
 Both kinds implement one internal channel interface: receive messages and button presses; send, edit and
-delete messages; buttons; files; and the optional capabilities drafts, topics, buttons, progress and
+delete messages; buttons; files; and the optional capabilities drafts, buttons, progress and
 markdown. The core uses an optional capability when the channel has it and falls back to text otherwise;
 a card is rendered as Markdown for a `markdown` kind and as plain text for the others.
 
@@ -405,7 +405,7 @@ The protocol is used directly:
   files from `<selfUrl>/telegram/...` without listing them as proxy roots; any other `src` goes through
   the gateway proxy, `GET <base>/v1/proxy/<src>`, which checks it against its proxy roots. The same
   attachment limits apply as for Telegram.
-- **No buttons, topics, drafts or progress.** Approvals travel as `/approve <id>` and `/reject <id>` in
+- **No buttons, drafts or progress.** Approvals travel as `/approve <id>` and `/reject <id>` in
   the text; a notification without a thread appends the session's WebUI link instead of an **Open
   session** button. The management command arguments described under [Conversations](#conversations)
   are the only way to choose.

@@ -1,7 +1,7 @@
 /**
  * The internal chat channel interface (doc/design/channels.md "Channel kinds"). A platform adapter receives
  * messages and button presses and can send, edit and delete messages; the optional capabilities `drafts`,
- * `topics`, `buttons` and `progress` let the core use a better primitive when the platform has one, or fall
+ * `buttons` and `progress` let the core use a better primitive when the platform has one, or fall
  * back to text when it has not. The core never talks to a platform itself, so Satori only has to implement
  * this interface.
  */
@@ -35,10 +35,9 @@ export interface ChannelStatus {
 	logins?: ChannelLogin[];
 }
 
-/** Where a message goes: the platform's chat and, when it has topics, the topic (thread). */
+/** Where a message goes: the platform's chat. */
 export interface ChannelTarget {
 	chatId: string;
-	topicId?: string | null;
 }
 
 export interface ChannelButton {
@@ -135,7 +134,6 @@ export interface InboundMessage {
 	dedupeKey?: string;
 	platformUserId: string;
 	chatId: string;
-	topicId: string | null;
 	displayName: string;
 	/** The platform's language (`zh-hans`, `en`), for a reply before the user is linked. */
 	languageCode?: string | null;
@@ -148,7 +146,6 @@ export interface ButtonPress {
 	updateId: number;
 	platformUserId: string;
 	chatId: string;
-	topicId: string | null;
 	messageId: string;
 	data: string;
 	displayName: string;
@@ -160,7 +157,6 @@ export interface GenerationStopped {
 	updateId: number;
 	platformUserId: string;
 	chatId: string;
-	topicId: string | null;
 	/**
 	 * The draft the user stopped. Telegram keeps stale drafts around for hours, so the manager only stops a turn
 	 * when this is its current live draft (`null` on a platform whose stop control carries no draft id).
@@ -178,8 +174,6 @@ export interface ChannelHandlers {
 export interface ChannelCapabilities {
 	/** A streaming draft with a stop control (`sendMessageDraft` on Telegram). */
 	drafts: boolean;
-	/** Topics/threads in a private chat: one session per topic. */
-	topics: boolean;
 	/** Inline buttons; without them the manager sends no buttons and texts carry command hints. */
 	buttons: boolean;
 	/** A progress draft or status message while a turn runs; without it the manager shows no progress. */
@@ -218,6 +212,4 @@ export interface ChannelAdapter {
 		file: InboundFile,
 		options: DownloadFileOptions,
 	): Promise<{ bytes: Uint8Array; name: string; mediaType: string }>;
-	/** Creates a topic in a private chat and returns its id; present when `capabilities.topics`. */
-	createTopic?(chatId: string, name: string): Promise<string>;
 }

@@ -88,14 +88,8 @@ export class ChannelSessionSettings {
 	}
 
 	/** The session or draft this chat's management commands act on. */
-	async #chatTarget(
-		adapter: ChannelAdapter,
-		row: ChannelRow,
-		user: SessionUser,
-		chatId: string,
-		topicId: string | null,
-	): Promise<ChatTarget> {
-		const thread = await channelThread(this.#options.db, row.id, adapter.platform, chatId, topicId);
+	async #chatTarget(adapter: ChannelAdapter, row: ChannelRow, user: SessionUser, chatId: string): Promise<ChatTarget> {
+		const thread = await channelThread(this.#options.db, row.id, adapter.platform, chatId);
 		if (!thread) return { state: "none" };
 		if (thread.session_id === null) {
 			const draft = parseThreadDraft(thread.draft);
@@ -210,7 +204,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		args: readonly string[] = [],
 	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
+		const state = await this.#chatTarget(adapter, row, user, target.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -254,7 +248,7 @@ export class ChannelSessionSettings {
 		const [, rawPage, rawIndex, hash, tag] = data.split(":");
 		const page = Number.parseInt(rawPage ?? "", 10);
 		const index = Number.parseInt(rawIndex ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -290,7 +284,7 @@ export class ChannelSessionSettings {
 	): Promise<void> {
 		const [, rawPage] = data.split(":");
 		const page = Number.parseInt(rawPage ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -314,7 +308,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		args: readonly string[] = [],
 	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
+		const state = await this.#chatTarget(adapter, row, user, target.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -409,7 +403,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 	): Promise<void> {
 		const [, rawLevel, hash, tag] = data.split(":");
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -440,7 +434,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		args: readonly string[] = [],
 	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
+		const state = await this.#chatTarget(adapter, row, user, target.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -530,7 +524,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 	): Promise<void> {
 		const [, value, tag] = data.split(":");
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -556,7 +550,7 @@ export class ChannelSessionSettings {
 		m: BotMessages,
 		args: readonly string[] = [],
 	): Promise<void> {
-		const state = await this.#chatTarget(adapter, row, user, target.chatId, target.topicId ?? null);
+		const state = await this.#chatTarget(adapter, row, user, target.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -679,7 +673,7 @@ export class ChannelSessionSettings {
 		const [, rawPage, rawIndex, hash, tag] = data.split(":");
 		const page = Number.parseInt(rawPage ?? "", 10);
 		const index = Number.parseInt(rawIndex ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
@@ -716,7 +710,7 @@ export class ChannelSessionSettings {
 	): Promise<void> {
 		const [, rawPage] = data.split(":");
 		const page = Number.parseInt(rawPage ?? "", 10);
-		const state = await this.#chatTarget(adapter, row, user, press.chatId, press.topicId);
+		const state = await this.#chatTarget(adapter, row, user, press.chatId);
 		if (state.state !== "draft" && state.state !== "session") {
 			await this.#replyNoTarget(adapter, state.state, target, m);
 			return;
