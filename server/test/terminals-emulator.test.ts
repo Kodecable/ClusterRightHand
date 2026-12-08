@@ -4,7 +4,7 @@
  * named keys whose bytes depend on the terminal's application-cursor-keys mode.
  */
 import { describe, expect, it } from "vitest";
-import { SCREEN_TEXT_BYTES, sanitizeTerminalTitle, TerminalScreen } from "../src/terminals/emulator.ts";
+import { SCREEN_TEXT_BYTES, START_CURSOR, sanitizeTerminalTitle, TerminalScreen } from "../src/terminals/emulator.ts";
 import { keysToBytes } from "../src/terminals/tools.ts";
 
 const encoder = new TextEncoder();
@@ -51,6 +51,83 @@ describe("TerminalScreen", () => {
 		await write(screen, "prompt$ \u001b[?1h");
 		const snapshot = await screen.snapshot();
 		expect(snapshot).toContain("\u001b[?1h");
+		screen.dispose();
+	});
+
+	it("digests single-line and multi-line progress bar redraws via the headless buffer", async () => {
+		const screen = new TerminalScreen(10, 80);
+		const start = START_CURSOR;
+
+		// Single-line progress bar using CR and erase-line.
+		await write(screen, "Downloading 10%\r\u001b[2KDownloading 50%\r\u001b[2KDownloading 100%\r\nDone\r\n");
+		const first = screen.readSince(start);
+		expect(first.text).toBe("Downloading 100%\nDone");
+		expect(first.text).not.toContain("10%");
+		expect(first.text).not.toContain("50%");
+
+		// Multi-line progress bar using CUU (cursor up) + EL, then scrolled off into scrollback.
+		await write(screen, "step A: 10%\r\nstep B: 20%\r\n\u001b[2A\r\u001b[2Kstep A: 100%\r\n\u001b[2Kstep B: 100%\r\n");
+		// Push those lines into scrollback (> 10 rows).
+		for (let i = 0; i < 12; i++) await write(screen, `tail-${i}\r\n`);
+
+		const second = screen.readSince(first.next);
+		expect(second.text).toContain("step A: 100%\nstep B: 100%");
+		expect(second.text).not.toContain("10%");
+		expect(second.text).not.toContain("20%");
+		expect(second.text).toContain("tail-11");
+		screen.dispose();
+	});
+
+	it("preserves soft-wrapped lines and >1000-line bursts in the scrollback archive", async () => {
+		const screen = new TerminalScreen(5, 20);
+		const start = START_CURSOR;
+		const longLine = "A".repeat(45); // wraps across 3 rows of 20 cols
+		const burst = Array.from({ length: 1200 }, (_, i) => `L-${i}`).join("\r\n");
+		await write(screen, `${longLine}\r\n${burst}\r\n`);
+
+		const result = screen.readSince(start);
+		expect(result.lost).toBe(false);
+		expect(result.text).toContain(longLine);
+		expect(result.text).toContain("L-0");
+		expect(result.text).toContain("L-1199");
+		screen.dispose();
+	});
+
+	it("returns a multi-line progress bar's final values after a read in the middle of it", async () => {
+		const screen = new TerminalScreen(5, 40);
+		await write(screen, "A: 10%\r\nB: 10%\r\n");
+		const first = screen.readSince(START_CURSOR);
+		expect(first.text).toBe("A: 10%\nB: 10%");
+		// The bar is redrawn in place after the reading, then scrolls off the screen.
+		await write(screen, "\u001b[2A\r\u001b[2KA: 100%\r\n\u001b[2KB: 100%\r\n");
+		for (let i = 0; i < 8; i++) await write(screen, `t${i}\r\n`);
+		const second = screen.readSince(first.next);
+		expect(second.text).toBe("A: 100%\nB: 100%\nt0\nt1\nt2\nt3\nt4\nt5\nt6\nt7");
+		// Nothing changed since: nothing is repeated.
+		expect(screen.readSince(second.next).text).toBe("");
+		screen.dispose();
+	});
+
+	it("does not repeat output after a resize reflows it", async () => {
+		const screen = new TerminalScreen(5, 40);
+		for (let i = 0; i < 10; i++) await write(screen, `line-${i} ${"x".repeat(20)}\r\n`);
+		const first = screen.readSince(START_CURSOR);
+		expect(first.text.split("\n")).toHaveLength(10);
+		screen.resize(5, 15);
+		await write(screen, "after-narrow\r\n");
+		const narrow = screen.readSince(first.next);
+		expect(narrow.text).toBe("after-narrow");
+		screen.resize(5, 80);
+		await write(screen, "after-wide\r\n");
+		const wide = screen.readSince(narrow.next);
+		expect(wide.text).toBe("after-wide");
+		// Everything from the start, read once, has each line exactly once and unwrapped.
+		const all = screen.readSince(START_CURSOR).text.split("\n");
+		expect(all).toEqual([
+			...Array.from({ length: 10 }, (_, i) => `line-${i} ${"x".repeat(20)}`),
+			"after-narrow",
+			"after-wide",
+		]);
 		screen.dispose();
 	});
 });

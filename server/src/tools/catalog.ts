@@ -263,10 +263,11 @@ const ptyListTool = define({
 const ptyReadTool = define({
 	name: "pty_read",
 	description:
-		"Read a terminal without blocking: the newest output written since this session's last read, escape " +
-		"sequences stripped, then the current screen with the cursor position. A reading keeps the newest 40 KiB " +
-		"and drops the oldest; while a full-screen program holds the alternate screen there is no output to read, " +
-		"so the screen is the whole answer.",
+		"Read a terminal without blocking: the newest output written since this session's last read, as the " +
+		"terminal rendered it (progress bars and other redraws already applied; a line still on screen at the last " +
+		"read comes back if it changed since), then the current screen with the cursor position. A reading keeps " +
+		"the newest 40 KiB and drops the oldest; while a full-screen program holds the alternate screen there is " +
+		"no output to read, so the screen is the whole answer.",
 	input: z.object({
 		id: z.string().describe("The terminal id pty_open returned"),
 	}),
@@ -279,7 +280,8 @@ const ptyReadTool = define({
 const ptyWatchTool = define({
 	name: "pty_watch",
 	description:
-		"Block until a terminal's output matches a keyword (plain text, escape sequences stripped; while a " +
+		"Block until a terminal's output matches a keyword (plain text as the terminal rendered it, redraws " +
+		"applied, so text a program overwrites at once may never match; while a " +
 		"full-screen program or a multiplexer such as tmux holds the alternate screen, the keyword is matched " +
 		"against the current screen and returns at once when the screen already shows it), rings its " +
 		"bell (when bell is true), the timeout passes, the process exits, the terminal closes or the session " +

@@ -307,7 +307,7 @@ do not get them: an MCP client has a terminal of its own.
 |---|---|
 | `pty_open(node, argv?, privileged?, size?, idle_timeout)` | Opens a terminal created by this session; `idle_timeout` is required |
 | `pty_list()` | The terminals this session created or is associated with; each carries `title` (untrusted program text) |
-| `pty_read(id)` | Non-blocking: the newest output written since this session's last reading (escape sequences stripped, at most 40 KiB, the oldest dropped) and then the current screen as text with the cursor position (at most 8 KiB). Both carry the program's sanitized `title`, marked `title_untrusted`. While a full-screen program holds the alternate screen there is no output to read: the screen is the whole reading |
+| `pty_read(id)` | Non-blocking: the newest output written since this session's last reading (as the headless emulator rendered it, so progress bars and other redraws are already applied; at most 40 KiB, the oldest dropped) and then the current screen as text with the cursor position (at most 8 KiB). Both carry the program's sanitized `title`, marked `title_untrusted`. While a full-screen program holds the alternate screen there is no output to read: the screen is the whole reading |
 | `pty_watch(id, timeout, keywords?, bell?)` | Blocks until one of the conditions, then returns the reason, the matched keyword and the same reading `pty_read` returns |
 | `pty_write(id, text?, keys?)` | Writes text and named keys (`Enter`, `Tab`, `Escape`, `Up`, `Ctrl-C`, …) |
 | `pty_resize(id, rows, cols)` | Resizes it |
@@ -322,8 +322,8 @@ do not get them: an MCP client has a terminal of its own.
   node and the command.
 - **Full-screen programs.** While the headless buffer is the alternate screen
   (`terminal.buffer.active.type === "alternate"`), the program is drawing a picture, not writing a
-  log: that output is not appended to the escape-stripped log, so a reading and the log matching of
-  `pty_watch` never see it. A reading is then the current screen alone, in the screen shape (text,
+  log: output is read from the normal buffer only, so a reading and the output matching of
+  `pty_watch` never see the alternate screen's drawing. A reading is then the current screen alone, in the screen shape (text,
   cursor, size) with a short note that a full-screen program is running. `pty_watch` matches a keyword
   on the alternate screen as soon as the current screen shows it, including when it is already there
   as the watch starts: a multiplexer (tmux, screen) holds the alternate screen for the whole session,
@@ -333,9 +333,12 @@ do not get them: an MCP client has a terminal of its own.
   ([Rules](#rules)). `pty_read`, `pty_watch` and `pty_list` need no decision.
 - **`pty_watch`** is a blocking call, not a job. It ends at the first of:
   - `timeout`, required, at most the configured maximum;
-  - a keyword appearing in the output written since the last watch, matched as plain text after escape
-    sequences are stripped, with a tail kept across chunks so a keyword split between two reads still
-    matches. The window includes output a reading dropped: a reading keeps the newest 40 KiB and drops
+  - a keyword appearing in the output since the last watch, matched as plain text as the emulator
+    rendered it. Each check (after every parsed write) looks at the lines new or changed since the
+    previous check; a line that only grew is checked from a keyword's length before its old end, so a
+    keyword split between two writes still matches and one already on the line does not match again.
+    Redraws are applied first, so text a program draws and overwrites within one write never matches.
+    The window includes output a reading dropped: a reading keeps the newest 40 KiB and drops
     the oldest, and a keyword that appeared in the dropped part still matches — or, while the alternate
     screen is active, a keyword the current screen shows (see **Full-screen programs** above);
   - a bell, when `bell` is set: a BEL the terminal parser sees on its own, not the BEL that ends an OSC
@@ -553,19 +556,26 @@ part of the contract for the WebUI and the API.
   `not_waiting`, `not_running`, `not_connected`, `exited`, `invalid_key`, `timeout_too_large`,
   `authorization_declined`, and the node's own `busy`, `invalid_spec`, `privileged_unsupported` and
   `privileged_unavailable`.
-- **Output reads and watches.** crhs keeps a bounded (256 KiB) escape-stripped text log beside the
-  emulator. Each session has two marks in it: `read`, where its next reading starts, and `scan`, where
-  its next keyword match starts. A reading is the newest 40 KiB of the output since `read` (the oldest
-  is dropped and the note says so), then the screen, cut to 8 KiB from the bottom so the prompt and the
-  newest lines survive. It moves `read` back to the screen's start: the lines still on screen can still
-  change, so they come back as text once they scroll away. `pty_watch` matches plain text from `scan`,
-  keeping a keyword-length tail across chunks, and ends by consuming the log: `scan` moves to its end.
-  A read does not move `scan`, so when it dropped the oldest output to keep the newest, the dropped part
-  stays matchable. Output written while the parser is on the alternate screen is not appended to that
-  log: a reading then returns the screen alone and both marks move to the log's end, and `pty_watch`
-  matches the alternate screen against the screen it started with. The switch is taken from the headless
+- **Output reads and watches.** Output is read from the headless emulator's normal buffer, so `\r`,
+  erase-line, cursor-up redraws and the like are already applied: a progress bar contributes its final
+  state, not every frame. Rows that scroll off the normal screen are archived as the emulator rendered
+  them (bounded, 256 KiB of text), synchronously on each scroll so a burst longer than the emulator's
+  scrollback loses nothing; an xterm marker tracks the first unarchived row through scrolling, trimming
+  and resize reflow. Soft-wrapped rows are joined into logical lines, and the archive boundary never
+  splits one, so a reflow does not change the text. Each session has two marks: `read`, where its next
+  reading starts, and `scan`, where its next keyword match starts. A mark is the screen's top when it
+  was taken plus the screen lines already delivered. A reading is the logical lines from the mark on
+  (archive, then the normal screen) minus the leading lines equal to the delivered ones, so unchanged
+  lines are not repeated and a line redrawn after a reading (a progress bar that finished later) comes
+  back in its final form. It keeps the newest 40 KiB (the oldest is dropped and the note says so), then
+  the screen, cut to 8 KiB from the bottom so the prompt and the newest lines survive. A reading moves
+  `read`; it moves `scan` too unless it dropped output, so the dropped part stays matchable.
+  `pty_watch` matches from `scan` and ends by consuming what it saw. While the parser is on the
+  alternate screen the normal buffer does not change: a reading then returns the screen alone and both
+  marks move past the normal screen as it stands, and `pty_watch` matches the alternate screen against
+  the screen it started with. The switch is taken from the headless
   buffer's `onBufferChange` event, never by parsing escape sequences. A dropped data connection continues
-  both streams, so the log and every watch continue too.
+  both streams, so the archive and every watch continue too.
 - **User input in the browser.** The headless emulator answers terminal queries, and a browser must not
   add its own answer. In @xterm/xterm 6.0.0, `CoreService.triggerDataEvent(data, wasUserInput)` fires
   `coreService.onUserInput` synchronously immediately before `onData` when — and only when — the data is

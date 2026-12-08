@@ -278,6 +278,21 @@ describe("terminal tools", () => {
 		expect(second.content[0]?.text).toContain("three");
 	});
 
+	it("digests progress bar redraws in pty_read output", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		const frames = Array.from({ length: 20 }, (_, i) => `progress: ${(i + 1) * 5}%`).join("\r");
+		sendText(connection, `${frames}\r\nFinished!\r\n`);
+		await waitFor("finished", async () => (await terminals.screen(terminal)).text.includes("Finished!"));
+
+		const read = await ptyRead(ctx, { id: terminal.id });
+		const [output] = (read.content[0]?.text ?? "").split("\n[screen]\n");
+		expect(output).toContain("progress: 100%");
+		expect(output).toContain("Finished!");
+		expect(output).not.toContain("progress: 5%");
+		expect(output).not.toContain("progress: 50%");
+	});
+
 	it("keeps the newest output and drops the oldest", async () => {
 		const terminal = await openFromTool(ctx, node);
 		const connection = await connectData(terminal.id);
@@ -311,6 +326,19 @@ describe("terminal tools", () => {
 		// The watch consumed the log: a second watch for the same text times out.
 		const second = await ptyWatch(ctx, { id: terminal.id, timeout: 0.3, keywords: ["ready>"] });
 		expect(second.details?.reason).toBe("timeout");
+	});
+
+	it("does not match a consumed keyword again when its line grows", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		sendText(connection, "host ready> ");
+		await waitFor("prompt", async () => (await terminals.screen(terminal)).text.includes("ready>"));
+		const first = await ptyWatch(ctx, { id: terminal.id, timeout: 2, keywords: ["ready>"] });
+		expect(first.details?.reason).toBe("keyword");
+		// Typing on the prompt line changes the line, but the keyword on it was already consumed.
+		const watching = ptyWatch(ctx, { id: terminal.id, timeout: 0.4, keywords: ["ready>"] });
+		sendText(connection, "ls -la");
+		expect((await watching).details?.reason).toBe("timeout");
 	});
 
 	it("still matches a keyword in output a read dropped", async () => {

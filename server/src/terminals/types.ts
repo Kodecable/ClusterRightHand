@@ -9,7 +9,7 @@
 import type { AuthorizationOption, PtyApproval, PtyViewer } from "@crh/api";
 import type { DataFrame } from "@crh/protocol";
 import type { WebSocket } from "ws";
-import type { ScreenSnapshot, TerminalScreen } from "./emulator.ts";
+import type { ScreenCursor, ScreenSnapshot, TerminalScreen } from "./emulator.ts";
 
 /** The terminal's state: `opening` while its approval or authorization is pending. */
 export type TerminalState = "opening" | "running" | "exited";
@@ -86,11 +86,12 @@ export interface TerminalApprovalDecision {
  * Where one session stands on a terminal's output (doc/design/pty.md "Agent tools"). `read` is where the next
  * reading starts; `scan` is where the next keyword match starts. They differ because a reading keeps the newest
  * output and drops the oldest, while a keyword in the dropped part must still match: a read that dropped output
- * leaves `scan` behind.
+ * leaves `scan` behind. Each is a {@link ScreenCursor}: the screen's top when it was taken plus the screen lines
+ * already delivered, so a line redrawn after a reading comes back in its final form.
  */
 export interface TerminalMarks {
-	read: number;
-	scan: number;
+	read: ScreenCursor;
+	scan: ScreenCursor;
 }
 
 /**
@@ -173,7 +174,7 @@ export interface Terminal {
 	approvalDecision: TerminalApprovalDecision | null;
 	/** The running `pty_watch` calls, by tool call key; each callback re-checks its conditions. */
 	watches: Map<string, () => void>;
-	/** Where each session stands on the stripped log: see {@link TerminalMarks}. */
+	/** Where each session stands on the terminal's output: see {@link TerminalMarks}. */
 	cursors: Map<string, TerminalMarks>;
 	/** A tool call waiting for the open to finish; settled when the terminal runs or fails. */
 	openWaiter: { resolve: () => void; reject: (err: Error) => void } | null;

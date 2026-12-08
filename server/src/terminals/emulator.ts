@@ -3,16 +3,17 @@
  * output so a joining viewer gets the current screen at once, the agent tools get a text snapshot,
  * and a BEL is seen by the parser (an OSC terminator's BEL therefore never rings it).
  *
- * Alongside the parser the module keeps a bounded escape-stripped log of the output. `pty_read
- * output` and `pty_watch` work on that log, so matching is plain text and a keyword split between
- * two chunks still matches. While the parser is on the alternate screen (a full-screen program),
- * its output is not logged: the alternate screen is the program's current picture, not output to
- * read back (doc/design/pty.md "Agent tools").
+ * Alongside the parser the module keeps a bounded, buffer-rendered log of lines that scroll out of
+ * the normal screen. Because the log is read from `@xterm/headless`'s own normal buffer, progress
+ * bar redraws (`\r`, `ESC[K`, `ESC[A`, …) are digested before reaching `pty_read` and `pty_watch`.
+ * While the parser is on the alternate screen (a full-screen program), its output is not logged:
+ * the alternate screen is the program's current picture, not output to read back
+ * (doc/design/pty.md "Agent tools").
  */
 
 import type { SerializeAddon as SerializeAddonType } from "@xterm/addon-serialize";
 import serializeAddon from "@xterm/addon-serialize";
-import type { Terminal as TerminalType } from "@xterm/headless";
+import type { IMarker, Terminal as TerminalType } from "@xterm/headless";
 import headless from "@xterm/headless";
 import { tailUtf8 } from "../util/text.ts";
 
@@ -22,7 +23,7 @@ import { tailUtf8 } from "../util/text.ts";
 const { SerializeAddon } = serializeAddon;
 const { Terminal } = headless;
 
-/** The escape-stripped text kept for reads and watches, in characters. */
+/** The most archived text (rows rendered by the parser) kept for reads and watches, in characters. */
 export const TEXT_LOG_CHARS = 256 * 1024;
 /**
  * The most screen text one read returns, in UTF-8 bytes. The bottom of the screen is what matters — the prompt,
@@ -61,49 +62,44 @@ export interface ScreenSnapshot {
 }
 
 /**
- * Strips ANSI escape sequences incrementally. The state survives across chunks, so a sequence split
- * between two writes never leaks into the text. BEL, C0 controls and control characters that are
- * not part of a sequence are kept; a terminal reads them as text is not the case, but the caller
- * only searches and displays the result.
+ * Where a reader stands on the output (doc/design/pty.md "Agent tools"). `archived` is how many rows had
+ * scrolled into the archive when it last looked — the top of the normal screen then — and `seen` is the
+ * screen part, as logical lines, it was given then. Lines still on the screen can be redrawn (`\r`,
+ * `ESC[K`, `ESC[nA`), so a reader stays at the screen's top and the next reading compares against `seen`:
+ * unchanged lines are not repeated, a redrawn line comes back in its final form. Logical lines join
+ * soft-wrapped rows, so a resize's reflow does not change what a reader sees.
  */
-class EscapeStripper {
-	#state: "ground" | "esc" | "csi" | "osc" | "string" | "string-esc" = "ground";
-
-	strip(input: string): string {
-		let out = "";
-		for (const ch of input) {
-			switch (this.#state) {
-				case "ground":
-					if (ch === "\u001b") this.#state = "esc";
-					else out += ch;
-					break;
-				case "esc":
-					if (ch === "[") this.#state = "csi";
-					else if (ch === "]") this.#state = "osc";
-					else if (ch === "P" || ch === "X" || ch === "^" || ch === "_") this.#state = "string";
-					else if (ch === "\u001b") this.#state = "esc";
-					else this.#state = "ground";
-					break;
-				case "csi":
-					// Parameters and intermediates, then one final byte in @..~.
-					if (ch >= "@" && ch <= "~") this.#state = "ground";
-					else if (ch === "\u001b") this.#state = "esc";
-					break;
-				case "osc":
-					// OSC ends with BEL or ST (ESC \). Its BEL is a terminator, not a bell.
-					if (ch === "\u0007" || ch === "\u001b") this.#state = ch === "\u0007" ? "ground" : "string-esc";
-					break;
-				case "string":
-					if (ch === "\u001b") this.#state = "string-esc";
-					break;
-				case "string-esc":
-					this.#state = ch === "\\" ? "ground" : ch === "\u001b" ? "string-esc" : "string";
-					break;
-			}
-		}
-		return out;
-	}
+export interface ScreenCursor {
+	readonly archived: number;
+	readonly seen: readonly string[];
 }
+
+/** A reader that has seen nothing: its first reading starts at the terminal's first output. */
+export const START_CURSOR: ScreenCursor = { archived: 0, seen: [] };
+
+/** What {@link TerminalScreen.readSince} returns. */
+export interface DigestedRead {
+	/** The lines new or changed since the cursor, joined by `\n`. */
+	text: string;
+	/** Where the reader stands after this reading. */
+	next: ScreenCursor;
+	/** Rows after the cursor already left the bounded archive. */
+	lost: boolean;
+}
+
+/** One normal-buffer row that scrolled off the screen, as xterm rendered it. */
+interface ArchivedRow {
+	text: string;
+	/** The row continues the previous one (a soft wrap), so no line break precedes it. */
+	wrapped: boolean;
+}
+
+/**
+ * The most rows a single long logical line may hold back from the archive. The archive boundary waits
+ * for a logical line to end so a reflow never splits it, but a line longer than this is archived row by
+ * row before the parser's own scrollback (1000 rows) drops its top.
+ */
+const MAX_PENDING_WRAPPED_ROWS = 500;
 
 /**
  * One terminal's screen state. Writes are applied in order; `whenIdle` waits for the parser, so a
@@ -112,10 +108,22 @@ class EscapeStripper {
 export class TerminalScreen {
 	readonly #terminal: TerminalType;
 	readonly #serializer: SerializeAddonType = new SerializeAddon();
-	/** Absolute offset (characters) of the oldest text still in the log. */
-	#logStart = 0;
-	#log = "";
-	#stripper = new EscapeStripper();
+	/**
+	 * The archive: normal-buffer rows that scrolled off the screen, rendered by xterm, so redraws are
+	 * already applied. Rows before `#logHead` were dropped to the {@link TEXT_LOG_CHARS} bound.
+	 */
+	#log: ArchivedRow[] = [];
+	#logHead = 0;
+	#logChars = 0;
+	/** Rows ever archived: the absolute index of the next archived row. */
+	#archivedRows = 0;
+	/** Counts normal-screen writes, so a watch skips a check when nothing changed. */
+	#normalGen = 0;
+	/**
+	 * The first normal-buffer row not yet archived. An xterm marker follows its row through scrolling,
+	 * scrollback trimming and resize reflow, where a row number computed from `baseY` would drift.
+	 */
+	#boundary: IMarker | undefined;
 	#bell = 0;
 	#title = "";
 	readonly #bellListeners = new Set<() => void>();
@@ -168,6 +176,12 @@ export class TerminalScreen {
 			for (const listener of this.#alternateListeners) listener(alternate, text);
 		});
 		this.#terminal.loadAddon(this.#serializer);
+		this.#boundary = this.#terminal.registerMarker(0);
+		// Fires synchronously for each scrolled line, so a burst longer than the parser's scrollback is
+		// archived row by row before its top is trimmed.
+		this.#terminal.onScroll(() => {
+			if (this.#terminal.buffer.active.type === "normal") this.#archive();
+		});
 	}
 
 	get terminal(): TerminalType {
@@ -175,14 +189,12 @@ export class TerminalScreen {
 	}
 
 	/**
-	 * Feeds raw output: the parser sees it, and the stripped log keeps it only when it was written
-	 * outside the alternate screen. A write that enters or leaves the alternate screen is dropped
-	 * whole: without parsing escapes it cannot be split, and a full-screen program's drawing must
-	 * never reach the log.
+	 * Feeds raw output to the parser. Reads come from the parser's normal buffer, so a full-screen
+	 * program's drawing on the alternate screen never reaches them; a write that enters or leaves the
+	 * alternate screen does not count as a normal-screen change.
 	 */
 	write(data: Uint8Array): void {
 		if (this.#disposed) return;
-		const text = new TextDecoder().decode(data);
 		this.#writes = this.#writes.then(
 			() =>
 				new Promise<void>((resolve) => {
@@ -190,7 +202,10 @@ export class TerminalScreen {
 					const wasAlternate = this.#alternate;
 					this.#bufferChanged = false;
 					this.#terminal.write(data, () => {
-						if (!wasAlternate && !this.#alternate && !this.#bufferChanged) this.#append(text);
+						if (!wasAlternate && !this.#alternate && !this.#bufferChanged) {
+							this.#archive();
+							this.#normalGen++;
+						}
 						resolve();
 					});
 				}),
@@ -254,22 +269,40 @@ export class TerminalScreen {
 		return this.#visibleText();
 	}
 
-	/** The escape-stripped text written since absolute offset `offset`, capped. */
-	textSince(offset: number): { text: string; next: number; lost: boolean } {
-		const from = Math.max(offset, this.#logStart);
-		const start = Math.max(0, from - this.#logStart);
-		const text = this.#log.slice(start);
-		return { text, next: this.#logStart + this.#log.length, lost: from > offset };
+	/** A cursor that has seen everything written so far, the current screen included. */
+	cursorNow(): ScreenCursor {
+		return { archived: this.#archivedRows, seen: this.#linesFrom(this.#archivedRows) };
 	}
 
-	/** The absolute offset the log starts at; a reader cursor behind it lost output. */
-	get logStart(): number {
-		return this.#logStart;
+	/** Counts normal-screen writes; unchanged means a watch has nothing new to check. */
+	get normalGen(): number {
+		return this.#normalGen;
 	}
 
-	/** The absolute offset just past the newest stripped output. */
-	get logEnd(): number {
-		return this.#logStart + this.#log.length;
+	/**
+	 * The output since `cursor`: the logical lines from the cursor's screen top on, archived rows and
+	 * then the current normal screen, minus the leading lines equal to what the cursor already saw. A
+	 * line redrawn since — a progress bar finishing after a reading — differs and comes back whole.
+	 *
+	 * With `overlap`, the first changed line, when it only grew, starts `overlap` characters before
+	 * where it ended: a watch then sees the new text plus enough to match a keyword split across
+	 * writes, without matching a keyword on that line again.
+	 */
+	readSince(cursor: ScreenCursor, overlap?: number): DigestedRead {
+		const logStart = this.#logStart;
+		const lost = cursor.archived < logStart;
+		const lines = this.#linesFrom(Math.max(cursor.archived, logStart));
+		// Lines lost from the archive break the alignment with `seen`: everything left is new.
+		const seen = lost ? [] : cursor.seen;
+		let same = 0;
+		while (same < lines.length && same < seen.length && lines[same] === seen[same]) same++;
+		const fresh = lines.slice(same);
+		if (overlap !== undefined && fresh.length > 0 && same < seen.length) {
+			const before = seen[same] as string;
+			const now = fresh[0] as string;
+			if (now.startsWith(before)) fresh[0] = now.slice(Math.max(0, before.length - overlap));
+		}
+		return { text: fresh.join("\n"), next: this.cursorNow(), lost };
 	}
 
 	/** The visible screen as text, trailing blank lines removed, cut to {@link SCREEN_TEXT_BYTES} from the bottom. */
@@ -299,6 +332,8 @@ export class TerminalScreen {
 	resize(rows: number, cols: number): void {
 		if (this.#disposed) return;
 		this.#terminal.resize(cols, rows);
+		// A narrower reflow pushes rows into the scrollback without a scroll event: archive them now.
+		if (this.#terminal.buffer.active.type === "normal") this.#archive();
 	}
 
 	dispose(): void {
@@ -308,6 +343,8 @@ export class TerminalScreen {
 		this.#dataListeners.clear();
 		this.#alternateListeners.clear();
 		this.#titleListeners.clear();
+		this.#boundary?.dispose();
+		this.#boundary = undefined;
 		this.#terminal.dispose();
 	}
 
@@ -337,14 +374,83 @@ export class TerminalScreen {
 		return kept.join("\n");
 	}
 
-	#append(text: string): void {
-		const stripped = this.#stripper.strip(text);
-		if (stripped === "") return;
-		this.#log += stripped;
-		const over = this.#log.length - TEXT_LOG_CHARS;
-		if (over > 0) {
-			this.#log = this.#log.slice(over);
-			this.#logStart += over;
+	/** The absolute index of the oldest row still in the archive. */
+	get #logStart(): number {
+		return this.#archivedRows - (this.#log.length - this.#logHead);
+	}
+
+	/** The first normal-buffer row not archived; the screen's top when the marker is gone (a reset). */
+	#boundaryRow(): number {
+		const marker = this.#boundary;
+		if (marker && !marker.isDisposed && marker.line >= 0) return marker.line;
+		return this.#terminal.buffer.normal.baseY;
+	}
+
+	/** Renders a normal-buffer row; trailing blanks stay when the next row continues it. */
+	#rowText(y: number): { text: string; wrapped: boolean } {
+		const normal = this.#terminal.buffer.normal;
+		const line = normal.getLine(y);
+		const nextWrapped = normal.getLine(y + 1)?.isWrapped ?? false;
+		return { text: line?.translateToString(!nextWrapped) ?? "", wrapped: line?.isWrapped ?? false };
+	}
+
+	/**
+	 * The logical lines from absolute archive row `from` on: the archived rows, then the normal screen
+	 * from the boundary down to its last non-blank row. Trailing empty lines are dropped.
+	 */
+	#linesFrom(from: number): string[] {
+		let text = "";
+		let any = false;
+		const append = (row: { text: string; wrapped: boolean }) => {
+			if (any && !row.wrapped) text += "\n";
+			text += row.text;
+			any = true;
+		};
+		// Archived rows are numbered consecutively, so the cursor's row is found by subtraction.
+		for (let index = this.#logHead + Math.max(0, from - this.#logStart); index < this.#log.length; index++) {
+			append(this.#log[index] as ArchivedRow);
 		}
+		const normal = this.#terminal.buffer.normal;
+		const top = this.#boundaryRow();
+		let bottom = normal.length - 1;
+		while (bottom >= top && (normal.getLine(bottom)?.translateToString(true) ?? "") === "") bottom--;
+		for (let y = top; y <= bottom; y++) append(this.#rowText(y));
+		if (!any) return [];
+		const lines = text.split("\n");
+		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+		return lines;
+	}
+
+	/**
+	 * Moves the rows that scrolled off the normal screen into the archive and the boundary after them.
+	 * The boundary stops at the start of a logical line, so a soft-wrapped line is never split between
+	 * the archive and the screen, where a later reflow would render it differently on each side.
+	 */
+	#archive(): void {
+		const normal = this.#terminal.buffer.normal;
+		const marker = this.#boundary;
+		const valid = marker !== undefined && !marker.isDisposed && marker.line >= 0;
+		const from = this.#boundaryRow();
+		let to = normal.baseY;
+		while (to > from && to - from < MAX_PENDING_WRAPPED_ROWS && (normal.getLine(to)?.isWrapped ?? false)) to--;
+		if (to <= from && valid) return;
+		for (let y = from; y < to; y++) {
+			const row = this.#rowText(y);
+			this.#log.push(row);
+			this.#archivedRows++;
+			this.#logChars += row.text.length + (row.wrapped ? 0 : 1);
+		}
+		while (this.#logChars > TEXT_LOG_CHARS && this.#logHead < this.#log.length) {
+			const dropped = this.#log[this.#logHead++] as ArchivedRow;
+			this.#logChars -= dropped.text.length + (dropped.wrapped ? 0 : 1);
+		}
+		// Dropped rows are compacted away in bulk, not shifted one at a time.
+		if (this.#logHead > 4096 && this.#logHead * 2 > this.#log.length) {
+			this.#log = this.#log.slice(this.#logHead);
+			this.#logHead = 0;
+		}
+		marker?.dispose();
+		// A marker is placed relative to the cursor's absolute row.
+		this.#boundary = this.#terminal.registerMarker(Math.max(to, 0) - (normal.baseY + normal.cursorY));
 	}
 }
