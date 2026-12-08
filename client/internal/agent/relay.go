@@ -222,8 +222,7 @@ func (a *Agent) finishRelayed(t *task, exit *protocol.TaskExit) {
 			// The input decided this task: a result the peer reported would contradict the failure.
 			exit.Result = nil
 		}
-		t.done, t.result = true, exit
-		t.signalDone()
+		a.finishTaskLocked(t, exit)
 		a.mu.Unlock()
 
 		t.run.finished(t)

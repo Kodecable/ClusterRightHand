@@ -29,6 +29,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/daemon"
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/helper"
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
+	"github.com/Kodecable/ClusterRightHand/client/internal/sdnotify"
 	"github.com/Kodecable/ClusterRightHand/client/internal/transport"
 	"github.com/Kodecable/ClusterRightHand/client/internal/upgrade"
 	"github.com/Kodecable/ClusterRightHand/client/internal/version"
@@ -68,6 +69,7 @@ func runWithDebug(ctx context.Context, configPath string, startDebug func(contex
 	// the default, so the standard library's log (the debug build's pprof lines) goes through it.
 	log := logging.New(os.Stderr)
 	slog.SetDefault(log)
+	notify := sdnotify.FromEnvironment(log)
 	// The process context exists before anything else: a debug listener started below stops when the
 	// process is asked to shut down, including the early-exit paths.
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
@@ -131,6 +133,7 @@ func runWithDebug(ctx context.Context, configPath string, startDebug func(contex
 		Env:               env,
 		Metrics:           collector.Collect,
 		Logger:            log,
+		Notify:            notify,
 	})
 	outputDir, err := filepath.Abs(first.Output.Dir)
 	if err != nil {
@@ -417,6 +420,7 @@ func runPrivilegedWithDebug(ctx context.Context, configPath string, noPersistUse
 	// the default, so the standard library's log (the debug build's pprof lines) goes through it.
 	logger := logging.New(os.Stderr)
 	slog.SetDefault(logger)
+	notify := sdnotify.FromEnvironment(logger)
 	// The process context exists before anything else: a debug listener started below stops when the
 	// process is asked to shut down, including the early-exit paths.
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
@@ -447,6 +451,7 @@ func runPrivilegedWithDebug(ctx context.Context, configPath string, noPersistUse
 		Log:           localLog,
 		Env:           env,
 		Logger:        logger,
+		Notify:        notify,
 		NoPersistUsed: noPersistUsed,
 	})
 	if err != nil {

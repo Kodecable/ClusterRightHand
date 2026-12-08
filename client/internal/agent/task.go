@@ -207,6 +207,14 @@ type taskRun interface {
 // signalDone closes doneCh once, when the task's outcome is recorded.
 func (t *task) signalDone() { t.doneOnce.Do(func() { close(t.doneCh) }) }
 
+// finishTaskLocked records the task's outcome and wakes anyone waiting for it, including the
+// systemd status watcher. a.mu must be held.
+func (a *Agent) finishTaskLocked(t *task, exit *protocol.TaskExit) {
+	t.done, t.result = true, exit
+	t.signalDone()
+	a.wakeStatus()
+}
+
 // emitTransfer sends one chunk of a pull task's content on the data connection, if the transfer
 // goroutine has attached one. A missing connection is a cancelled transfer.
 func (a *Agent) emitTransfer(t *task, data []byte) error {
@@ -373,6 +381,8 @@ func (a *Agent) start(ctx context.Context, ts *protocol.TaskStart) (any, error) 
 	a.mu.Lock()
 	a.acceptLocked(t.id)
 	a.tasks[t.id] = t
+	a.received++
+	a.wakeStatus()
 	a.mu.Unlock()
 	run.registered(a, t)
 	// The peer may have been closed while this request was handled, and the sweep after the session
@@ -674,6 +684,7 @@ func (a *Agent) launch(t *task) {
 		return
 	}
 	t.started = true
+	a.wakeStatus()
 	run := t.run
 	a.mu.Unlock()
 	go a.forward(t)

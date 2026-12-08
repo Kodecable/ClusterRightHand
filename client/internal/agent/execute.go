@@ -150,8 +150,7 @@ func (a *Agent) execute(ctx context.Context, t *task, in io.Reader) {
 		// The input decided this task: a result the executor produced would contradict the failure.
 		exit.Result = nil
 	}
-	t.done, t.result = true, exit
-	t.signalDone()
+	a.finishTaskLocked(t, exit)
 	a.mu.Unlock()
 	a.wake()
 }
@@ -175,8 +174,7 @@ func (a *Agent) executePull(t *task) {
 		exit.Cancelled = false
 		exit.Result = nil
 	}
-	t.done, t.result = true, exit
-	t.signalDone()
+	a.finishTaskLocked(t, exit)
 	a.mu.Unlock()
 	a.wake()
 }

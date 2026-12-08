@@ -64,6 +64,8 @@ X-CRH-Managed=1
 ` + metaLine(mode, configPath, version) + `
 
 [Service]
+Type=notify
+NotifyAccess=main
 User=` + user + `
 Group=` + user + `
 ExecStart=` + executable + ` run --config ` + configPath + `
@@ -84,6 +86,8 @@ X-CRH-Managed=1
 ` + metaLine(config.ModeForward, configPath, version) + `
 
 [Service]
+Type=notify
+NotifyAccess=main
 User=root
 RuntimeDirectory=crha
 RuntimeDirectoryMode=0755

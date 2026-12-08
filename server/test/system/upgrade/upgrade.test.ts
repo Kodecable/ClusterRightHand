@@ -120,6 +120,13 @@ describe.skipIf(!podmanAvailable)("upgrade system: crha self-upgrade under syste
 			expect(await node.unitVersion()).toBe(NEW);
 			// The privileged mode runs the new binary too: crha's handshake with it requires equal versions.
 			expect((await node.node()).facts.selfUpgrade.available).toBe(true);
+			for (const unit of ["crha.service", "crha-privileged.service"]) {
+				const state = await node.execOk(["systemctl", "show", "-p", "Type", "-p", "ActiveState", unit]);
+				expect(state).toContain("Type=notify");
+				expect(state).toContain("ActiveState=active");
+			}
+			const statusText = await node.execOk(["systemctl", "show", "--value", "-p", "StatusText", "crha.service"]);
+			expect(statusText.trim()).toBe("Connected, 0 task(s) received, 0 task(s) running.");
 
 			const status = await node.execOk(["/usr/local/bin/crha", "upgrade", "status"]);
 			expect(status).toContain(`crha upgrade rollback returns to ${OLD}`);

@@ -54,6 +54,8 @@ type Options struct {
 	// (doc/design/execution.md "The exec environment"). nil resolves it per task, which only tests and
 	// programmatic callers do.
 	Env *execenv.Environment
+	// Notify sends service lifecycle updates once the local socket is available.
+	Notify func(string)
 	// NoPersistUsed keeps the used list in memory only, for embedded devices with limited
 	// disk endurance. It lowers security: after the privileged mode restarts, a one-shot
 	// authorization can run again until its deadline.
@@ -192,6 +194,10 @@ func (s *Server) Run(ctx context.Context) error {
 
 	acceptErr := make(chan error, 1)
 	go func() { acceptErr <- s.acceptLoop() }()
+	if s.opts.Notify != nil && ctx.Err() == nil {
+		s.opts.Notify("READY=1")
+		defer s.opts.Notify("STOPPING=1")
+	}
 
 	for {
 		select {

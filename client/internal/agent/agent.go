@@ -150,6 +150,8 @@ type Options struct {
 	// Metrics reads the metrics.collect response (doc/design/metrics.md "crha nodes"). nil answers
 	// with an empty snapshot, which only tests and programmatic callers do.
 	Metrics func() protocol.MetricsSnapshot
+	// Notify sends service lifecycle and status updates, if supervised by systemd.
+	Notify func(string)
 }
 
 type Agent struct {
@@ -158,6 +160,8 @@ type Agent struct {
 
 	mu    sync.Mutex
 	tasks map[string]*task
+	// received counts accepted tasks for this process, independent of task and deduplication retention.
+	received uint64
 	// accepted holds every task id ever accepted in this process, including ids whose task exited
 	// and was acknowledged. acceptedOrder is the FIFO order for eviction at maxAcceptedTasks.
 	accepted      map[string]struct{}
@@ -170,6 +174,12 @@ type Agent struct {
 	// The current active connection, for RefreshFacts and Reconnect.
 	conn *transport.Conn
 	peer *protocol.Peer
+
+	// statusMu orders notifications from connection changes and task snapshots.
+	statusMu        sync.Mutex
+	connectionState string
+	reportedStatus  string
+	statusChanges   chan struct{}
 
 	// transferMu guards transferActive: a node runs at most one data connection transfer.
 	transferMu     sync.Mutex
@@ -206,6 +216,9 @@ func New(opts Options) *Agent {
 		kick:             make(chan struct{}, 1),
 		relay:            newRelayRouter(),
 	}
+	if opts.Notify != nil {
+		a.statusChanges = make(chan struct{}, 1)
+	}
 	if opts.PrivilegedMode == config.ModeForward {
 		// The first connection attempt has not finished yet; crhs must not wait for it.
 		a.trust.report = unavailableReport(nil)
@@ -226,8 +239,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.startForward(ctx)
 	}
 	a.startPrivilegedCheck(ctx)
+	if a.opts.Notify != nil && ctx.Err() == nil {
+		a.reportStatus("Connecting", true)
+		stopStatus := a.watchStatus(ctx)
+		defer func() {
+			stopStatus()
+			a.opts.Notify("STOPPING=1")
+		}()
+	}
 	backoff := minBackoff
 	for ctx.Err() == nil {
+		a.reportStatus("Connecting", false)
 		conn, err := a.opts.Dial(ctx)
 		if err != nil {
 			var he *transport.HandshakeError
@@ -242,11 +264,15 @@ func (a *Agent) Run(ctx context.Context) error {
 			err := a.session(ctx, conn)
 			a.log.Info("disconnected", "err", err, "after", time.Since(start).Round(time.Second))
 			if errors.Is(err, ErrNodeRejected) {
+				a.reportStatus("Disconnected", false)
 				return err
 			}
 			if errors.Is(err, errReconnectNow) {
 				continue
 			}
+		}
+		if ctx.Err() == nil {
+			a.reportStatus("Disconnected", false)
 		}
 		// Full jitter keeps a fleet from reconnecting in lockstep after a crhs restart.
 		wait := time.Duration(rand.Int64N(int64(backoff))) + backoff/2
@@ -301,6 +327,7 @@ func (a *Agent) session(ctx context.Context, conn *transport.Conn) error {
 	a.conn, a.peer = conn, peer
 	a.mu.Unlock()
 	a.markHelloDone()
+	a.reportStatus("Connected", false)
 	// The trust report follows the hello response, once per connection (doc/design/protocol.md "Trust summary").
 	a.announceTrust()
 	// Then the terminals: pty.list, and a data connection for every held one

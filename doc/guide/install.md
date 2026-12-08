@@ -439,6 +439,12 @@ sudo systemctl edit crhs          # or crha, crha-privileged
 The units are `crhs.service`, `crha.service` and `crha-privileged.service` (forward mode only). Restart a
 service after changing its configuration or unit.
 
+The generated `crha` units use `Type=notify`. `crha.service` reports ready as it starts connecting,
+and `crha-privileged.service` reports ready once its local socket is listening. `systemctl status crha`
+shows the connection state, tasks received since startup and the current number running. On a package upgrade,
+units already on disk keep their service type. Run `crha enroll` again and keep the existing enrollment
+to regenerate managed units, or set `Type=notify` and `NotifyAccess=main` in a drop-in for a manual unit.
+
 ## Outbound proxy
 
 crhs reads `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, and their lower-case forms, at startup; there is

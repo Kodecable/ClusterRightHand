@@ -354,8 +354,7 @@ func (a *Agent) finishTransferError(t *task, code, message string) {
 	// without this, crhs would wait for a task.exit that never comes.
 	t.transferDone = true
 	if !t.done {
-		t.done, t.result = true, exit
-		t.signalDone()
+		a.finishTaskLocked(t, exit)
 	}
 	a.mu.Unlock()
 	// The task is ended first, so a helper that exits at once cannot be reported as helper_lost.

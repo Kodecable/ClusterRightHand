@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1678,6 +1679,9 @@ func TestAcceptedSetKeepsRunningTasks(t *testing.T) {
 	if still != live {
 		t.Fatal("the running task was overwritten by the duplicate")
 	}
+	if received, running := a.taskCounts(); received != 3 || running != 0 {
+		t.Fatalf("task counts = (%d received, %d running), want (3, 0)", received, running)
+	}
 }
 
 func TestRunReturnsNodeRejected(t *testing.T) {
@@ -1711,7 +1715,9 @@ func TestRunReturnsNodeRejected(t *testing.T) {
 					})
 				},
 			})
+			var notifications []string
 			a := newTestAgent(t, Options{
+				Notify: func(message string) { notifications = append(notifications, message) },
 				Dial: func(ctx context.Context) (*transport.Conn, error) {
 					return transport.Dial(ctx, transport.DialOptions{
 						URL:          wsURL(srv),
@@ -1729,6 +1735,14 @@ func TestRunReturnsNodeRejected(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "denied by admin") {
 				t.Fatalf("Run error %q does not carry crhs's reason", err)
+			}
+			want := []string{"READY=1\nSTATUS=Connecting, 0 task(s) received, 0 task(s) running."}
+			if state == protocol.NodeActive {
+				want = append(want, "STATUS=Connected, 0 task(s) received, 0 task(s) running.")
+			}
+			want = append(want, "STATUS=Disconnected, 0 task(s) received, 0 task(s) running.", "STOPPING=1")
+			if !slices.Equal(notifications, want) {
+				t.Fatalf("notifications = %q, want %q", notifications, want)
 			}
 		})
 	}
