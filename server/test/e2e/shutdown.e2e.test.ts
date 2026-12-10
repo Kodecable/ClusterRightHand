@@ -222,7 +222,7 @@ describe.skipIf(!hasGo)("crhs SIGTERM shutdown with a connected node", () => {
 		// the second finds it underway and exits 1.
 		child?.kill("SIGINT");
 		expect(await ended).toEqual({ code: 1, signal: null });
-		expect(crhs.log.slice(before)).toMatch(/crhs: SIG(?:INT|TERM) during shutdown, exiting/);
+		await expect.poll(() => crhs.log.slice(before)).toMatch(/\bSIGINT\b['"]? during shutdown, exiting/);
 		hanging.destroy();
 	}, 120_000);
 });
