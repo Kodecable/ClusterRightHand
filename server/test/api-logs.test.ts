@@ -1,5 +1,6 @@
 import { ServerLogsResponseSchema } from "@crh/api/schemas";
-import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { resetSync } from "@logtape/logtape";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { accessLogBuffer, appLogBuffer, configureLogging, getServerLogger } from "../src/logging/logging.ts";
 import type { Db } from "../src/storage/db.ts";
 import { createUser } from "../src/users/service.ts";
@@ -23,10 +24,14 @@ describeBackends("api logs", (backend) => {
 		memberCookie = await login(app, "alice", "alice-password");
 	});
 
+	beforeEach(() => {
+		configureLogging({ stdout: false });
+	});
+
 	afterEach(() => {
+		resetSync();
 		appLogBuffer.clear();
 		accessLogBuffer.clear();
-		vi.restoreAllMocks();
 	});
 
 	afterAll(async () => {
@@ -34,8 +39,6 @@ describeBackends("api logs", (backend) => {
 	});
 
 	it("keeps decoded request control characters in a single access log line", async () => {
-		configureLogging({ stdout: false });
-
 		await call(app, "/missing%0D%0Apath%1B%5B31m");
 
 		const lines = accessLogBuffer.lines();
@@ -44,9 +47,6 @@ describeBackends("api logs", (backend) => {
 	});
 
 	it("requires an administrator and returns buffered and incremental app and access logs", async () => {
-		vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-		configureLogging({ stdout: true });
-
 		const forbidden = await call(app, "/api/logs", { cookie: memberCookie });
 		expect(forbidden.status).toBe(403);
 
