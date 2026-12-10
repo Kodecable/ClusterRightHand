@@ -1,5 +1,8 @@
 import http from "node:http";
+import { getServerLogger } from "../logging/logging.ts";
 import { UserError } from "./errors.ts";
+
+const defaultLog = getServerLogger("proxy");
 
 /**
  * Outbound proxy support (doc/guide/install.md "Outbound proxy"). The process environment is the only
@@ -55,7 +58,7 @@ export function formatOutboundProxy(settings: OutboundProxy): string {
  */
 export function configureOutboundProxy(
 	env: NodeJS.ProcessEnv = process.env,
-	log: (message: string) => void = console.log,
+	log: (message: string) => void = (message) => defaultLog.info("{message}", { message }),
 ): () => void {
 	const settings = outboundProxySettings(env);
 	if (settings === undefined) return () => {};

@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { ConnectionError, type TaskExit, taskResultToJson } from "@crh/protocol";
 import type { Insertable, Selectable, Updateable } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import type { TaskState as TaskRowState, TasksTable } from "../storage/schema.ts";
 import type { NodeConnection } from "./connection.ts";
 import { type ClusterCore, now, type ReadyNode } from "./core.ts";
@@ -15,6 +16,8 @@ import { checkUserNodeAccess, userCanAccessNode } from "./node-access.ts";
 import { insertTask, writeTask } from "./task-rows.ts";
 import { outputColumns } from "./task-view.ts";
 import { type Actor, GROUP_TERMINAL, recorded, TERMINAL } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /**
  * The row write that ends a task: an update of a task that was running, or the insert of a task that
@@ -217,7 +220,7 @@ export async function endUndispatched(core: ClusterCore, id: string, error: unkn
 			},
 		});
 	} catch (cleanupError) {
-		console.error(`task ${id}: ending a task whose dispatch failed failed:`, cleanupError);
+		log.error("could not end task {id} after dispatch failed: {error}", { id, error: cleanupError });
 	}
 }
 
@@ -329,7 +332,8 @@ export function requestTaskCancel(core: ClusterCore, nodeId: string, taskId: str
 	const link = core.links.get(nodeId);
 	if (!link?.ready) return false;
 	void link.conn.peer.request("task.cancel", { taskId }).catch((err: unknown) => {
-		if (!(err instanceof ConnectionError)) console.error(`task.cancel for ${taskId} failed:`, err);
+		if (!(err instanceof ConnectionError))
+			log.error("task.cancel for {taskId} failed: {error}", { taskId, error: err });
 	});
 	return true;
 }
@@ -453,7 +457,7 @@ export async function endTask(core: ClusterCore, id: string, end: TaskEnd): Prom
 		core.dataTransfers.delete(id);
 		transfer.close();
 		await transfer.write?.discard().catch((err: unknown) => {
-			console.error(`task ${id}: discarding the transfer write failed:`, err);
+			log.error("task {id}: discarding the transfer write failed: {error}", { id, error: err });
 		});
 	}
 	if (end.live === "drop") dropLive(core, id);

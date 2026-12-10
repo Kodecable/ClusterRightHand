@@ -6,9 +6,12 @@ import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/pr
 import { dirname, join } from "node:path";
 import type { CustomModel, ThinkingLevel } from "@crh/api";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { getServerLogger } from "../logging/logging.ts";
 import { BadGatewayError, errorText, UserError } from "../util/errors.ts";
 import { THINKING_LEVELS } from "./model-types.ts";
 import { isPlainObject } from "./model-validate.ts";
+
+const log = getServerLogger("agent");
 
 /** Where models.dev publishes its catalogue. */
 export const MODELS_DEV_URL = "https://models.dev/api.json";
@@ -261,7 +264,7 @@ export class ModelCatalogue {
 		this.#download = options.download ?? true;
 		this.#fetch = options.fetch ?? fetch;
 		this.#now = options.now ?? Date.now;
-		this.#log = options.log ?? ((message) => console.warn(`crhs: ${message}`));
+		this.#log = options.log ?? ((message) => log.warn("{message}", { message }));
 		this.#url = options.catalogueUrl ?? MODELS_DEV_URL;
 		this.#refreshMs = options.refreshMs ?? CATALOGUE_REFRESH_MS;
 		this.#catalogueTimeoutMs = options.catalogueTimeoutMs ?? CATALOGUE_TIMEOUT_MS;

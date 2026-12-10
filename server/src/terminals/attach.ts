@@ -15,11 +15,14 @@ import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import { resolveWebSession, SESSION_COOKIE, type SessionUser, webSessionAlive } from "../auth/sessions.ts";
 import { closeReason, toBytes } from "../cluster/connection.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { resolveClientAddress } from "../util/client-address.ts";
 import { normalizedHost } from "../util/host.ts";
 import type { TerminalService } from "./registry.ts";
 import type { Terminal, Viewer } from "./types.ts";
+
+const log = getServerLogger("terminals");
 
 /** The attach path's pattern; the id is everything between `/api/ptys/` and `/attach`. */
 const ATTACH_PATH = /^\/api\/ptys\/([^/]+)\/attach$/;
@@ -115,7 +118,9 @@ export class TerminalAttachServer implements TerminalAttachments {
 		this.#sessionSweepMs = options.sessionSweepMs ?? 30_000;
 		if (this.#sessionSweepMs > 0) {
 			this.#sweepTimer = setInterval(() => {
-				void this.#sweepSessions().catch((err: unknown) => console.error("terminal session sweep failed:", err));
+				void this.#sweepSessions().catch((err: unknown) =>
+					log.error("terminal session sweep failed: {error}", { error: err }),
+				);
 			}, this.#sessionSweepMs);
 			this.#sweepTimer.unref();
 		}
@@ -153,7 +158,7 @@ export class TerminalAttachServer implements TerminalAttachments {
 		this.#wss.handleUpgrade(req, socket, head, (ws) => {
 			ws.on("error", () => {});
 			void this.#attach(ws, ptyId, token, clientAddress).catch((err: unknown) => {
-				console.error("terminal attach failed:", err);
+				log.error("terminal attach failed: {error}", { error: err });
 				ws.terminate();
 			});
 		});
@@ -228,7 +233,7 @@ export class TerminalAttachServer implements TerminalAttachments {
 		this.#sweeping = true;
 		try {
 			const revalidateNodes = this.#terminals.revalidateNodeAccess().catch((err: unknown) => {
-				console.error("revalidating terminal node access failed:", err);
+				log.error("revalidating terminal node access failed: {error}", { error: err });
 			});
 			const alive = new Map<string, boolean>();
 			const byUser = new Map<string, Attachment[]>();

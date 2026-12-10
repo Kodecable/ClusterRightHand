@@ -11,6 +11,7 @@ import type { Selectable } from "kysely";
 import type { Audit, AuditInput } from "../audit/audit.ts";
 import type { LibraryBackend } from "../library/backend.ts";
 import type { TransferContext } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { MetricsSink } from "../metrics/collector.ts";
 import type { RuleRef } from "../policy/store.ts";
 import { AuthorizationSigningKeyStore } from "../privilege/key.ts";
@@ -35,6 +36,8 @@ import {
 	type TaskView,
 	UNKNOWN_OUTPUT_KEEP_MS,
 } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /** A node that is ready to take a task.start, with its current connection (none for SSH). */
 export interface ReadyNode {
@@ -192,7 +195,7 @@ export class ClusterCore {
 	 */
 	background(what: string, work: Promise<unknown>): void {
 		const tracked: Promise<void> = work
-			.catch((err: unknown) => console.error(`${what}:`, err))
+			.catch((err: unknown) => log.error("{what}: {error}", { what, error: err }))
 			.then(() => {
 				this.pending.delete(tracked);
 			});
@@ -233,7 +236,7 @@ export class ClusterCore {
 		if (process.env.VITEST) throw new Error(message);
 		if (this.#turnWarnings.has(what)) return;
 		this.#turnWarnings.add(what);
-		console.error(`${message}\n${new Error(message).stack ?? ""}`);
+		log.error("{message}\n{stack}", { message, stack: new Error(message).stack ?? "" });
 	}
 
 	async row(id: string): Promise<Selectable<TasksTable> | undefined> {

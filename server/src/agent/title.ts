@@ -2,6 +2,7 @@ import { defaultThinkingLevel } from "@crh/api";
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { SubmissionId } from "@earendil-works/pi-durable";
+import { getServerLogger } from "../logging/logging.ts";
 import { writeSessionTitle } from "../sessions/titles.ts";
 import { streamSimpleWithTimeouts } from "./llm-timeout.ts";
 import { DEFAULT_TITLE_PROMPT, TITLE_PROTOCOL } from "./model-presets.ts";
@@ -11,6 +12,8 @@ import type { RuntimeHost } from "./runtime-core.ts";
 import { conversationOf } from "./runtime-core.ts";
 import { streamSessionId } from "./stream-session-id.ts";
 import { callTokens, estimateRequestTokens } from "./tokens.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * Session title generation (doc/design/agent-runtime.md "Title generation"). When a root session's run ends and its title is
@@ -147,7 +150,8 @@ export function maybeGenerateTitle(host: RuntimeHost, sessionId: string, submiss
 	if (!host.sessionFlags.beginTitle(sessionId)) return;
 	void generateTitle(host, sessionId, submissionId)
 		.catch((err: unknown) => {
-			if (!host.closing()) console.error(`title generation: session ${sessionId} failed:`, err);
+			if (!host.closing())
+				log.error("title generation: session {sessionId} failed: {error}", { sessionId, error: err });
 		})
 		.finally(() => host.sessionFlags.endTitle(sessionId));
 }
@@ -164,7 +168,10 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 
 	const over = await exhaustedLevel(host.db, sessionId);
 	if (over) {
-		console.error(`title generation: session ${sessionId} skipped, quota level ${over} is used up`);
+		log.error("title generation: session {sessionId} skipped, quota level {level} is used up", {
+			sessionId,
+			level: over,
+		});
 		return;
 	}
 
@@ -196,7 +203,7 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 	const userText = truncate(firstTextOf(userEntry?.model?.[0] as { content?: unknown } | undefined));
 	const answerText = truncate(textOf(answerEntry?.model?.[0] as { content?: unknown } | undefined));
 	if (userText === "" || answerText === "") {
-		console.error(`title generation: session ${sessionId} has no text to title`);
+		log.error("title generation: session {sessionId} has no text to title", { sessionId });
 		return;
 	}
 
@@ -204,7 +211,10 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 	const ref = preset.model ?? (JSON.parse(row.model) as ModelRef);
 	const resolved = host.models.getModel(ref.provider, ref.modelId);
 	if (!resolved) {
-		console.error(`title generation: model ${ref.provider}/${ref.modelId} is not configured`);
+		log.error("title generation: model {provider}/{modelId} is not configured", {
+			provider: ref.provider,
+			modelId: ref.modelId,
+		});
 		return;
 	}
 
@@ -244,7 +254,7 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 
 	const title = sanitizeTitle(answer.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""));
 	if (!title) {
-		console.error(`title generation: session ${sessionId} produced no usable title`);
+		log.error("title generation: session {sessionId} produced no usable title", { sessionId });
 		return;
 	}
 

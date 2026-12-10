@@ -11,6 +11,7 @@ import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { newId } from "../src/util/id.ts";
 import { describeBackends, openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -473,15 +474,15 @@ describeBackends("metrics store", (backend) => {
 	});
 
 	it("retries a failed flush once and drops its values on the second failure", async () => {
-		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		const failing = new MetricsStore(failingDb(db, 2), { timer: false });
 		try {
 			failing.record(nodeId, SLOT, [{ name: "up", kind: "gauge", value: 1 }]);
 			await expect(failing.flush()).rejects.toThrow("database unavailable");
-			expect(log).not.toHaveBeenCalled();
+			expect(logs.lines()).toEqual([]);
 
 			await expect(failing.flush()).rejects.toThrow("database unavailable");
-			const lines = log.mock.calls.map((call) => String(call[0]));
+			const lines = logs.lines();
 			expect(lines).toHaveLength(1);
 			expect(lines[0]).toContain("dropped 1 buffered value");
 			expect(lines[0]).toContain("database unavailable");
@@ -490,31 +491,36 @@ describeBackends("metrics store", (backend) => {
 			await failing.flush();
 			expect(await seriesRows(db, nodeId)).toEqual([]);
 		} finally {
+			logs.restore();
 			await failing.close();
 		}
 	});
 
 	it("drops the oldest samples over the buffer cap and logs once at the next flush", async () => {
-		const log = vi.spyOn(console, "error").mockImplementation(() => {});
-		store.record(nodeId, SLOT, [{ name: "oldest", kind: "gauge", value: 1 }]);
-		// Non-finite values are never written, so the cap is exercised without writing 200,000 buckets.
-		const filler = Array.from({ length: METRICS_MAX_PENDING_VALUES }, () => ({
-			name: "ignored",
-			kind: "gauge" as const,
-			value: Number.NaN,
-		}));
-		store.record(nodeId, SLOT + MINUTE, filler);
-		await store.flush();
+		const logs = captureAppLogs();
+		try {
+			store.record(nodeId, SLOT, [{ name: "oldest", kind: "gauge", value: 1 }]);
+			// Non-finite values are never written, so the cap is exercised without writing 200,000 buckets.
+			const filler = Array.from({ length: METRICS_MAX_PENDING_VALUES }, () => ({
+				name: "ignored",
+				kind: "gauge" as const,
+				value: Number.NaN,
+			}));
+			store.record(nodeId, SLOT + MINUTE, filler);
+			await store.flush();
 
-		const lines = log.mock.calls.map((call) => String(call[0]));
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain("dropped 1 buffered value");
-		expect(lines[0]).toContain(String(METRICS_MAX_PENDING_VALUES));
+			const lines = logs.lines();
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toContain("dropped 1 buffered value");
+			expect(lines[0]).toContain(String(METRICS_MAX_PENDING_VALUES));
 
-		store.record(nodeId, SLOT + 2 * MINUTE, [{ name: "newest", kind: "gauge", value: 2 }]);
-		await store.flush();
-		expect((await seriesRows(db, nodeId)).map((row) => row.name)).toEqual(["newest"]);
-		expect(log).toHaveBeenCalledTimes(1);
+			store.record(nodeId, SLOT + 2 * MINUTE, [{ name: "newest", kind: "gauge", value: 2 }]);
+			await store.flush();
+			expect((await seriesRows(db, nodeId)).map((row) => row.name)).toEqual(["newest"]);
+			expect(logs.lines()).toHaveLength(1);
+		} finally {
+			logs.restore();
+		}
 	});
 
 	it("writes more than 500 series and buckets through chunked statements", async () => {
@@ -546,37 +552,41 @@ describeBackends("metrics store", (backend) => {
 	});
 
 	it("caps a node's distinct series and keeps recording the ones it already has", async () => {
-		const log = vi.spyOn(console, "error").mockImplementation(() => {});
-		const capNodeId = await addNode(db, "cap-node");
-		const values = Array.from({ length: MAX_METRICS_SERIES_PER_NODE + 2 }, (_, index) => ({
-			name: `cap.${index}`,
-			kind: "gauge" as const,
-			value: index,
-		}));
-		store.record(capNodeId, SLOT, values);
-		await store.flush();
+		const logs = captureAppLogs();
+		try {
+			const capNodeId = await addNode(db, "cap-node");
+			const values = Array.from({ length: MAX_METRICS_SERIES_PER_NODE + 2 }, (_, index) => ({
+				name: `cap.${index}`,
+				kind: "gauge" as const,
+				value: index,
+			}));
+			store.record(capNodeId, SLOT, values);
+			await store.flush();
 
-		const names = await store.seriesNames(capNodeId);
-		expect(names).toHaveLength(MAX_METRICS_SERIES_PER_NODE);
-		expect(names[0]).toBe("cap.0");
-		expect(names).toContain(`cap.${MAX_METRICS_SERIES_PER_NODE - 1}`);
-		expect(names).not.toContain(`cap.${MAX_METRICS_SERIES_PER_NODE}`);
-		// The over-cap values are logged once, with the limit, not once per value.
-		expect(log).toHaveBeenCalledTimes(1);
-		expect(String(log.mock.calls[0]?.[0])).toContain(`over the ${MAX_METRICS_SERIES_PER_NODE}-series limit`);
+			const names = await store.seriesNames(capNodeId);
+			expect(names).toHaveLength(MAX_METRICS_SERIES_PER_NODE);
+			expect(names[0]).toBe("cap.0");
+			expect(names).toContain(`cap.${MAX_METRICS_SERIES_PER_NODE - 1}`);
+			expect(names).not.toContain(`cap.${MAX_METRICS_SERIES_PER_NODE}`);
+			// The over-cap values are logged once, with the limit, not once per value.
+			expect(logs.lines()).toHaveLength(1);
+			expect(logs.lines()[0]).toContain(`over the ${MAX_METRICS_SERIES_PER_NODE}-series limit`);
 
-		// With the cap full, an existing series still records and another new name is dropped.
-		store.record(capNodeId, SLOT + MINUTE, [
-			{ name: "cap.0", kind: "gauge", value: 999 },
-			{ name: "cap.over", kind: "gauge", value: 1 },
-		]);
-		await store.flush();
-		expect((await store.seriesNames(capNodeId)).length).toBe(MAX_METRICS_SERIES_PER_NODE);
-		expect(await store.seriesNames(capNodeId)).not.toContain("cap.over");
-		const readings = await store.read(capNodeId, ["cap.0"], SLOT - MINUTE, SLOT + 2 * MINUTE, 1);
-		expect(readings[0]?.buckets.at(-1)?.last).toBe(999);
-		// Within the same hour the drop is not logged again.
-		expect(log).toHaveBeenCalledTimes(1);
+			// With the cap full, an existing series still records and another new name is dropped.
+			store.record(capNodeId, SLOT + MINUTE, [
+				{ name: "cap.0", kind: "gauge", value: 999 },
+				{ name: "cap.over", kind: "gauge", value: 1 },
+			]);
+			await store.flush();
+			expect((await store.seriesNames(capNodeId)).length).toBe(MAX_METRICS_SERIES_PER_NODE);
+			expect(await store.seriesNames(capNodeId)).not.toContain("cap.over");
+			const readings = await store.read(capNodeId, ["cap.0"], SLOT - MINUTE, SLOT + 2 * MINUTE, 1);
+			expect(readings[0]?.buckets.at(-1)?.last).toBe(999);
+			// Within the same hour the drop is not logged again.
+			expect(logs.lines()).toHaveLength(1);
+		} finally {
+			logs.restore();
+		}
 	});
 
 	it("runs a retention sweep queued during a flush after that flush", async () => {

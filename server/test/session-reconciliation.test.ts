@@ -18,6 +18,7 @@ import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -88,11 +89,13 @@ describe("startup reconciliation", () => {
 
 	/** Corrections are logged, not audited; the collected lines are what the assertions look at. */
 	const captureLog = () => {
-		const lines: string[] = [];
-		const log = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-			lines.push(args.map(String).join(" "));
-		});
-		return { lines, restore: () => log.mockRestore() };
+		const logs = captureAppLogs();
+		return {
+			get lines() {
+				return logs.lines();
+			},
+			restore: () => logs.restore(),
+		};
 	};
 
 	beforeAll(async () => {
@@ -178,7 +181,7 @@ describe("startup reconciliation", () => {
 			const second = await open();
 			try {
 				expect(await localRow(session.id)).toMatchObject({ state: "idle", waiting_kind: null });
-				expect(log.lines.some((line) => line.includes(session.id) && line.endsWith("running -> idle"))).toBe(true);
+				expect(log.lines.some((line) => line.includes(session.id) && line.endsWith("'running' -> 'idle'"))).toBe(true);
 			} finally {
 				await second.close();
 			}
@@ -494,7 +497,7 @@ describe("startup reconciliation", () => {
 			const second = await open();
 			try {
 				expect(
-					log.lines.some((line) => line.includes(session.id) && line.endsWith("awaiting/approval -> running")),
+					log.lines.some((line) => line.includes(session.id) && line.endsWith("'awaiting/approval' -> 'running'")),
 				).toBe(true);
 				expect(await localRow(session.id)).toMatchObject({ state: "running", waiting_kind: null });
 				expect(await waitSubmission(second, session.id, submission)).toEqual({
@@ -564,7 +567,7 @@ describe("startup reconciliation", () => {
 		try {
 			const second = await open();
 			try {
-				expect(log.lines.some((line) => line.includes(session.id) && line.endsWith("idle -> running"))).toBe(true);
+				expect(log.lines.some((line) => line.includes(session.id) && line.endsWith("'idle' -> 'running'"))).toBe(true);
 				expect(await localRow(session.id)).toMatchObject({ state: "running", waiting_kind: null });
 				expect(await waitSubmission(second, session.id, submission)).toMatchObject({ status: "done" });
 			} finally {
@@ -637,7 +640,7 @@ describe("startup reconciliation", () => {
 			try {
 				// The one stale candidate is corrected, and nothing else is.
 				expect(await localRow(stale.id)).toMatchObject({ state: "idle", waiting_kind: null });
-				expect(log.lines.some((line) => line.includes(stale.id) && line.endsWith("running -> idle"))).toBe(true);
+				expect(log.lines.some((line) => line.includes(stale.id) && line.endsWith("'running' -> 'idle'"))).toBe(true);
 				expect(await localDb.selectFrom("sessions").select("id").where("state", "!=", "idle").execute()).toEqual([]);
 				// The candidate's latest input is the only submission durable is asked about.
 				expect(reads).toContain(staleSubmission);
@@ -692,9 +695,9 @@ describe("startup reconciliation", () => {
 		try {
 			const { runtime, reads } = await openCountingReads();
 			try {
-				expect(log.lines.some((line) => line.includes(session.id) && line.endsWith("idle -> awaiting/approval"))).toBe(
-					true,
-				);
+				expect(
+					log.lines.some((line) => line.includes(session.id) && line.endsWith("'idle' -> 'awaiting/approval'")),
+				).toBe(true);
 				expect(await localRow(session.id)).toMatchObject({ state: "awaiting", waiting_kind: "approval" });
 				// The unresolved approval kept the run alive across the restart; it ends when the task is decided.
 				expect(reads).toContain(submission);

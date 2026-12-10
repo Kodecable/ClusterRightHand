@@ -4,6 +4,7 @@ import { sessionDecisionWaits } from "../approvals/waits.ts";
 import { userActor } from "../audit/audit.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { extensionNamesForUser, parseDisabledExtensionNames } from "../extensions/store.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { ruleRefs } from "../policy/refs.ts";
 import type { Rule, RulePreset } from "../policy/rules.ts";
 import { createRootRuleSet, deleteRuleSet, getRuleSet, setRulePreset } from "../policy/store.ts";
@@ -25,6 +26,8 @@ import { abortWithDeadline } from "./runtime-host/stop-deadline.ts";
 import { endSessionWork, refreshState } from "./runtime-state.ts";
 import { submit } from "./runtime-submissions.ts";
 import { markSessionsIdle, setSessionState } from "./session-state.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * Session lifecycle (doc/design/agent-runtime.md): creating a root (a user's session or a schedule run's), reading
@@ -119,7 +122,7 @@ export async function createSession(
 		// The row did not commit (a concurrent create with the same request id, or a database failure): no
 		// session owns this conversation, so stop it rather than leave it running unattached.
 		await conversation.abort(host.context).catch((abortError: unknown) => {
-			if (!host.closing()) console.error("agent runtime: aborting an unowned conversation failed:", abortError);
+			if (!host.closing()) log.error("aborting an unowned conversation failed: {error}", { error: abortError });
 		});
 		throw err;
 	}
@@ -197,7 +200,7 @@ export async function createSessionWithMessage(
 		});
 	} catch (err) {
 		await removeCreatedSession(host, session.id).catch((cleanupError: unknown) => {
-			console.error("agent runtime: removing a session whose first message failed failed:", cleanupError);
+			log.error("could not remove the session after its first message failed: {error}", { error: cleanupError });
 		});
 		throw err;
 	}
@@ -352,7 +355,9 @@ export async function forkSession(
 	} catch (err) {
 		// The row did not commit: nothing owns the conversation, so stop it rather than leave it running.
 		await forked.abort(host.context).catch((abortError: unknown) => {
-			if (!host.closing()) console.error("agent runtime: aborting an unowned forked conversation failed:", abortError);
+			if (!host.closing()) {
+				log.error("aborting an unowned forked conversation failed: {error}", { error: abortError });
+			}
 		});
 		// A concurrent fork with the same request id won the unique index: return its session, not a second one.
 		const raced = await findSessionByCreateRequestId(host, owner.userId, requestId).catch(() => undefined);
@@ -408,7 +413,7 @@ async function removeCreatedSession(host: RuntimeHost, sessionId: string): Promi
 			try {
 				await conversation.abort(host.context);
 			} catch (err) {
-				if (!host.closing()) console.error("agent runtime: aborting a failed session's conversation failed:", err);
+				if (!host.closing()) log.error("aborting a failed session's conversation failed: {error}", { error: err });
 			}
 		}
 	}
@@ -508,7 +513,7 @@ export async function createScheduledSession(
 		// unattached. A unique conflict on the derived id means a concurrent call inserted it first; return that
 		// session instead of failing the retry.
 		await conversation.abort(host.context).catch((abortError: unknown) => {
-			if (!host.closing()) console.error("agent runtime: aborting an unowned conversation failed:", abortError);
+			if (!host.closing()) log.error("aborting an unowned conversation failed: {error}", { error: abortError });
 		});
 		if (isUniqueViolation(err)) {
 			const winner = await getSession(host, input.id);
@@ -673,7 +678,7 @@ export async function configure(
 					if (previousPreset) await setRulePreset(trx, ref, previousPreset);
 				});
 			} catch (restoreError) {
-				console.error("agent runtime: restoring a session after a failed model change failed:", restoreError);
+				log.error("restoring a session after a failed model change failed: {error}", { error: restoreError });
 			}
 			throw err;
 		}

@@ -3,6 +3,7 @@ import { withAbortSignal } from "@earendil-works/chord/context";
 import { type InputSubmissionDraft, LiveDoc } from "@earendil-works/pi-durable";
 import { jobNoticeOf, jobNoticesText } from "../jobs/notices.ts";
 import type { JobRow } from "../jobs/types.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { parentOf, type SessionRow } from "../sessions/session-chain.ts";
 import { DEFAULT_MAX_CONSECUTIVE_WAKES } from "../settings/settings.ts";
 import { syncSessionExtensions } from "./extension.ts";
@@ -12,6 +13,8 @@ import { conversationOf, type RuntimeHost } from "./runtime-core.ts";
 import type { NoticeData } from "./runtime-host/handler-wakes.ts";
 import { pendingAgentRequests, requestKey, wakeRequestKey } from "./runtime-requests.ts";
 import { recordInput } from "./runtime-submissions.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * Waking a session with a `crh.notice` input (doc/design/agent-runtime.md "Handling subagent requests" and
@@ -137,7 +140,7 @@ function watchIdle(host: RuntimeHost, handlerId: string): void {
 		await flushWakes(host, handlerId);
 	})().catch((err: unknown) => {
 		host.wakes.unwatch(handlerId);
-		console.error("agent runtime: flushing a subagent wake failed:", err);
+		log.error("flushing a subagent wake failed: {error}", { error: err });
 	});
 }
 
@@ -170,7 +173,7 @@ async function flushWakes(host: RuntimeHost, handlerId: string): Promise<void> {
 			try {
 				await deliverJobNotices(host, handlerId);
 			} catch (err) {
-				console.error("agent runtime: delivering the queued job notices failed:", err);
+				log.error("delivering the queued job notices failed: {error}", { error: err });
 			}
 			continue;
 		}
@@ -179,7 +182,7 @@ async function flushWakes(host: RuntimeHost, handlerId: string): Promise<void> {
 		try {
 			await submitNotice(host, handlerId, requestId, wake.content, wake.data);
 		} catch (err) {
-			console.error("agent runtime: waking a subagent handler failed:", err);
+			log.error("waking a subagent handler failed: {error}", { error: err });
 		}
 	}
 	// A queued notice that was collected meanwhile is gone: project the `subagent` jobs watching this child
@@ -263,7 +266,10 @@ export async function wakePendingJobNotices(host: RuntimeHost): Promise<void> {
 		try {
 			await deliverJobNotices(host, row.session_id);
 		} catch (err) {
-			console.error(`agent runtime: delivering the completion notices of ${row.session_id} failed:`, err);
+			log.error("delivering the completion notices of {sessionId} failed: {error}", {
+				sessionId: row.session_id,
+				error: err,
+			});
 		}
 	}
 }
@@ -441,7 +447,7 @@ export async function wakePendingAgents(host: RuntimeHost): Promise<void> {
 		try {
 			await wakeParent(host, parent, request.kind, request.id);
 		} catch (err) {
-			console.error("agent runtime: waking for a subagent request failed:", err);
+			log.error("waking for a subagent request failed: {error}", { error: err });
 		}
 	}
 	for (const wait of await awaitingQuotaSessions(host.db)) {
@@ -451,7 +457,7 @@ export async function wakePendingAgents(host: RuntimeHost): Promise<void> {
 		try {
 			await wakeQuota(host, parent, wait.sessionId, wait.levelId, wait.since);
 		} catch (err) {
-			console.error("agent runtime: waking for a quota wait failed:", err);
+			log.error("waking for a quota wait failed: {error}", { error: err });
 		}
 	}
 }

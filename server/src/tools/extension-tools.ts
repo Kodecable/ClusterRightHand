@@ -23,6 +23,7 @@ import { sameInputSchema } from "../extensions/store.ts";
 import { parseCallResult } from "../jobs/call.ts";
 import { jobLimitResult, withJobLimit } from "../jobs/limits.ts";
 import type { JobRow } from "../jobs/types.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { evaluate } from "../policy/rules.ts";
 import { loadChain } from "../policy/store.ts";
 import { defaultOrgId } from "../storage/org.ts";
@@ -32,6 +33,8 @@ import { convertExternalResult } from "./external-results.ts";
 import { errorResult, jsonResult, type ToolResult, textResult } from "./render.ts";
 
 import { define, jobSessionId, type ToolContext, waitField } from "./tool-definition.ts";
+
+const log = getServerLogger("tools");
 
 /** How much of a call's arguments the audit log keeps. */
 const AUDIT_ARGUMENTS_MAX = 2000;
@@ -314,7 +317,7 @@ async function finishOrphanedCallQuietly(
 	try {
 		await finishOrphanedCall(ctx, existing, extension, tool, state);
 	} catch (err) {
-		console.error("tools: finishing an orphaned extension call failed:", err);
+		log.error("finishing an orphaned extension call failed: {error}", { error: err });
 	}
 }
 

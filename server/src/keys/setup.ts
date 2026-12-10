@@ -15,6 +15,7 @@ async function writeFileThenBind(path: string, key: MasterKey, db: Db): Promise<
 		await bindMasterKey(db, key);
 	} catch (err) {
 		await rm(path, { force: true }).catch((cleanupError: unknown) => {
+			// Key commands run without the server logger configured.
 			console.error(`crhs: could not remove ${path} after the database refused the new master key:`, cleanupError);
 		});
 		throw err;

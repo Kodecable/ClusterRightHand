@@ -22,6 +22,7 @@ import {
 	externalCallViews,
 	getExternalCall,
 } from "../extensions/external-calls.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { parseTaskAuthorization } from "../privilege/task-authorization.ts";
 import { rootSessionIdOf } from "../sessions/session-chain.ts";
 import type { Db } from "../storage/db.ts";
@@ -39,6 +40,8 @@ import {
 	channelThread,
 	sessionOwner,
 } from "./store.ts";
+
+const log = getServerLogger("channels");
 
 interface TrackedMessage {
 	key: string;
@@ -670,7 +673,7 @@ export class ChannelApprovals {
 			// once more after the current pass, so the last pass reads data newer than the last request.
 			await this.#waitSyncs.run(rootId, () => this.#syncRootWaits(rootId));
 		} catch (err) {
-			console.error(`channels: syncing waits of root ${rootId} failed:`, err);
+			log.error("syncing waits of root {rootId} failed: {error}", { rootId, error: err });
 		}
 	}
 
@@ -686,7 +689,7 @@ export class ChannelApprovals {
 		void this.#fullSyncs
 			.run("all", () => this.#syncAllWaits())
 			.catch((err: unknown) => {
-				console.error("channels: syncing waiting approvals failed:", err);
+				log.error("syncing waiting approvals failed: {error}", { error: err });
 			});
 	}
 
@@ -703,7 +706,7 @@ export class ChannelApprovals {
 			try {
 				await this.#waitSyncs.run(row.root_session_id, () => this.#syncRootWaits(row.root_session_id));
 			} catch (err) {
-				console.error(`channels: syncing waits of root ${row.root_session_id} failed:`, err);
+				log.error("syncing waits of root {rootId} failed: {error}", { rootId: row.root_session_id, error: err });
 			}
 		}
 		await this.#orphanSyncs.run("orphans", () => this.#syncOrphanWaits());
@@ -1232,7 +1235,7 @@ export class ChannelApprovals {
 			});
 			tracked.card = card;
 		} catch (err) {
-			console.error("channels: refreshing a signature card failed:", err);
+			log.error("refreshing a signature card failed: {error}", { error: err });
 		}
 	}
 
@@ -1273,7 +1276,7 @@ export class ChannelApprovals {
 				...(this.#plainOption(route.adapter) ?? {}),
 			});
 		} catch (err) {
-			console.error("channels: sending an approval message failed:", err);
+			log.error("sending an approval message failed: {error}", { error: err });
 			return;
 		}
 		if (this.#tracked.size >= TRACKED_MESSAGES_LIMIT && !this.#tracked.has(key)) {
@@ -1298,7 +1301,7 @@ export class ChannelApprovals {
 		setTimeout(() => {
 			if (!this.#options.isStopped()) {
 				void this.#settleTrackedMessages().catch((err: unknown) => {
-					console.error("channels: settling a just-sent wait message failed:", err);
+					log.error("settling a just-sent wait message failed: {error}", { error: err });
 				});
 			}
 		}, 0).unref?.();
@@ -1359,7 +1362,7 @@ export class ChannelApprovals {
 			await adapter.deleteMessage(target, messageId);
 			return;
 		} catch (err) {
-			console.error("channels: deleting a decided wait message failed; editing it instead:", err);
+			log.error("deleting a decided wait message failed; editing it instead: {error}", { error: err });
 		}
 		const body =
 			card === null ? renderCardLine(ending, format) : renderCard({ ...card, hints: [ending] }, m.card, format);
@@ -1368,12 +1371,12 @@ export class ChannelApprovals {
 			await adapter.editText(target, messageId, text, plain);
 			return;
 		} catch (err) {
-			console.error("channels: editing a decided wait message failed; sending the result instead:", err);
+			log.error("editing a decided wait message failed; sending the result instead: {error}", { error: err });
 		}
 		try {
 			await adapter.sendText(target, renderCardLine(ending, format), plain);
 		} catch (err) {
-			console.error("channels: sending a decided wait result failed:", err);
+			log.error("sending a decided wait result failed: {error}", { error: err });
 		}
 	}
 

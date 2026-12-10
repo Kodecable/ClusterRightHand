@@ -3,7 +3,10 @@
 
 import { createHash } from "node:crypto";
 import pg from "pg";
+import { getServerLogger } from "../../logging/logging.ts";
 import { getRow, inTransaction, run, toInt, type VersionRow } from "./sql.ts";
+
+const log = getServerLogger("storage", "pg-durable");
 
 /**
  * Immutable identifier history, as in the SQLite schema. Never change or remove an existing value; a rename adds a new
@@ -353,9 +356,9 @@ export async function ensureEntryCompression(pool: pg.Pool, schema: PgSchema): P
 	const { rows } = await pool.query<{ version: string }>("SELECT current_setting('server_version_num') AS version");
 	const version = rows[0]?.version;
 	if (!(Number(version) >= 140000)) {
-		console.warn(
-			`PgStorage: PostgreSQL ${version ?? "unknown"} has no column compression; ${entries}.record stays ` +
-				"without lz4 compression (it needs PostgreSQL 14 or newer)",
+		log.warn(
+			"PgStorage: PostgreSQL {version} has no column compression; {entries}.record stays without lz4 compression (it needs PostgreSQL 14 or newer)",
+			{ version: version ?? "unknown", entries },
 		);
 		return;
 	}
@@ -368,9 +371,9 @@ export async function ensureEntryCompression(pool: pg.Pool, schema: PgSchema): P
 		await pool.query(`ALTER TABLE ${entries} ALTER COLUMN record SET COMPRESSION lz4`);
 	} catch (error) {
 		if (!(error instanceof pg.DatabaseError && error.code === "0A000")) throw error;
-		console.warn(
-			`PgStorage: this PostgreSQL build does not support lz4 compression (${error.message}); ` +
-				`${entries}.record stays without lz4 compression`,
+		log.warn(
+			"PgStorage: this PostgreSQL build does not support lz4 compression ({message}); {entries}.record stays without lz4 compression",
+			{ message: error.message, entries },
 		);
 	}
 }

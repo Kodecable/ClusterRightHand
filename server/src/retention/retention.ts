@@ -2,9 +2,12 @@ import { sql } from "kysely";
 import { GROUP_TERMINAL, TERMINAL } from "../cluster/types.ts";
 import type { RetentionConfig } from "../config.ts";
 import { EXTERNAL_CALL_TERMINAL } from "../extensions/external-calls.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { MetricsRetentionConfig } from "../metrics/levels.ts";
 import type { MetricsStore } from "../metrics/store.ts";
 import type { Db } from "../storage/db.ts";
+
+const log = getServerLogger("retention");
 
 /** Rows selected and deleted per batch, so one statement never holds the database queue for long. */
 export const RETENTION_BATCH_SIZE = 1000;
@@ -132,11 +135,11 @@ export async function runRetention(
 				counts.metricBuckets = swept.buckets;
 				counts.metricSeries = swept.series;
 			} catch (err) {
-				console.error("retention: deleting metric buckets failed:", err);
+				log.error("deleting metric buckets failed: {error}", { error: err });
 			}
 		}
 	} catch (err) {
-		console.error("retention sweep failed:", err);
+		log.error("retention sweep failed: {error}", { error: err });
 	}
 
 	const total =
@@ -151,12 +154,20 @@ export async function runRetention(
 		counts.metricBuckets +
 		counts.metricSeries;
 	if (total > 0) {
-		console.log(
-			`retention: deleted ${counts.tasks} task(s), ${counts.taskGroups} task group(s), ` +
-				`${counts.authorizations} authorization(s), ${counts.auditEvents} audit event(s), ` +
-				`${counts.externalCalls} external call(s), ${counts.channelLinkCodes} channel link code(s), ` +
-				`${counts.piTasks} durable task(s), ${counts.jobs} job(s), ` +
-				`${counts.metricBuckets} metric bucket(s), ${counts.metricSeries} metric series`,
+		log.info(
+			"deleted {tasks} task(s), {taskGroups} task group(s), {authorizations} authorization(s), {auditEvents} audit event(s), {externalCalls} external call(s), {channelLinkCodes} channel link code(s), {piTasks} durable task(s), {jobs} job(s), {metricBuckets} metric bucket(s), {metricSeries} metric series",
+			{
+				tasks: counts.tasks,
+				taskGroups: counts.taskGroups,
+				authorizations: counts.authorizations,
+				auditEvents: counts.auditEvents,
+				externalCalls: counts.externalCalls,
+				channelLinkCodes: counts.channelLinkCodes,
+				piTasks: counts.piTasks,
+				jobs: counts.jobs,
+				metricBuckets: counts.metricBuckets,
+				metricSeries: counts.metricSeries,
+			},
 		);
 	}
 	return counts;
@@ -192,7 +203,7 @@ export function startRetentionSweep(
 		const metrics = options.metrics?.();
 		running = run(db, current(), new Date(), { signal: abort.signal, ...(metrics ? { metrics } : {}) })
 			.then(() => {})
-			.catch((err: unknown) => console.error("retention sweep failed:", err))
+			.catch((err: unknown) => log.error("retention sweep failed: {error}", { error: err }))
 			.finally(() => {
 				running = null;
 			});
@@ -220,7 +231,7 @@ async function deleteTable(table: string, remove: () => Promise<number>): Promis
 	try {
 		return await remove();
 	} catch (err) {
-		console.error(`retention: deleting ${table} failed:`, err);
+		log.error("deleting {table} failed: {error}", { table, error: err });
 		return 0;
 	}
 }

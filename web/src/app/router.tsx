@@ -332,6 +332,13 @@ const auditRoute = createRoute({
 	component: lazyRouteComponent(() => import("@/features/audit/pages"), "AuditPage"),
 });
 
+const logsRoute = createRoute({
+	getParentRoute: () => authenticatedRoute,
+	path: "/logs",
+	beforeLoad: ({ context }) => requireAdmin(context),
+	component: lazyRouteComponent(() => import("@/features/logs/pages"), "LogsPage"),
+});
+
 const modelSettingsRoute = createRoute({
 	getParentRoute: () => authenticatedRoute,
 	path: "/settings/models",
@@ -414,6 +421,7 @@ const routeTree = rootRoute.addChildren([
 		authorizationsRoute,
 		tokensRoute,
 		auditRoute,
+		logsRoute,
 		modelSettingsRoute,
 		extensionsRoute,
 		channelsSettingsRoute,

@@ -6,6 +6,7 @@ import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 /**
  * Startup reconciliation watches a resumed run so its end is recorded. When the runtime is closing, the
@@ -65,21 +66,32 @@ afterEach(async () => {
 describe("reconcileSessionStates", () => {
 	it("does not log a resumed run's failed end while the runtime is closing", async () => {
 		await seedRunningSession();
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		await reconcileSessionStates(host(true, new Error("Harness is closed")));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(error).not.toHaveBeenCalled();
+		const logs = captureAppLogs();
+		try {
+			await reconcileSessionStates(host(true, new Error("Harness is closed")));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(logs.lines()).toEqual([]);
+		} finally {
+			logs.restore();
+		}
 	});
 
 	it("still logs the failure when the runtime is not closing", async () => {
 		await seedRunningSession();
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		await reconcileSessionStates(host(false, new Error("durable write failed")));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(error).toHaveBeenCalledWith(
-			"agent runtime: recording a resumed run's end failed:",
-			expect.objectContaining({ message: "durable write failed" }),
-		);
+		const logs = captureAppLogs();
+		try {
+			await reconcileSessionStates(host(false, new Error("durable write failed")));
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(
+				logs
+					.lines()
+					.some(
+						(line) => line.includes("recording a resumed run's end failed:") && line.includes("durable write failed"),
+					),
+			).toBe(true);
+		} finally {
+			logs.restore();
+		}
 	});
 });
 

@@ -3,8 +3,11 @@ import type { LibraryBackend } from "../library/backend.ts";
 import { findLibraryFile } from "../library/files.ts";
 import { invokedSkillName, invokedSkillPath, readInvokedSkill } from "../library/invoked-skill.ts";
 import { findUserLibrary } from "../library/library.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { replaceInvalidText } from "../util/text.ts";
+
+const log = getServerLogger("agent");
 
 type ResolveInput = NonNullable<HarnessSettings["resolveInput"]>;
 const SKILL_RESTORED = "crh.skill_restored";
@@ -78,7 +81,11 @@ export function skillInputSettings(
 			};
 		} catch (err) {
 			// Queued input is already accepted. Keep the failure with it without marking the skill as loaded.
-			console.warn(`agent runtime: could not load ${path} for conversation ${conversationId}:`, err);
+			log.warn("could not load {path} for conversation {conversationId}: {error}", {
+				path,
+				conversationId,
+				error: err,
+			});
 			return unavailable();
 		}
 	};

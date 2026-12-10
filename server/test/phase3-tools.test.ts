@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type * as z from "zod/v4";
 import type { SessionUser } from "../src/auth/sessions.ts";
 import type { Cluster, TaskView } from "../src/cluster/cluster.ts";
@@ -20,6 +20,7 @@ import type { ToolResult } from "../src/tools/render.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 const sha256Hex = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
@@ -431,7 +432,7 @@ describe("library tools", () => {
 		const fake = fakeCluster(transferRoot);
 		fake.setStaged(Buffer.from("from node"));
 		fake.setTransferRootMode(0o500);
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			const result = await tool("copy_file").handler(
 				{
@@ -441,10 +442,10 @@ describe("library tools", () => {
 				{ ...context, cluster: fake.cluster },
 			);
 			expect(result.isError).toBe(false);
-			expect(spy).toHaveBeenCalledWith("tools: discarding staged transfer data failed:", expect.any(Error));
+			expect(logs.lines().some((line) => line.includes("tools: discarding staged transfer data failed:"))).toBe(true);
 		} finally {
 			await chmod(transferRoot, 0o700).catch(() => {});
-			spy.mockRestore();
+			logs.restore();
 		}
 	});
 
@@ -847,17 +848,17 @@ describe("view_image", () => {
 		const fake = fakeCluster(transferRoot);
 		fake.setStaged(png(4, 4));
 		fake.setTransferRootMode(0o500);
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			const result = await tool("view_image").handler({ node: "web-1", path: "/srv/pic.png" } as never, {
 				...context,
 				cluster: fake.cluster,
 			});
 			expect(result.isError).toBe(false);
-			expect(spy).toHaveBeenCalledWith("tools: discarding staged transfer data failed:", expect.any(Error));
+			expect(logs.lines().some((line) => line.includes("tools: discarding staged transfer data failed:"))).toBe(true);
 		} finally {
 			await chmod(transferRoot, 0o700).catch(() => {});
-			spy.mockRestore();
+			logs.restore();
 		}
 	});
 });

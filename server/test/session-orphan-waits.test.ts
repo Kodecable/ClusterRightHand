@@ -18,6 +18,7 @@ import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
 import { type DbProbe, probeDb, tableOf } from "./helpers/db-probe.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -286,13 +287,13 @@ it("keeps expiring later signature waits when one row cannot be ended", async ()
 			`create trigger fail_expire before update on tasks when new.id = '${failing}' begin select raise(abort, 'database is busy'); end`,
 		)
 		.execute(db);
-	const error = vi.spyOn(console, "error").mockImplementation(() => {});
+	const logs = captureAppLogs();
 	let logged = false;
 	try {
 		expect(await cluster.sweepAuthorizationWaits(now)).toBe(1);
-		logged = error.mock.calls.some((call) => String(call[0]).includes(failing));
+		logged = logs.lines().some((line) => line.includes(failing));
 	} finally {
-		error.mockRestore();
+		logs.restore();
 	}
 	expect(await taskRow(later)).toMatchObject({ state: "expired", error_code: "authorization_wait_expired" });
 	expect(await taskRow(failing)).toMatchObject({ state: "awaiting_authorization" });

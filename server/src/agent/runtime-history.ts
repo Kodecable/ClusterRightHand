@@ -12,6 +12,7 @@ import {
 	type ToolTaskCheckpoint,
 	type ToolTaskInput,
 } from "@earendil-works/pi-durable";
+import { getServerLogger } from "../logging/logging.ts";
 import type { SessionRow } from "../sessions/session-chain.ts";
 import { encodeCursor } from "../util/cursor.ts";
 import { UserError } from "../util/errors.ts";
@@ -28,6 +29,8 @@ import {
 	toSnapshotEvent,
 } from "./session-events.ts";
 import { isFinalAssistantEntry, isTurnStart, MAX_TURN_USAGE_ENTRIES, turnUsageOfEntries } from "./turn-usage.ts";
+
+const log = getServerLogger("agent");
 
 /** Entries a snapshot carries; older ones are paged through `GET /api/sessions/:id/entries`. */
 const SNAPSHOT_ENTRIES = 100;
@@ -517,7 +520,11 @@ export async function reviewToolCall(
 		if (matches.length !== 1 || !call || typeof call.name !== "string") return null;
 		return { id: input.callId, name: call.name, arguments: call.arguments };
 	} catch (err) {
-		console.error(`review: reading the tool call ${toolTaskId} of session ${sessionId} failed:`, err);
+		log.error("review: reading the tool call {toolTaskId} of session {sessionId} failed: {error}", {
+			toolTaskId,
+			sessionId,
+			error: err,
+		});
 		return null;
 	}
 }

@@ -14,6 +14,7 @@ import {
 import { sql } from "kysely";
 import { extensionNamesForUser, parseDisabledExtensionNames } from "../extensions/store.ts";
 import type { SubagentJobRun } from "../jobs/types.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { RuleSet } from "../policy/rules.ts";
 import { createRuleSet } from "../policy/store.ts";
 import { MAX_SESSION_TREE_DEPTH, sessionAncestors } from "../sessions/session-chain.ts";
@@ -29,6 +30,8 @@ import { refreshStates } from "./runtime-state.ts";
 import { recordInput } from "./runtime-submissions.ts";
 import { serverTimeZone, withSentTime } from "./sent-time.ts";
 import type { SessionState } from "./session-state.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * Subagents (doc/design/agent-runtime.md "Subagents"): a tool call creates an ownerless child session with its own
@@ -82,9 +85,13 @@ async function hideTools(
 	if (plan.kind === "unchanged") return;
 	if (plan.kind === "unresolved") {
 		// Writing the filter without a name it could not resolve would offer a tool the conversation meant to hide.
-		console.warn(
-			`agent runtime: keeping the tool filter of conversation ${String(conversation.id)} unchanged: ` +
-				`${plan.names.join(", ")} ${plan.names.length === 1 ? "does" : "do"} not resolve in its selected extensions`,
+		log.warn(
+			"keeping the tool filter of conversation {conversationId} unchanged: {names} {verb} not resolve in its selected extensions",
+			{
+				conversationId: String(conversation.id),
+				names: plan.names.join(", "),
+				verb: plan.names.length === 1 ? "does" : "do",
+			},
 		);
 		return;
 	}

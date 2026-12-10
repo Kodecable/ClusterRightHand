@@ -7,12 +7,15 @@ import type { TaskGroups } from "../cluster/task-groups.ts";
 import type { CallRunner } from "../extensions/call-runner.ts";
 import type { Jobs } from "../jobs/jobs.ts";
 import type { ImageCache } from "../library/image-cache.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import { callTool } from "../tools/adapter.ts";
 import { actingUserNote, TOOLS, type ToolContext } from "../tools/catalog.ts";
 import { jsonBodyLimit, MAX_INPUT_BODY_BYTES } from "../util/body-limit.ts";
 import { CRH_VERSION } from "../version.ts";
+
+const log = getServerLogger("mcp");
 
 export interface McpOptions {
 	cluster: Cluster;
@@ -48,7 +51,7 @@ export function mcpRoutes(db: Db, options: McpOptions): Hono {
 			if (!id) throw new Error("unauthenticated MCP request");
 			return buildServer(db, options, id);
 		},
-		{ onerror: (err) => console.error("mcp:", err.message) },
+		{ onerror: (err) => log.error("{message}", { message: err.message }) },
 	);
 
 	// A tool call can carry a task's stdin or file content, so /mcp takes the same larger limit as the task

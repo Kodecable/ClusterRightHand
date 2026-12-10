@@ -129,6 +129,11 @@ msgstr "{0} {id}"
 msgid "{0} gains the node access this user group grants."
 msgstr "{0} gains the node access this user group grants."
 
+#. placeholder {0}: filteredLines.length
+#: src/features/logs/pages.tsx
+#~ msgid "{0} line(s)"
+#~ msgstr "{0} line(s)"
+
 #. placeholder {0}: Math.round(terminal.idleTimeoutMs / 60_000)
 #: src/features/terminals/pages.tsx
 #~ msgid "{0} min"
@@ -843,6 +848,10 @@ msgstr "API token {0}"
 msgid "API tokens"
 msgstr "API tokens"
 
+#: src/features/logs/pages.tsx
+msgid "Application"
+msgstr "Application"
+
 #: src/features/terminals/pages.tsx
 msgid "Apply"
 msgstr "Apply"
@@ -1044,6 +1053,10 @@ msgstr "Auto Review is reviewing this request"
 #: src/features/sessions/tool-card.tsx
 msgid "Auto Review is reviewing…"
 msgstr "Auto Review is reviewing…"
+
+#: src/features/logs/pages.tsx
+#~ msgid "Auto-refresh"
+#~ msgstr "Auto-refresh"
 
 #: src/features/nodes/node-metrics.tsx
 #: src/features/settings/extension-dialog.tsx
@@ -1703,6 +1716,10 @@ msgstr "Copy fingerprint"
 #: src/features/signing-credentials/pages.tsx
 msgid "Copy key ID {0}"
 msgstr "Copy key ID {0}"
+
+#: src/features/logs/pages.tsx
+#~ msgid "Copy logs"
+#~ msgstr "Copy logs"
 
 #: src/features/sessions/transcript-row.tsx
 msgid "Copy message"
@@ -2691,6 +2708,14 @@ msgstr "Files in {loadingLabel}"
 msgid "Filter"
 msgstr "Filter"
 
+#: src/features/logs/pages.tsx
+msgid "Filter lines…"
+msgstr "Filter lines…"
+
+#: src/features/logs/pages.tsx
+msgid "Filter log lines"
+msgstr "Filter log lines"
+
 #: src/features/system-settings/signing-keys-section.tsx
 msgid "Fingerprint"
 msgstr "Fingerprint"
@@ -2923,6 +2948,10 @@ msgstr "How to decide"
 msgid "How to sign"
 msgstr "How to sign"
 
+#: src/features/logs/pages.tsx
+msgid "HTTP access"
+msgstr "HTTP access"
+
 #: src/features/authorizations/pages.tsx
 #: src/features/settings/pages.tsx
 #: src/features/settings/provider-dialog.tsx
@@ -2965,6 +2994,15 @@ msgstr "Image understanding"
 #: src/features/sessions/background-bar.tsx
 msgid "In progress"
 msgstr "In progress"
+
+#: src/features/logs/pages.tsx
+#: src/features/system-settings/pages.tsx
+msgid "In-memory 1024-line log buffer, for deployment debugging only."
+msgstr "In-memory 1024-line log buffer, for deployment debugging only."
+
+#: src/features/logs/pages.tsx
+#~ msgid "In-memory server and HTTP access logs (up to 1024 lines each) for deployment debugging."
+#~ msgstr "In-memory server and HTTP access logs (up to 1024 lines each) for deployment debugging."
 
 #: src/features/tasks/pages.tsx
 msgid "Include file browsing"
@@ -3823,6 +3861,14 @@ msgstr "No background jobs"
 msgid "No budget limit"
 msgstr "No budget limit"
 
+#: src/features/logs/pages.tsx
+msgid "No buffered log lines have been recorded yet."
+msgstr "No buffered log lines have been recorded yet."
+
+#: src/features/logs/pages.tsx
+msgid "No buffered log lines match the current filter."
+msgstr "No buffered log lines match the current filter."
+
 #: src/features/system-settings/sign-in-section.tsx
 msgid "No captcha"
 msgstr "No captcha"
@@ -3870,6 +3916,10 @@ msgstr "No goal"
 #: src/features/library/library-section.tsx
 msgid "No library exists for this account."
 msgstr "No library exists for this account."
+
+#: src/features/logs/pages.tsx
+msgid "No log lines"
+msgstr "No log lines"
 
 #: src/components/decision/signature-panel.tsx
 msgid "No longer waiting for a signature."
@@ -4895,6 +4945,10 @@ msgstr "Reconnecting to the terminal…"
 msgid "Reconnecting…"
 msgstr "Reconnecting…"
 
+#: src/features/logs/pages.tsx
+#~ msgid "Refresh"
+#~ msgstr "Refresh"
+
 #: src/features/signing-credentials/pages.tsx
 msgid "Register an SSH key"
 msgstr "Register an SSH key"
@@ -5599,6 +5653,11 @@ msgstr "Sent"
 #: src/features/settings/extension-dialog.tsx
 msgid "Sent on every request and stored encrypted; the values are never shown again. Changing the URL requires entering them again or removing them."
 msgstr "Sent on every request and stored encrypted; the values are never shown again. Changing the URL requires entering them again or removing them."
+
+#: src/features/logs/pages.tsx
+#: src/features/system-settings/pages.tsx
+msgid "Server logs"
+msgstr "Server logs"
 
 #: src/components/decision/evaluation.tsx
 #: src/features/schedules/run-history.tsx
@@ -7229,6 +7288,10 @@ msgstr "View"
 #: src/features/users/pages.tsx
 msgid "View all tasks"
 msgstr "View all tasks"
+
+#: src/features/system-settings/pages.tsx
+msgid "View logs"
+msgstr "View logs"
 
 #. placeholder {0}: row.original.name
 #: src/features/settings/extensions.tsx

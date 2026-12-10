@@ -15,6 +15,11 @@ import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { describeBackends, openTestDb } from "./helpers/db.ts";
 
+vi.mock(import("node:fs/promises"), async (importOriginal) => {
+	const fs = await importOriginal();
+	return { ...fs, rm: vi.fn(fs.rm) };
+});
+
 // Opening a schema runs the migrator or creates tables under the shared DDL lock; in the full parallel
 // PostgreSQL suite the wait for it can pass Vitest's 5s test and 10s hook defaults. These cases open one or
 // more schemas themselves, so they get a longer limit rather than a flaky timeout.
@@ -116,6 +121,19 @@ describeBackends("master key setup", (backend) => {
 		await expect(initMasterKey(path, db)).rejects.toThrow(KeyError);
 		expect(await boundMasterKeyId(db)).toBe(bound.id);
 		await expect(readFile(path, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+	});
+
+	it("reports a failed key file cleanup and preserves the original binding error", async () => {
+		await bindMasterKey(db, MasterKey.generate());
+		const cleanupError = new Error("key file could not be removed");
+		vi.mocked(rm).mockRejectedValueOnce(cleanupError);
+		const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(initMasterKey(path, db)).rejects.toThrow(/master key id mismatch/);
+			expect(stderr).toHaveBeenCalledWith(expect.stringContaining(path), cleanupError);
+		} finally {
+			stderr.mockRestore();
+		}
 	});
 
 	it("import writes the file first and binds the database only after that", async () => {

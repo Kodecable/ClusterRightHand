@@ -4,10 +4,13 @@
  * first time on a connection.
  */
 import type { TrustReport } from "@crh/protocol";
+import { getServerLogger } from "../logging/logging.ts";
 import { syncNodeAuthorizations } from "./authorization/sync.ts";
 import type { ClusterCore } from "./core.ts";
 import type { NodeLink } from "./links.ts";
 import { recordTrustReport } from "./trust.ts";
+
+const log = getServerLogger("cluster");
 
 /**
  * Applies a pushed trust report and syncs the units with a task waiting on the node
@@ -29,7 +32,7 @@ export async function onTrustSummary(core: ClusterCore, link: NodeLink, report: 
 		try {
 			await syncNodeAuthorizations(core, nodeId);
 		} catch (err) {
-			console.error(`syncing the waiting authorizations of node ${nodeId} failed:`, err);
+			log.error("syncing the waiting authorizations of node {nodeId} failed: {error}", { nodeId, error: err });
 		}
 		// A privileged terminal waiting on the tool's signature is planned again too.
 		core.terminals?.onTrustSummary(nodeId);

@@ -32,6 +32,7 @@ import {
 } from "../auth/sessions.ts";
 import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
 import {
@@ -46,6 +47,8 @@ import { cancelRevokedTokenWaits } from "./api-token-waits.ts";
 import { jsonError } from "./context.ts";
 import { requireUser } from "./middleware.ts";
 import { apiRouter, defineRoute, json } from "./openapi.ts";
+
+const log = getServerLogger("auth");
 
 /** Verified against when the username does not exist, so both cases take the same time. */
 const dummyHash = hashPassword("crh-dummy-password");
@@ -210,6 +213,10 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 		if (captchaMode() === "cap") {
 			const cap = body.cap;
 			if (cap === undefined || cap === null) {
+				log.warn("login rejected for {username} (clientIp={clientIp}, reason=captcha_required)", {
+					username,
+					clientIp: address ?? "unknown",
+				});
 				throw rejected(c, 400, "captcha is required", { code: "captcha_required" });
 			}
 			const submission: Record<string, unknown> =
@@ -222,6 +229,11 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 				solutions: submission.solutions,
 			});
 			if (!result.success) {
+				log.warn("login rejected for {username} (clientIp={clientIp}, reason=captcha_failed: {detail})", {
+					username,
+					clientIp: address ?? "unknown",
+					detail: result.reason,
+				});
 				throw new HTTPException(403, {
 					res: c.json({ error: "captcha check failed", code: "captcha_failed", reason: result.reason }, 403),
 				});
@@ -235,22 +247,36 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 		// attempt is counted as a failure up front; a success gives its own reservation back below.
 		// The in-flight check comes first so a request turned away here is not counted as a failure.
 		if (address !== undefined && !limiter.beginVerify(address)) {
+			log.warn("login rejected for {username} (clientIp={clientIp}, reason=login_in_progress)", {
+				username,
+				clientIp: address,
+			});
 			throw rejected(c, 429, "a login from this address is already in progress", { code: "login_in_progress" });
 		}
 		if (!limiter.reserve(keys.all)) {
 			if (address !== undefined) limiter.endVerify(address);
+			log.warn("login rejected for {username} (clientIp={clientIp}, reason=rate_limited)", {
+				username,
+				clientIp: address ?? "unknown",
+			});
 			throw rejected(c, 429, "too many failed attempts, try again later", { code: "rate_limited" });
 		}
 
 		try {
 			const user = await findUserByUsername(db, username);
-			const failed = (reason: string) =>
+			const failed = (reason: string) => {
+				log.warn("login failed for {username} (clientIp={clientIp}, reason={reason})", {
+					username,
+					clientIp: address ?? "unknown",
+					reason,
+				});
 				void c.get("audit").record({
 					actor: { type: "system", id: "auth", onBehalfOfUserId: user?.id ?? null },
 					action: "auth.login_failed",
 					target: user ? { type: "user", id: user.id } : undefined,
 					detail: { username, reason, address },
 				});
+			};
 			let ok: boolean;
 			try {
 				ok = await verifyPassword(password, user?.password_hash ?? (await dummyHash), "login");
@@ -290,6 +316,11 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 			if (keys.addressKey !== undefined) limiter.refund(keys.addressKey);
 			const { token, expiresAt } = session;
 			setSessionCookie(c, token, expiresAt);
+			log.info("user {username} ({userId}) signed in (clientIp={clientIp})", {
+				username: user.username,
+				userId: user.id,
+				clientIp: address ?? "unknown",
+			});
 			void c.get("audit").record({
 				actor: { type: "user", id: user.id, onBehalfOfUserId: user.id },
 				action: "auth.login",
@@ -337,12 +368,25 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 		const verifyKey = `password-user:${me.userId}`;
 		// One in-flight hash per account; two concurrent changes would both verify and race the write.
 		if (!limiter.beginVerify(verifyKey)) {
+			log.warn(
+				"password change rejected for {username} ({userId}, clientIp={clientIp}, reason=password_change_in_progress)",
+				{
+					username: me.username,
+					userId: me.userId,
+					clientIp: address ?? "unknown",
+				},
+			);
 			throw rejected(c, 429, "a password change for this account is already in progress", {
 				code: "password_change_in_progress",
 			});
 		}
 		if (!limiter.reserve(keys.all)) {
 			limiter.endVerify(verifyKey);
+			log.warn("password change rejected for {username} ({userId}, clientIp={clientIp}, reason=rate_limited)", {
+				username: me.username,
+				userId: me.userId,
+				clientIp: address ?? "unknown",
+			});
 			throw rejected(c, 429, "too many failed attempts, try again later", { code: "rate_limited" });
 		}
 		try {
@@ -356,7 +400,17 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 				if (err instanceof HashBusyError) for (const key of keys.all) limiter.refund(key);
 				throw err;
 			}
-			if (!ok || !currentHash) throw new HTTPException(403, { message: "current password is wrong" });
+			if (!ok || !currentHash) {
+				log.warn(
+					"password change failed for {username} ({userId}, clientIp={clientIp}, reason=wrong_current_password)",
+					{
+						username: me.username,
+						userId: me.userId,
+						clientIp: address ?? "unknown",
+					},
+				);
+				throw new HTTPException(403, { message: "current password is wrong" });
+			}
 			const nextHash = await preparePasswordHash(next);
 			const changed = await db.transaction().execute(async (trx) => {
 				// Only while the verified hash is still current: an administrator's reset that lands first wins.
@@ -366,6 +420,11 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 				return true;
 			});
 			if (!changed) {
+				log.warn("password change rejected for {username} ({userId}, clientIp={clientIp}, reason=password_changed)", {
+					username: me.username,
+					userId: me.userId,
+					clientIp: address ?? "unknown",
+				});
 				throw rejected(c, 409, "the password changed during this request; try again", {
 					code: "password_changed",
 				});

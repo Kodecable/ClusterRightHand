@@ -9,6 +9,7 @@ import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
 import type { Actor } from "../cluster/types.ts";
 import type { CallRunner } from "../extensions/call-runner.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { defaultOrgId } from "../storage/org.ts";
 import type { JobState } from "../storage/schema.ts";
@@ -20,6 +21,8 @@ import { callJobSource, serializeCallResult } from "./call.ts";
 import { execJobSource } from "./exec.ts";
 import { subagentJobSource } from "./subagent.ts";
 import type { ExecJobRenderers, JobRow, JobSource, JobWaitOptions, NewJob, SubagentJobRuntime } from "./types.ts";
+
+const log = getServerLogger("jobs");
 
 export interface JobsOptions {
 	db: Db;
@@ -295,7 +298,11 @@ export class Jobs {
 			try {
 				await this.cancelJob(row, by ?? { type: "system", id: "jobs", onBehalfOfUserId: row.on_behalf_of_user_id });
 			} catch (err) {
-				console.error(`jobs: cancelling job ${row.id} of session ${sessionId} failed:`, err);
+				log.error("cancelling job {jobId} of session {sessionId} failed: {error}", {
+					jobId: row.id,
+					sessionId,
+					error: err,
+				});
 			}
 		}
 	}
@@ -589,7 +596,7 @@ export class Jobs {
 			try {
 				await this.project(row);
 			} catch (err) {
-				console.error(`jobs: reconciling job ${row.id} failed:`, err);
+				log.error("reconciling job {jobId} failed: {error}", { jobId: row.id, error: err });
 			}
 		}
 	}
@@ -614,7 +621,7 @@ export class Jobs {
 	 */
 	#background(what: string, work: Promise<unknown>): void {
 		const tracked: Promise<void> = work
-			.catch((err: unknown) => console.error(`jobs: ${what} failed:`, err))
+			.catch((err: unknown) => log.error("{what} failed: {error}", { what, error: err }))
 			.then(() => {
 				this.#pending.delete(tracked);
 			});
@@ -627,7 +634,7 @@ export class Jobs {
 			try {
 				listener(job);
 			} catch (err) {
-				console.error(`jobs: a change listener failed for ${job.id}:`, err);
+				log.error("a change listener failed for {jobId}: {error}", { jobId: job.id, error: err });
 			}
 		}
 	}
@@ -670,7 +677,7 @@ export class Jobs {
 		try {
 			await this.#noticeSink?.(job);
 		} catch (err) {
-			console.error(`jobs: delivering the completion notice of ${job.id} failed:`, err);
+			log.error("delivering the completion notice of {jobId} failed: {error}", { jobId: job.id, error: err });
 		}
 	}
 

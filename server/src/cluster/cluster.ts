@@ -18,6 +18,7 @@ import type { WebSocket } from "ws";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { LibraryBackend } from "../library/backend.ts";
 import type { TransferContext, TransferLocationJson } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { MetricsHost } from "../metrics/collector.ts";
 import type { Evaluation } from "../policy/rules.ts";
 import type { RuleRef } from "../policy/store.ts";
@@ -64,6 +65,8 @@ import type {
 	DecisionResult,
 	TaskView,
 } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 export { countOutputLines } from "./output.ts";
 export { EMPTY_INPUT_REF, operationOfJson, specFromRow, summarize } from "./spec.ts";
@@ -202,8 +205,8 @@ export class Cluster {
 	}
 
 	/** Called by AgentServer after a successful handshake. */
-	attach(conn: NodeConnection, node: NodeRow): void {
-		links.attach(this.#core, conn, node);
+	attach(conn: NodeConnection, node: NodeRow, clientIp?: string): void {
+		links.attach(this.#core, conn, node, clientIp);
 	}
 
 	/** Installs the terminal subsystem's event sink; called once when the service is created. */
@@ -257,7 +260,7 @@ export class Cluster {
 	/** Called by AgentServer after a data connection's handshake: checks the task and runs the transfer. */
 	attachData(ws: WebSocket, ciphers: TransportCiphers, nodeId: string, init: DataConnectionInit): void {
 		void acceptDataConnection(this.#core, nodeId, ws, ciphers, init).catch((err: unknown) => {
-			console.error("data connection failed:", err);
+			log.error("data connection failed: {error}", { error: err });
 			ws.terminate();
 		});
 	}

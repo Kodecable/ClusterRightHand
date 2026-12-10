@@ -19,6 +19,7 @@ import {
 	markExternalCallReviewPending,
 	recordExternalCallReview,
 } from "../extensions/external-calls.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { getRuleSet, type RuleRef } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
 import { canonicalArgv } from "../terminals/approval.ts";
@@ -38,6 +39,8 @@ import {
 } from "./review-history.ts";
 import { streamSessionId } from "./stream-session-id.ts";
 import { type CallTokens, callTokens, estimateRequestTokens } from "./tokens.ts";
+
+const log = getServerLogger("agent");
 
 /** The review window's constants and pure timeline, for tests and callers that build the input themselves. */
 export {
@@ -568,7 +571,11 @@ export class Reviewer {
 		} catch (err) {
 			// A failure outside the model call (reading the store, charging, writing) must not leave the request
 			// marked as reviewing: the owner gets an escalation with the error as its reason.
-			console.error(`review: reviewing ${job.subject} ${job.id} failed:`, err);
+			log.error("review: reviewing {subject} {jobId} failed: {error}", {
+				subject: job.subject,
+				jobId: job.id,
+				error: err,
+			});
 			const outcome: ReviewOutcome = {
 				decision: "escalate",
 				risk: "high",

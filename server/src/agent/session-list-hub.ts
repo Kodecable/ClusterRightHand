@@ -1,4 +1,5 @@
 import { isAdmin, type SessionUser, webSessionAlive } from "../auth/sessions.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import {
 	type SessionListItem,
@@ -12,6 +13,8 @@ import {
 	TREE_STATE,
 	TREE_WAITING_KIND,
 } from "./session-list.ts";
+
+const log = getServerLogger("agent");
 
 /** One open `/api/sessions/stream` connection. The route owns the SSE write queue; the hub only decides what to send. */
 export interface SessionListSubscriber {
@@ -75,7 +78,7 @@ export class SessionListHub {
 		const timer = setTimeout(() => {
 			this.#pending.delete(sessionId);
 			void this.#publishCurrent(sessionId).catch((err: unknown) => {
-				console.error("session list: publishing a session change failed:", err);
+				log.error("session list: publishing a session change failed: {error}", { error: err });
 			});
 		}, this.#coalesceMs);
 		timer.unref?.();
@@ -332,7 +335,7 @@ export class SessionListHub {
 		try {
 			subscriber.send(event, data);
 		} catch (err) {
-			console.error("session list: sending an event failed:", err);
+			log.error("session list: sending an event failed: {error}", { error: err });
 			this.#end(subscriber);
 		}
 	}

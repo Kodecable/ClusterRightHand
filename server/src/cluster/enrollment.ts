@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Selectable } from "kysely";
 import type { Audit } from "../audit/audit.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { NodesTable } from "../storage/schema.ts";
 import { NotFoundError, UserError } from "../util/errors.ts";
@@ -8,6 +9,8 @@ import { newId } from "../util/id.ts";
 import { availableGeneratedName, nameKey } from "../util/names.ts";
 import { keyFingerprint } from "./identity.ts";
 import { lockNameNamespace } from "./name-lock.ts";
+
+const log = getServerLogger("cluster");
 
 export class EnrollmentError extends UserError {}
 
@@ -219,6 +222,19 @@ export async function enrollNodeWithResult(
 		return created;
 	});
 	const replaced = reenrolled;
+	if (replaced) {
+		log.info("node {nodeId} ({name}) re-enrolled with key {fingerprint}", {
+			nodeId: node.id,
+			name: node.name,
+			fingerprint: replaced.newFingerprint,
+		});
+	} else {
+		log.info("node {nodeId} ({name}, hostname={hostname}) enrolled as pending", {
+			nodeId: node.id,
+			name: node.name,
+			hostname: input.hostname,
+		});
+	}
 	if (input.audit) {
 		if (replaced) {
 			void input.audit
@@ -234,7 +250,7 @@ export async function enrollNodeWithResult(
 						new_fingerprint: replaced.newFingerprint,
 					},
 				})
-				.catch((err: unknown) => console.error("audit: failed to record node.reenrolled:", err));
+				.catch((err: unknown) => log.error("audit: failed to record node.reenrolled: {error}", { error: err }));
 		} else {
 			void input.audit
 				.record({
@@ -243,7 +259,9 @@ export async function enrollNodeWithResult(
 					target: { type: "node", id: node.id },
 					detail: { name: node.name, hostname: input.hostname, client_version: input.clientVersion },
 				})
-				.catch((err: unknown) => console.error("audit: failed to record node.enrollment_requested:", err));
+				.catch((err: unknown) =>
+					log.error("audit: failed to record node.enrollment_requested: {error}", { error: err }),
+				);
 		}
 	}
 	return replaced ? { node, reenrolled: replaced } : { node };

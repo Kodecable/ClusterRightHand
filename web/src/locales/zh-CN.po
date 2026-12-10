@@ -129,6 +129,11 @@ msgstr "{0} {id}"
 msgid "{0} gains the node access this user group grants."
 msgstr "{0} 会获得该用户组授予的节点访问权限。"
 
+#. placeholder {0}: filteredLines.length
+#: src/features/logs/pages.tsx
+#~ msgid "{0} line(s)"
+#~ msgstr "{0} 行"
+
 #. placeholder {0}: Math.round(terminal.idleTimeoutMs / 60_000)
 #: src/features/terminals/pages.tsx
 #~ msgid "{0} min"
@@ -843,6 +848,10 @@ msgstr "API 令牌 {0}"
 msgid "API tokens"
 msgstr "API 令牌"
 
+#: src/features/logs/pages.tsx
+msgid "Application"
+msgstr "应用日志"
+
 #: src/features/terminals/pages.tsx
 msgid "Apply"
 msgstr "应用"
@@ -1044,6 +1053,10 @@ msgstr "Auto Review 正在审查此请求"
 #: src/features/sessions/tool-card.tsx
 msgid "Auto Review is reviewing…"
 msgstr "Auto Review 审查中…"
+
+#: src/features/logs/pages.tsx
+#~ msgid "Auto-refresh"
+#~ msgstr "自动刷新"
 
 #: src/features/nodes/node-metrics.tsx
 #: src/features/settings/extension-dialog.tsx
@@ -1703,6 +1716,10 @@ msgstr "复制指纹"
 #: src/features/signing-credentials/pages.tsx
 msgid "Copy key ID {0}"
 msgstr "复制密钥标识 {0}"
+
+#: src/features/logs/pages.tsx
+#~ msgid "Copy logs"
+#~ msgstr "复制日志"
 
 #: src/features/sessions/transcript-row.tsx
 msgid "Copy message"
@@ -2691,6 +2708,14 @@ msgstr "{loadingLabel} 中的文件"
 msgid "Filter"
 msgstr "过滤"
 
+#: src/features/logs/pages.tsx
+msgid "Filter lines…"
+msgstr "过滤日志行…"
+
+#: src/features/logs/pages.tsx
+msgid "Filter log lines"
+msgstr "过滤日志行"
+
 #: src/features/system-settings/signing-keys-section.tsx
 msgid "Fingerprint"
 msgstr "指纹"
@@ -2923,6 +2948,10 @@ msgstr "如何决定"
 msgid "How to sign"
 msgstr "如何签名"
 
+#: src/features/logs/pages.tsx
+msgid "HTTP access"
+msgstr "HTTP 访问日志"
+
 #: src/features/authorizations/pages.tsx
 #: src/features/settings/pages.tsx
 #: src/features/settings/provider-dialog.tsx
@@ -2965,6 +2994,15 @@ msgstr "图像理解"
 #: src/features/sessions/background-bar.tsx
 msgid "In progress"
 msgstr "进行中"
+
+#: src/features/logs/pages.tsx
+#: src/features/system-settings/pages.tsx
+msgid "In-memory 1024-line log buffer, for deployment debugging only."
+msgstr "内存 1024 行日志缓存区，仅用于部署调试"
+
+#: src/features/logs/pages.tsx
+#~ msgid "In-memory server and HTTP access logs (up to 1024 lines each) for deployment debugging."
+#~ msgstr "内存中的服务端与 HTTP 访问日志（各最多保留 1024 行），用于部署调试。"
 
 #: src/features/tasks/pages.tsx
 msgid "Include file browsing"
@@ -3823,6 +3861,14 @@ msgstr "没有后台任务"
 msgid "No budget limit"
 msgstr "没有预算限制"
 
+#: src/features/logs/pages.tsx
+msgid "No buffered log lines have been recorded yet."
+msgstr "暂未记录任何日志行。"
+
+#: src/features/logs/pages.tsx
+msgid "No buffered log lines match the current filter."
+msgstr "没有匹配当前过滤条件的日志行。"
+
 #: src/features/system-settings/sign-in-section.tsx
 msgid "No captcha"
 msgstr "无验证码"
@@ -3870,6 +3916,10 @@ msgstr "暂无目标"
 #: src/features/library/library-section.tsx
 msgid "No library exists for this account."
 msgstr "此账户没有资料库。"
+
+#: src/features/logs/pages.tsx
+msgid "No log lines"
+msgstr "暂无日志"
 
 #: src/components/decision/signature-panel.tsx
 msgid "No longer waiting for a signature."
@@ -4895,6 +4945,10 @@ msgstr "正在重新连接终端…"
 msgid "Reconnecting…"
 msgstr "正在重新连接…"
 
+#: src/features/logs/pages.tsx
+#~ msgid "Refresh"
+#~ msgstr "刷新"
+
 #: src/features/signing-credentials/pages.tsx
 msgid "Register an SSH key"
 msgstr "注册 SSH 密钥"
@@ -5599,6 +5653,11 @@ msgstr "发送"
 #: src/features/settings/extension-dialog.tsx
 msgid "Sent on every request and stored encrypted; the values are never shown again. Changing the URL requires entering them again or removing them."
 msgstr "每次请求都会发送，并加密存储；其值不会再次显示。更改 URL 需要重新输入或移除它们。"
+
+#: src/features/logs/pages.tsx
+#: src/features/system-settings/pages.tsx
+msgid "Server logs"
+msgstr "服务端日志"
 
 #: src/components/decision/evaluation.tsx
 #: src/features/schedules/run-history.tsx
@@ -7229,6 +7288,10 @@ msgstr "查看"
 #: src/features/users/pages.tsx
 msgid "View all tasks"
 msgstr "查看全部任务"
+
+#: src/features/system-settings/pages.tsx
+msgid "View logs"
+msgstr "查看日志"
 
 #. placeholder {0}: row.original.name
 #: src/features/settings/extensions.tsx

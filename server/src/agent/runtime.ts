@@ -21,6 +21,7 @@ import { extensionOf } from "../extensions/registry.ts";
 import { getExtensionRow, listExtensionRows } from "../extensions/store.ts";
 import { createJobs } from "../jobs/jobs.ts";
 import type { JobRow } from "../jobs/types.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Rule, RulePreset } from "../policy/rules.ts";
 import type { RuleApprovalRequest } from "../terminals/approval.ts";
 import type { Terminal } from "../terminals/types.ts";
@@ -108,6 +109,8 @@ import {
 	wakePendingAgents,
 	wakePendingJobNotices,
 } from "./wakes.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * The agent runtime behind our own interface (doc/design/agent-runtime.md "The AgentRuntime interface"). In server/src, pi packages
@@ -228,7 +231,7 @@ export class AgentRuntime {
 					() => options.settings?.current().repetitionDetection,
 				),
 				registry,
-				onReport: (report) => console.error(`agent runtime: ${report.kind}:`, report),
+				onReport: (report) => log.error("{kind}: {report}", { kind: report.kind, report }),
 				identity: CLIENT_IDENTITY,
 				settings: {
 					// pi's coding-agent defaults (doc/design/agent-runtime.md "Defaults").
@@ -352,7 +355,7 @@ export class AgentRuntime {
 			if (runtime.#closing) return;
 			runtime.#host.inboxes.clear();
 			void runtime.refreshState(actorId).catch((err: unknown) => {
-				console.error("agent runtime: refreshing a subagent after an approval change failed:", err);
+				log.error("refreshing a subagent after an approval change failed: {error}", { error: err });
 			});
 			// Channels also follow requests without a session (an API token's or a user's direct task).
 			runtime.#approvalListener?.(actorId);
@@ -409,7 +412,7 @@ export class AgentRuntime {
 		await jobs.reconcile();
 		// Reviews cut short by the last process run again: a pending marker is durable, the review is not.
 		void resumePendingReviews(options).catch((err: unknown) => {
-			console.error("agent runtime: resuming pending reviews failed:", err);
+			log.error("resuming pending reviews failed: {error}", { error: err });
 		});
 		// A restart may have queued nothing for requests that were already waiting: wake idle parents now.
 		await wakePendingAgents(runtime.#host);
@@ -422,7 +425,7 @@ export class AgentRuntime {
 	#supervise(): void {
 		void this.#harness.closed.then(async (end) => {
 			if (end.kind !== "failed" || this.#closing || typeof this.#options.storage !== "function") return;
-			console.error("agent runtime: the Harness failed, reopening:", end.error);
+			log.error("the Harness failed, reopening: {error}", { error: end.error });
 			for (let attempt = 0; !this.#closing; attempt++) {
 				await new Promise((r) => setTimeout(r, Math.min(30_000, 500 * 2 ** attempt)));
 				try {
@@ -436,7 +439,7 @@ export class AgentRuntime {
 					this.#host.inboxes.clear();
 					this.reopened++;
 				} catch (err) {
-					console.error("agent runtime: reopening failed:", err);
+					log.error("reopening failed: {error}", { error: err });
 					continue;
 				}
 				this.#supervise();
@@ -451,10 +454,10 @@ export class AgentRuntime {
 					await endOrphanWaits(this.#host);
 					await this.#options.jobs?.reconcile();
 					void resumePendingReviews(this.#options).catch((err: unknown) => {
-						console.error("agent runtime: resuming pending reviews failed:", err);
+						log.error("resuming pending reviews failed: {error}", { error: err });
 					});
 				} catch (err) {
-					console.error("agent runtime: reconciling after a reopen failed:", err);
+					log.error("reconciling after a reopen failed: {error}", { error: err });
 				}
 				return;
 			}
@@ -939,7 +942,7 @@ async function resumePendingReviews(options: AgentRuntimeOptions): Promise<void>
 		const view = await options.cluster.getTask(row.id);
 		if (view) {
 			void options.cluster.onAwaitingApproval?.(view).catch((err: unknown) => {
-				console.error(`agent runtime: resuming the review of task ${row.id} failed:`, err);
+				log.error("resuming the review of task {taskId} failed: {error}", { taskId: row.id, error: err });
 			});
 		}
 	}
@@ -954,7 +957,7 @@ async function resumePendingReviews(options: AgentRuntimeOptions): Promise<void>
 		const view = await options.taskGroups.get(row.id);
 		if (view) {
 			void options.taskGroups.onAwaitingApproval?.(view).catch((err: unknown) => {
-				console.error(`agent runtime: resuming the review of task group ${row.id} failed:`, err);
+				log.error("resuming the review of task group {groupId} failed: {error}", { groupId: row.id, error: err });
 			});
 		}
 	}
@@ -977,7 +980,7 @@ async function resumePendingReviews(options: AgentRuntimeOptions): Promise<void>
 			}
 			await options.reviewExternalCall?.(row.id);
 		})().catch((err: unknown) => {
-			console.error(`agent runtime: resuming the review of external call ${row.id} failed:`, err);
+			log.error("resuming the review of external call {callId} failed: {error}", { callId: row.id, error: err });
 		});
 	}
 }

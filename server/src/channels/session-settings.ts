@@ -17,6 +17,7 @@ import type { Cluster } from "../cluster/cluster.ts";
 import type { TaskGroups } from "../cluster/task-groups.ts";
 import { reevaluateExternalCalls } from "../extensions/external-calls.ts";
 import { extensionsForUser, parseDisabledExtensionNames } from "../extensions/store.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { patchUserSettingsWithBefore, userSettingsAuditChange } from "../users/settings.ts";
 import { errorText } from "../util/errors.ts";
@@ -31,6 +32,8 @@ import {
 	parseThreadDraft,
 	updateThreadDraft,
 } from "./store.ts";
+
+const log = getServerLogger("channels");
 
 const MODEL_PAGE_SIZE = 5;
 const EXTENSION_PAGE_SIZE = 5;
@@ -731,7 +734,7 @@ export class ChannelSessionSettings {
 		try {
 			await adapter.editText(target, messageId, text, buttons ? { buttons } : {});
 		} catch (err) {
-			console.error("channels: editing a settings message failed:", err);
+			log.error("editing a settings message failed: {error}", { error: err });
 		}
 	}
 

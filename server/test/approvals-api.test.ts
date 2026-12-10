@@ -12,6 +12,7 @@ import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { type App, call, login, makeApp } from "./helpers/api.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
@@ -680,7 +681,7 @@ describe("approvals api (sqlite)", () => {
 		});
 
 		it("keeps the list and view working when a stored spec cannot be read", async () => {
-			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			const logs = captureAppLogs();
 			try {
 				const tok = await newToken();
 				const id = await mkGroup(tok);
@@ -705,9 +706,9 @@ describe("approvals api (sqlite)", () => {
 				expect((await groups.get(id))?.state).toBe("awaiting_approval");
 
 				await groups.reevaluate({ type: "api_token", id: tok });
-				expect(warn.mock.calls.some((call) => String(call[0]).includes("stored spec cannot be read"))).toBe(true);
+				expect(logs.lines().some((line) => line.includes("stored spec cannot be read"))).toBe(true);
 			} finally {
-				warn.mockRestore();
+				logs.restore();
 			}
 		});
 	});

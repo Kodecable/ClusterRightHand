@@ -9,6 +9,7 @@ import { once } from "node:events";
 import { PassThrough, type Readable } from "node:stream";
 import type { LibraryFile, LibraryLimitsPatch } from "@crh/api";
 import { type Selectable, sql } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { LibrariesTable, LibraryFilesTable } from "../storage/schema.ts";
 import { isUniqueViolation, NotFoundError, UserError } from "../util/errors.ts";
@@ -19,6 +20,8 @@ import { findLibraryById } from "./library.ts";
 import { MediaProbe } from "./media-type.ts";
 import { numberedLibraryPath, validateLibraryPath, validateLibraryPrefix } from "./paths.ts";
 import { dropSkillRow, isSkillPath, readSkillHead, SKILL_HEAD_BYTES, writeSkillRow } from "./skills.ts";
+
+const log = getServerLogger("library");
 
 export type LibraryFileRow = Selectable<LibraryFilesTable>;
 export type LibraryRow = Selectable<LibrariesTable>;
@@ -260,7 +263,7 @@ export function beginLibraryUpload(db: Db, backend: LibraryBackend, options: Lib
 					committed = true;
 					if (result.oldObjectKey !== undefined && result.oldObjectKey !== key) {
 						await backend.delete(result.oldObjectKey).catch((err: unknown) => {
-							console.error("library: deleting the replaced object failed:", err);
+							log.error("deleting the replaced object failed: {error}", { error: err });
 						});
 					}
 					return result;
@@ -278,7 +281,7 @@ export function beginLibraryUpload(db: Db, backend: LibraryBackend, options: Lib
 			stream.destroy();
 			await put.catch(() => {});
 			await backend.delete(key).catch((err: unknown) => {
-				console.error("library: deleting an abandoned object failed:", err);
+				log.error("deleting an abandoned object failed: {error}", { error: err });
 			});
 		},
 	};
@@ -366,7 +369,7 @@ export async function deleteLibraryFile(
 	});
 	if (row.backend === backend.kind) {
 		await backend.delete(row.object_key).catch((err: unknown) => {
-			console.error("library: deleting an object failed:", err);
+			log.error("deleting an object failed: {error}", { error: err });
 		});
 	}
 	return toLibraryFile(row);
@@ -467,7 +470,7 @@ export async function moveLibraryFile(
 	// source of truth, and a failed delete is only logged.
 	if (result.oldObjectKey !== undefined) {
 		await backend.delete(result.oldObjectKey).catch((err: unknown) => {
-			console.error("library: deleting the replaced object failed:", err);
+			log.error("deleting the replaced object failed: {error}", { error: err });
 		});
 	}
 	return result.file;

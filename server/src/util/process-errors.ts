@@ -1,4 +1,7 @@
+import { getServerLogger } from "../logging/logging.ts";
 import { errorText } from "./errors.ts";
+
+const log = getServerLogger("process");
 
 /**
  * Last-resort handling for errors that escaped every catch: crhs is a long-running service, so one missed
@@ -42,10 +45,10 @@ export function installProcessErrorHandlers(): void {
 	installed = true;
 	process.on("unhandledRejection", (err) => {
 		recordUnexpectedError(err);
-		console.error("crhs: unhandled rejection:", err);
+		log.error("unhandled rejection: {error}", { error: err });
 	});
 	process.on("uncaughtException", (err) => {
 		recordUnexpectedError(err);
-		console.error("crhs: uncaught exception:", err);
+		log.error("uncaught exception: {error}", { error: err });
 	});
 }

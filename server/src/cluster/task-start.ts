@@ -13,6 +13,7 @@ import {
 	type TaskStart,
 } from "@crh/protocol";
 import type { Selectable, Updateable } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import type { TasksTable } from "../storage/schema.ts";
 import type { NodeConnection } from "./connection.ts";
 import type { ClusterCore } from "./core.ts";
@@ -21,6 +22,8 @@ import { OUTPUT_KEEP_BYTES, OUTPUT_KEEP_LINES } from "./output.ts";
 import { isTransferKind } from "./task-dispatch.ts";
 import { cancelledTaskFields, finish, onAccepted } from "./task-end.ts";
 import { AUTHORIZATION_CODES, TASK_CANCELLED_CODE } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /** What tells one dispatch path's task.start from another's; everything else comes from the row. */
 interface TaskStartOptions {
@@ -210,7 +213,7 @@ export async function sendTaskStart(
 			);
 			return;
 		}
-		console.error("task.start failed:", err);
+		log.error("task.start failed: {error}", { error: err });
 		link.conn.close("send failed");
 		return;
 	}
@@ -220,6 +223,6 @@ export async function sendTaskStart(
 		const data = inputBytes.subarray(off, off + core.chunkBytes);
 		void link.conn.peer
 			.request("task.input", { taskId: id, offset: off, data })
-			.catch((err: unknown) => console.error(`task.input for ${id} failed:`, err));
+			.catch((err: unknown) => log.error("task.input for {id} failed: {error}", { id, error: err }));
 	}
 }

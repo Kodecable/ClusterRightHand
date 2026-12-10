@@ -2,9 +2,12 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { HashBusyError } from "../auth/hash-gate.ts";
 import { SshError } from "../cluster/ssh/connection.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { WebauthnError } from "../privilege/webauthn.ts";
 import { BadGatewayError, NotFoundError, UserError } from "../util/errors.ts";
 import { type AppEnv, jsonError } from "./context.ts";
+
+const log = getServerLogger("api");
 
 /**
  * The API's one error handler, registered by createApp: what each route group used to map in its own handler,
@@ -35,7 +38,7 @@ export function apiErrorHandler(options: { closing?: () => boolean } = {}) {
 		if (err instanceof UserError) return jsonError(c, 400, err.message);
 		if (err instanceof WebauthnError) return jsonError(c, 400, err.message);
 		if (err instanceof SshError) return c.json({ error: err.message, code: err.code }, 502);
-		console.error(err);
+		log.error("unhandled API error: {error}", { error: err });
 		return c.text("Internal Server Error", 500);
 	};
 }

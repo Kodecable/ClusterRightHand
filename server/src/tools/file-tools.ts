@@ -9,6 +9,7 @@ import { readImageHeader } from "../library/image-header.ts";
 import { findUserLibrary, libraryRef } from "../library/library.ts";
 import { validateLibraryPath, validateLibraryPrefix } from "../library/paths.ts";
 import { openTransferLocation, type TransferLocationJson } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { UserError } from "../util/errors.ts";
 import { derivedId } from "../util/id.ts";
 import { copyDirectory } from "./directory-copy.ts";
@@ -33,6 +34,8 @@ import {
 	type ToolContext,
 	targetsField,
 } from "./tool-definition.ts";
+
+const log = getServerLogger("tools");
 
 /** The optional `targets` of a tool that also takes `library`: omit it when the library is used. */
 const libraryTargetsField = targetsField
@@ -404,7 +407,7 @@ async function discardStaged(ctx: ToolContext, location: TransferLocationJson): 
 	try {
 		await openTransferLocation(ctx.cluster.transferContext(), location).discard();
 	} catch (err) {
-		console.error("tools: discarding staged transfer data failed:", err);
+		log.error("discarding staged transfer data failed: {error}", { error: err });
 	}
 }
 
@@ -851,7 +854,7 @@ export const viewImage = define({
 				try {
 					await opened.discard();
 				} catch (err) {
-					console.error("tools: discarding staged transfer data failed:", err);
+					log.error("discarding staged transfer data failed: {error}", { error: err });
 				}
 			}
 			source = { node: name, path: args.path };

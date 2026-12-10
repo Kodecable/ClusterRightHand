@@ -17,6 +17,7 @@ export * from "./jobs.ts";
 export * from "./libraries.ts";
 export * from "./lists.ts";
 export * from "./locales.ts";
+export * from "./logs.ts";
 export * from "./metrics.ts";
 export * from "./models.ts";
 export * from "./new-session-defaults.ts";

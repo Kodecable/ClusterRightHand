@@ -66,6 +66,7 @@ import { trustWarningsForRows } from "../cluster/trust-warnings.ts";
 import { findUserLibrary } from "../library/library.ts";
 import { INLINE_MEDIA_TYPES, INLINE_PREVIEW_MAX_BYTES, sniffMagic } from "../library/media-type.ts";
 import { openTransferLocation, type TransferContext, type TransferLocationJson } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { LatestMetrics } from "../metrics/collector.ts";
 import { METRIC_LEVEL_BUCKET_MS, type MetricLevel } from "../metrics/levels.ts";
 import {
@@ -91,6 +92,8 @@ import { contentDisposition } from "./content-disposition.ts";
 import type { AppEnv } from "./context.ts";
 import { requireAdmin } from "./middleware.ts";
 import { apiRouter, defineRoute, json } from "./openapi.ts";
+
+const log = getServerLogger("cluster");
 
 const TAGS = ["Nodes"];
 
@@ -916,6 +919,11 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 		const row = await getNode(db, id);
 		if (row?.status !== "pending") throw new HTTPException(409, { message: "node is not pending" });
 		const node = await approveNode(db, id, c.get("user").userId);
+		log.info("node {nodeId} ({name}) approved by {userId}", {
+			nodeId: id,
+			name: node.name,
+			userId: c.get("user").userId,
+		});
 		// The pending connection only carried facts; tell crha, then let it reconnect as an active node.
 		options.cluster?.notifyNodeStatus(id, "active", "approved");
 		void c.get("audit").record({
@@ -1026,6 +1034,19 @@ export function nodeRoutes(db: Db, options: AppOptions = {}) {
 		await manageable(c, id);
 		const before = await getNode(db, id);
 		await deleteNode(db, id);
+		if (before?.status === "pending") {
+			log.info("pending node {nodeId} ({name}) rejected by {userId}", {
+				nodeId: id,
+				name: before.name,
+				userId: c.get("user").userId,
+			});
+		} else {
+			log.info("node {nodeId} ({name}) deleted by {userId}", {
+				nodeId: id,
+				name: before?.name ?? id,
+				userId: c.get("user").userId,
+			});
+		}
 		// The route is gone: a pooled SSH connection to it must not stay open.
 		options.cluster?.closeSshNode(id);
 		// tasks.node_id has no foreign key: a waiting task would survive its node and could never dispatch.

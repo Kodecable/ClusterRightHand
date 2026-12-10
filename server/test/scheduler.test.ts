@@ -31,6 +31,7 @@ import { createUser } from "../src/users/service.ts";
 import { derivedId, newId } from "../src/util/id.ts";
 import { type App, call, login, makeApp } from "./helpers/api.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -459,8 +460,8 @@ it("backs off a schedule whose trigger keeps failing instead of spinning", async
 	await setNextRun(schedule.id, new Date("2026-01-05T09:00:00.000Z"));
 	// An unparseable cron makes every trigger for this schedule fail after the due time is read.
 	await db.updateTable("schedules").set({ cron: "not a cron" }).where("id", "=", schedule.id).execute();
-	const error = vi.spyOn(console, "error").mockImplementation(() => {});
-	const failures = () => error.mock.calls.filter(([message]) => String(message).includes(schedule.id)).length;
+	const logs = captureAppLogs();
+	const failures = () => logs.lines().filter((line) => line.includes(schedule.id)).length;
 	try {
 		await startAt("2026-01-05T09:01:00.000Z");
 		// The failed trigger moved the next attempt a minute out; it is not left due.
@@ -478,7 +479,7 @@ it("backs off a schedule whose trigger keeps failing instead of spinning", async
 		expect(failures()).toBe(2);
 		expect((await getSchedule(db, schedule.id))?.nextRunAt).toBe("2026-01-05T09:04:00.000Z");
 	} finally {
-		error.mockRestore();
+		logs.restore();
 		await db.updateTable("schedules").set({ enabled: 0, next_run_at: null }).where("id", "=", schedule.id).execute();
 	}
 });

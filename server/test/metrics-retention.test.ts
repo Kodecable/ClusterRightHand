@@ -6,6 +6,7 @@ import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { newId } from "../src/util/id.ts";
 import { describeBackends, openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -182,7 +183,7 @@ describeBackends("metrics retention", (backend) => {
 	it("is part of the hourly retention run and its counts", async () => {
 		store.record(nodeId, NOW - 400 * DAY, [{ name: "up", kind: "gauge", value: 0 }]);
 		await store.flush();
-		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			const counts = await runRetention(db, { tasksMs: null, auditMs: null, piTasksMs: null }, new Date(NOW), {
 				batchSize: 2,
@@ -190,9 +191,9 @@ describeBackends("metrics retention", (backend) => {
 			});
 			expect(counts.metricBuckets).toBe(4);
 			expect(counts.metricSeries).toBe(1);
-			expect(log).toHaveBeenCalledWith(expect.stringContaining("4 metric bucket(s), 1 metric series"));
+			expect(logs.lines().some((line) => line.includes("4 metric bucket(s), 1 metric series"))).toBe(true);
 		} finally {
-			log.mockRestore();
+			logs.restore();
 		}
 		expect(await seriesCount(db)).toBe(0);
 	});

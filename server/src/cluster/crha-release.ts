@@ -12,6 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CrhaReleaseConfig } from "../config.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { errorText, UserError } from "../util/errors.ts";
 import { isReleaseVersion } from "../util/release-version.ts";
 import { extractTarFile, TarError } from "../util/tar.ts";
@@ -21,6 +22,8 @@ import {
 	type ReleaseSignatureVerifier,
 	SigstoreVerifier,
 } from "./release-signature.ts";
+
+const log = getServerLogger("cluster");
 
 /** The directory below crhs's data directory that holds the release cache. */
 export const RELEASE_CACHE_DIR = "crha-releases";
@@ -127,7 +130,7 @@ export class CrhaReleases {
 		this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 		this.#verifier =
 			options.verifier ?? new SigstoreVerifier({ tufDir: join(options.dataDir, "sigstore-tuf"), fetch: this.#fetch });
-		this.#log = options.log ?? ((message) => console.warn(message));
+		this.#log = options.log ?? ((message) => log.warn("{message}", { message }));
 	}
 
 	get version(): string {

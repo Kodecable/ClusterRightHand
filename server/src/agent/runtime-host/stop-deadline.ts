@@ -7,7 +7,10 @@
 
 import type { Conversation } from "@earendil-works/pi-durable";
 import { LiveDoc } from "@earendil-works/pi-durable";
+import { getServerLogger } from "../../logging/logging.ts";
 import type { RuntimeHost } from "../runtime-core.ts";
+
+const log = getServerLogger("agent");
 
 /** The default deadline of a stop's idle wait, in milliseconds. */
 export const STOP_IDLE_DEADLINE_MS = 15_000;
@@ -42,17 +45,23 @@ export async function abortWithDeadline(
 		return {};
 	}
 	const startedAt = Date.now();
-	console.warn(
-		`agent runtime: session ${sessionId} did not stop within ${deadlineMs} ms of its abort; still running: ${await runningCalls(host, conversation)}`,
-	);
+	log.warn("session {sessionId} did not stop within {deadlineMs} ms of its abort; still running: {runningCalls}", {
+		sessionId,
+		deadlineMs,
+		runningCalls: await runningCalls(host, conversation),
+	});
 	return {
 		late: idle.then(() => {
 			if (failed !== undefined) {
-				console.warn(`agent runtime: aborting session ${sessionId} failed after the stop deadline:`, failed);
+				log.warn("aborting session {sessionId} failed after the stop deadline: {error}", {
+					sessionId,
+					error: failed,
+				});
 			} else {
-				console.warn(
-					`agent runtime: session ${sessionId} went idle ${Date.now() - startedAt} ms after the stop deadline`,
-				);
+				log.warn("session {sessionId} went idle {elapsedMs} ms after the stop deadline", {
+					sessionId,
+					elapsedMs: Date.now() - startedAt,
+				});
 			}
 		}),
 	};

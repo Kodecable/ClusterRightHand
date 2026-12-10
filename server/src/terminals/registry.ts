@@ -25,6 +25,7 @@ import { pendingAuthorizationOptions } from "../cluster/pending.ts";
 import type { TerminalSink } from "../cluster/terminal-link.ts";
 import { parseTrustReport } from "../cluster/trust.ts";
 import type { ApprovalDecision } from "../cluster/types.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { parseRulesForWrite } from "../policy/refs.ts";
 import { appendRule, type RuleRef } from "../policy/store.ts";
 import { windowIdentity } from "../privilege/planner.ts";
@@ -55,6 +56,8 @@ import {
 	type TerminalRead,
 	type Viewer,
 } from "./types.ts";
+
+const log = getServerLogger("terminals");
 
 /** How long an exited terminal stays visible after its process ended (doc/design/pty.md "Lifecycle"). */
 export const EXITED_RETENTION_MS = 5 * 60 * 1000;
@@ -651,7 +654,7 @@ export class TerminalService implements TerminalSink {
 				// A reply generated while no data connection is up has nowhere to go; it is not
 				// recorded, so a reconnect does not resend input the node never received.
 				if (err instanceof TerminalError) return;
-				console.error("sending a terminal emulator answer failed:", err);
+				log.error("sending a terminal emulator answer failed: {error}", { error: err });
 			});
 		});
 		// The program's title is untrusted text. Keeping it on the terminal makes it part of every
@@ -1822,7 +1825,7 @@ export class TerminalService implements TerminalSink {
 	 */
 	#tickIdle(): void {
 		if (this.#closed || this.#sweepInFlight !== undefined) return;
-		const running = this.#sweepIdle().catch((err: unknown) => console.error("idle sweep failed:", err));
+		const running = this.#sweepIdle().catch((err: unknown) => log.error("idle sweep failed: {error}", { error: err }));
 		this.#sweepInFlight = running;
 		void running.finally(() => {
 			if (this.#sweepInFlight === running) this.#sweepInFlight = undefined;
@@ -1886,7 +1889,7 @@ export class TerminalService implements TerminalSink {
 	#background(what: string, work: Promise<unknown>): void {
 		const tracked: Promise<void> = work
 			.then(() => {})
-			.catch((err: unknown) => console.error(`${what}:`, err))
+			.catch((err: unknown) => log.error("{what}: {error}", { what, error: err }))
 			.then(() => {
 				this.#pending.delete(tracked);
 			});

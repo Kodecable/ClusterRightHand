@@ -4,10 +4,13 @@
  * the session's first request; a larger file is not read, only named, so the prompt never grows past the limit.
  */
 
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { LibraryBackend } from "./backend.ts";
 import { findLibraryFile } from "./files.ts";
 import { findUserLibrary } from "./library.ts";
+
+const log = getServerLogger("library");
 
 /** The most bytes of `AGENTS.md` the prompt includes; larger files are named instead. */
 export const AGENTS_MD_MAX_BYTES = 32 * 1024;
@@ -76,25 +79,35 @@ export async function agentsMdForUser(
 	// The row's size decides without opening the object, so a huge file costs nothing to skip.
 	if (row.size > AGENTS_MD_MAX_BYTES) return { kind: "too_large", size: row.size };
 	if (!backend) {
-		console.warn(`library: cannot read ${AGENTS_MD_PATH} of user ${userId}: this crhs has no library backend`);
+		log.warn("cannot read {path} of user {userId}: this crhs has no library backend", { path: AGENTS_MD_PATH, userId });
 		return undefined;
 	}
 	let bytes: Buffer;
 	try {
 		bytes = await readAtMost(backend, row.object_key, AGENTS_MD_MAX_BYTES);
 	} catch (err) {
-		console.warn(`library: could not read ${AGENTS_MD_PATH} of user ${userId}: ${errorMessage(err)}`);
+		log.warn("could not read {path} of user {userId}: {error}", {
+			path: AGENTS_MD_PATH,
+			userId,
+			error: errorMessage(err),
+		});
 		return undefined;
 	}
 	if (bytes.includes(0)) {
-		console.warn(`library: leaving ${AGENTS_MD_PATH} of user ${userId} out of the prompt: it contains a NUL byte`);
+		log.warn("leaving {path} of user {userId} out of the prompt: it contains a NUL byte", {
+			path: AGENTS_MD_PATH,
+			userId,
+		});
 		return undefined;
 	}
 	let text: string;
 	try {
 		text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 	} catch {
-		console.warn(`library: leaving ${AGENTS_MD_PATH} of user ${userId} out of the prompt: it is not valid UTF-8`);
+		log.warn("leaving {path} of user {userId} out of the prompt: it is not valid UTF-8", {
+			path: AGENTS_MD_PATH,
+			userId,
+		});
 		return undefined;
 	}
 	text = text.trimEnd();

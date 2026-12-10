@@ -1,6 +1,7 @@
 import type { AuditEvent } from "@crh/api";
 import { sql } from "kysely";
 import { isAdmin, type SessionUser } from "../auth/sessions.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { auditSourceKey, auditSourcesFor } from "../request-source.ts";
 import type { Db } from "../storage/db.ts";
 import { defaultOrgId } from "../storage/org.ts";
@@ -33,6 +34,8 @@ export function canonicalJson(value: unknown): string {
 	return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
+const log = getServerLogger("audit");
+
 /**
  * Appends to the audit log. `seq` is assigned by the database (SQLite's rowid, PostgreSQL's identity), so
  * appends need no read of the last row and are not serialized: concurrent writers get distinct numbers.
@@ -59,7 +62,7 @@ export class Audit {
 	record(input: AuditInput): Promise<void> {
 		const run = this.append(input).then(
 			() => {},
-			(err: unknown) => console.error(`audit: failed to record ${input.action}:`, err),
+			(err: unknown) => log.error("failed to record {action}: {error}", { action: input.action, error: err }),
 		);
 		this.#pending.add(run);
 		void run.finally(() => this.#pending.delete(run));

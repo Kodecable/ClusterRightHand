@@ -17,6 +17,7 @@ import {
 	type TaskStatus,
 	type Welcome,
 } from "@crh/protocol";
+import { getServerLogger } from "../logging/logging.ts";
 import type { NodeConnection } from "./connection.ts";
 import type { ClusterCore } from "./core.ts";
 import { dropLive, newLive, ownLive } from "./live-output.ts";
@@ -32,6 +33,8 @@ import {
 } from "./task-end.ts";
 import { onTrustSummary } from "./trust-cache.ts";
 import { recorded, TERMINAL } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /** One node's live connection and what crhs knows about it. */
 export interface NodeLink {
@@ -142,7 +145,7 @@ function armGrace(core: ClusterCore, nodeId: string): void {
 }
 
 /** Called by AgentServer after a successful handshake. */
-export function attach(core: ClusterCore, conn: NodeConnection, node: NodeRow): void {
+export function attach(core: ClusterCore, conn: NodeConnection, node: NodeRow, clientIp?: string): void {
 	if (core.closing) {
 		conn.close("server shutting down");
 		return;
@@ -179,6 +182,13 @@ export function attach(core: ClusterCore, conn: NodeConnection, node: NodeRow): 
 		detach(core, link);
 	});
 	core.background("markNodeSeen failed", markNodeSeen(core.db, node.id));
+	log.info("node {nodeId} ({hostname}) connected (status={status}, clientIp={clientIp}, connectionId={connectionId})", {
+		nodeId: node.id,
+		hostname: node.hostname,
+		status: node.status,
+		clientIp: clientIp ?? "unknown",
+		connectionId: conn.id,
+	});
 	if (link.active) auditConnection(core, link, "node.connected");
 }
 
@@ -213,6 +223,10 @@ function detach(core: ClusterCore, link: NodeLink): void {
 	const nodeId = link.conn.nodeId;
 	if (core.links.get(nodeId) !== link) return; // already replaced
 	core.links.delete(nodeId);
+	log.info("node {nodeId} disconnected (connectionId={connectionId})", {
+		nodeId,
+		connectionId: link.conn.id,
+	});
 	core.terminals?.onLinkLost(nodeId);
 	core.metrics?.onLinkLost(nodeId);
 	core.notifyLink(nodeId);
@@ -301,7 +315,11 @@ async function onFacts(core: ClusterCore, nodeId: string, facts: Facts): Promise
 	if (clockWarnMs > 0 && offset !== undefined && Math.abs(offset) > clockWarnMs) {
 		const ms = Math.abs(offset);
 		const seconds = ms % 1000 === 0 ? String(ms / 1000) : (ms / 1000).toFixed(1);
-		console.warn(`node ${nodeId}: clock differs from crhs by ${seconds} s (more than ${clockWarnMs / 1000} s)`);
+		log.warn("node {nodeId}: clock differs from crhs by {seconds} s (more than {thresholdSeconds} s)", {
+			nodeId,
+			seconds,
+			thresholdSeconds: clockWarnMs / 1000,
+		});
 	}
 }
 
@@ -390,7 +408,7 @@ async function onHello(core: ClusterCore, link: NodeLink, hello: Hello): Promise
 				},
 				(err: unknown) => {
 					if (err instanceof ConnectionError) return;
-					console.error("task.query failed:", err);
+					log.error("task.query failed: {error}", { error: err });
 				},
 			);
 		}

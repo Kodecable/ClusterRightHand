@@ -3,6 +3,7 @@ import type { AgentRuntime } from "../agent/runtime.ts";
 import type { Audit, AuditActor } from "../audit/audit.ts";
 import { userActor } from "../audit/audit.ts";
 import type { SessionUser } from "../auth/sessions.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { Database } from "../storage/schema.ts";
 import { errorText, isUniqueViolation, NotFoundError, UserError } from "../util/errors.ts";
@@ -23,6 +24,8 @@ import {
 	scheduleActor,
 	scheduleRuleSet,
 } from "./store.ts";
+
+const log = getServerLogger("scheduler");
 
 /**
  * The scheduler (doc/design/scheduling.md): a loop that wakes at the earliest `next_run_at` (at most every 60 s, and
@@ -275,7 +278,10 @@ export class Scheduler {
 			try {
 				await this.#runtime.abort(row.session_id);
 			} catch (err) {
-				console.error(`scheduler: stopping session ${row.session_id} of a deleted schedule failed:`, err);
+				log.error("stopping session {sessionId} of a deleted schedule failed: {error}", {
+					sessionId: row.session_id,
+					error: err,
+				});
 			}
 		}
 	}
@@ -329,7 +335,7 @@ export class Scheduler {
 		const previous = this.#ticking ?? Promise.resolve();
 		const pass = previous
 			.then(() => (this.#stopping ? undefined : this.tick()))
-			.catch((err: unknown) => console.error("scheduler: a pass failed:", err));
+			.catch((err: unknown) => log.error("a pass failed: {error}", { error: err }));
 		const tail = pass.finally(() => {
 			if (this.#ticking === tail) this.#ticking = undefined;
 		});
@@ -349,7 +355,7 @@ export class Scheduler {
 			try {
 				delay = await this.#delayUntilNextRun();
 			} catch (err) {
-				console.error("scheduler: computing the next wake failed:", err);
+				log.error("computing the next wake failed: {error}", { error: err });
 				delay = MAX_SLEEP_MS;
 			}
 		}
@@ -399,9 +405,12 @@ export class Scheduler {
 				await this.#fireOne(schedule, now);
 				this.#failures.delete(schedule.id);
 			} catch (err) {
-				console.error(`scheduler: firing schedule ${schedule.id} failed:`, err);
+				log.error("firing schedule {scheduleId} failed: {error}", { scheduleId: schedule.id, error: err });
 				await this.#backOff(schedule, err, now).catch((backoffError: unknown) => {
-					console.error(`scheduler: backing off schedule ${schedule.id} failed:`, backoffError);
+					log.error("backing off schedule {scheduleId} failed: {error}", {
+						scheduleId: schedule.id,
+						error: backoffError,
+					});
 				});
 			}
 		}
@@ -608,7 +617,7 @@ export class Scheduler {
 			try {
 				await this.#submitRun(row.id);
 			} catch (err) {
-				console.error(`scheduler: submitting run ${row.id} failed:`, err);
+				log.error("submitting run {runId} failed: {error}", { runId: row.id, error: err });
 				await this.#failRun(row.id, errorText(err)).catch(() => {});
 			} finally {
 				this.#submitting.delete(row.id);
@@ -719,7 +728,10 @@ export class Scheduler {
 			try {
 				await this.#runtime.abort(row.session_id);
 			} catch (err) {
-				console.error(`scheduler: stopping preempted session ${row.session_id} failed:`, err);
+				log.error("stopping preempted session {sessionId} failed: {error}", {
+					sessionId: row.session_id,
+					error: err,
+				});
 			}
 			this.#queueReport(
 				row.id,
@@ -751,7 +763,11 @@ export class Scheduler {
 			try {
 				await this.#runtime.abort(sessionId);
 			} catch (err) {
-				console.error(`scheduler: stopping leftover work of run ${run.id} (${sessionId}) failed:`, err);
+				log.error("stopping leftover work of run {runId} ({sessionId}) failed: {error}", {
+					runId: run.id,
+					sessionId,
+					error: err,
+				});
 				continue;
 			}
 			await this.#record(scheduleActor(schedule), "schedule.leftover_stopped", schedule, {
@@ -775,7 +791,7 @@ export class Scheduler {
 				if (this.#stopping) return;
 				await this.#finishRun(runId, sessionId, outcome);
 			} catch (err) {
-				if (!this.#stopping) console.error(`scheduler: watching run ${runId} failed:`, err);
+				if (!this.#stopping) log.error("watching run {runId} failed: {error}", { runId, error: err });
 			}
 		})();
 		this.#watchers.add(watch);
@@ -904,11 +920,12 @@ export class Scheduler {
 			try {
 				// The session's normal stop path; stopping an already finished session is a no-op.
 				await this.#runtime.abort(row.session_id as string);
-				console.warn(
-					`scheduler: stopped session ${row.session_id} of preempted run ${row.id}; it was still running after a restart`,
-				);
+				log.warn("stopped session {sessionId} of preempted run {runId}; it was still running after a restart", {
+					sessionId: row.session_id,
+					runId: row.id,
+				});
 			} catch (err) {
-				console.error(`scheduler: stopping the session of preempted run ${row.id} failed:`, err);
+				log.error("stopping the session of preempted run {runId} failed: {error}", { runId: row.id, error: err });
 			}
 		}
 	}
@@ -988,7 +1005,7 @@ export class Scheduler {
 				sessionId: run.sessionId,
 			});
 		} catch (err) {
-			console.error(`scheduler: sending the report of schedule ${schedule.id} failed:`, err);
+			log.error("sending the report of schedule {scheduleId} failed: {error}", { scheduleId: schedule.id, error: err });
 		}
 	}
 

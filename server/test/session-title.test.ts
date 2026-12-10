@@ -22,6 +22,7 @@ import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -318,7 +319,7 @@ it("cuts a stalled generation at the idle limit and retries at the next run end"
 	faux.setResponses([]);
 	models.llmTimeouts = { idleMs: 20, overallMs: 500 };
 	const session = await runtime.createSession(owner, { model: model(), rulePreset: "yolo" });
-	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+	const logs = captureAppLogs();
 	let titleOptions: { timeoutMs?: number; signal?: AbortSignal } | undefined;
 	let started: (() => void) | undefined;
 	const generationStarted = new Promise<void>((resolve) => {
@@ -342,7 +343,7 @@ it("cuts a stalled generation at the idle limit and retries at the next run end"
 		expect(titleOptions?.signal).toBeInstanceOf(AbortSignal);
 		await vi.waitFor(
 			() => {
-				expect(errors.mock.calls.some(([message]) => String(message).includes(`session ${session.id}`))).toBe(true);
+				expect(logs.lines().some((line) => line.includes("title generation:") && line.includes(session.id))).toBe(true);
 			},
 			{ timeout: 10_000, interval: 25 },
 		);
@@ -356,7 +357,7 @@ it("cuts a stalled generation at the idle limit and retries at the next run end"
 		expect(await sessionRow(session.id)).toEqual({ title: "Recovered title", title_pending: 0 });
 	} finally {
 		models.llmTimeouts = { ...DEFAULT_LLM_TIMEOUTS };
-		errors.mockRestore();
+		logs.restore();
 	}
 });
 

@@ -3,8 +3,11 @@
  * left by a crash between the object write and its commit. At startup and hourly; only objects older
  * than one hour are deleted, so an upload that is still in flight is never swept.
  */
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { LibraryBackend } from "./backend.ts";
+
+const log = getServerLogger("library");
 
 /** Objects younger than this are left alone. */
 export const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
@@ -30,7 +33,7 @@ export async function sweepLibraryOrphans(
 		await backend.delete(object.key);
 		deleted += 1;
 	}
-	if (deleted > 0) console.log(`library: deleted ${deleted} orphaned object(s)`);
+	if (deleted > 0) log.info("deleted {count} orphaned object(s)", { count: deleted });
 	return deleted;
 }
 
@@ -51,7 +54,7 @@ export function startLibrarySweep(
 		if (stopped || running !== null) return;
 		running = sweepLibraryOrphans(db, backend)
 			.then(() => {})
-			.catch((err: unknown) => console.error("library orphan sweep failed:", err))
+			.catch((err: unknown) => log.error("library orphan sweep failed: {error}", { error: err }))
 			.finally(() => {
 				running = null;
 			});

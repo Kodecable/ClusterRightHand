@@ -2,6 +2,7 @@ import type { SessionGoal, SessionGoalCommand } from "@crh/api";
 import { type Conversation, InboxDoc, LiveDoc, type SubmissionId } from "@earendil-works/pi-durable";
 import { sql } from "kysely";
 import type { SessionUser } from "../auth/sessions.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { SessionGoalRoundsTable, SessionGoalsTable } from "../storage/schema.ts";
 import { UserError } from "../util/errors.ts";
@@ -15,6 +16,8 @@ import { exhaustedLevel } from "./quota.ts";
 import { conversationOf, loadConversation, type RuntimeHost } from "./runtime-core.ts";
 import { recordInput } from "./runtime-submissions.ts";
 import { jobNoticeBusy, waitForSessionQuiet } from "./wakes.ts";
+
+const log = getServerLogger("agent");
 
 const ROUND_LIMIT = 16;
 const USER_PAUSED = "Paused by the user.";
@@ -339,7 +342,7 @@ export class GoalRuntime {
 			.run(sessionId, () => this.#drive(host, sessionId))
 			.catch(async (err: unknown) => {
 				if (host.closing() || this.#armed.get(sessionId) !== id) return;
-				console.error("goal: automatic continuation failed:", err);
+				log.error("goal: automatic continuation failed: {error}", { error: err });
 				try {
 					const goal = await goalRow(host.db, sessionId);
 					if (goal?.id === id && goal.state === "working") {

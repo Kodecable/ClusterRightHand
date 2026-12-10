@@ -41,6 +41,7 @@ import { PgStorage } from "../src/storage/pg-durable/index.ts";
 import type { TaskState as ClusterTaskState, ExternalCallState, TaskGroupState } from "../src/storage/schema.ts";
 import { createUser } from "../src/users/service.ts";
 import { type Backend, describeBackends, openTestDb, withDdlLockOn } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -130,16 +131,18 @@ describeBackends("retention sweep", (backend) => {
 	let opened: OpenedStorage;
 	let db: Db;
 	let orgId: string;
+	let logs: ReturnType<typeof captureAppLogs>;
 
 	beforeEach(async () => {
 		fixture = await openFixture(backend);
 		opened = await fixture.openStorage();
 		db = fixture.db;
 		orgId = await defaultOrgId(db);
-		vi.spyOn(console, "log").mockImplementation(() => {});
+		logs = captureAppLogs();
 	});
 
 	afterEach(async () => {
+		logs.restore();
 		vi.restoreAllMocks();
 		await opened.close();
 		await fixture.close();
@@ -700,7 +703,6 @@ describeBackends("retention sweep", (backend) => {
 		await insertAuthorization("expired-old", OLD);
 		await insertAuditEvent(1, AUDIT_OLD);
 		await insertAuditEvent(20000, AUDIT_OLD);
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
 		// Fail the tasks sweep the way a database error would; task groups, authorizations and audit events must
 		// still be swept, and the last one proves the tables after the failure are not skipped.
@@ -728,8 +730,8 @@ describeBackends("retention sweep", (backend) => {
 		expect(await groupIds()).toEqual([]);
 		expect(await authorizationIds()).toEqual([]);
 		expect(await auditSeqs()).toEqual([20000]);
-		expect(error).toHaveBeenCalledWith("retention: deleting tasks failed:", expect.any(Error));
-		expect(console.log).toHaveBeenCalledTimes(1);
+		expect(logs.lines().some((line) => line.includes("deleting 'tasks' failed:"))).toBe(true);
+		expect(logs.lines().filter((line) => line.includes("deleted "))).toHaveLength(1);
 	});
 
 	it("skips a table whose retention is off", async () => {
@@ -755,7 +757,7 @@ describeBackends("retention sweep", (backend) => {
 
 		expect(counts.tasks).toBe(5);
 		expect(await taskIds()).toEqual([]);
-		expect(console.log).toHaveBeenCalledTimes(1);
+		expect(logs.lines().filter((line) => line.includes("deleted "))).toHaveLength(1);
 	});
 
 	it("stops between batches when the signal aborts", async () => {
@@ -810,7 +812,7 @@ describeBackends("retention sweep", (backend) => {
 			metricBuckets: 0,
 			metricSeries: 0,
 		});
-		expect(console.log).not.toHaveBeenCalled();
+		expect(logs.lines()).toEqual([]);
 	});
 });
 
@@ -1023,23 +1025,29 @@ describe("retention sweep scheduler", () => {
 	});
 
 	it("logs a rejected run and runs again on the next interval", async () => {
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		const failure = new Error("sweep exploded");
-		const fake = controllableRun();
-		const sweep = start(fake.run);
+		const logs = captureAppLogs();
+		try {
+			const failure = new Error("sweep exploded");
+			const fake = controllableRun();
+			const sweep = start(fake.run);
 
-		await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
-		expect(fake.signals).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(STARTUP_DELAY_MS);
+			expect(fake.signals).toHaveLength(1);
 
-		fake.reject(0, failure);
-		await vi.advanceTimersByTimeAsync(0);
-		expect(error).toHaveBeenCalledWith("retention sweep failed:", failure);
+			fake.reject(0, failure);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(
+				logs.lines().some((line) => line.includes("retention sweep failed:") && line.includes("sweep exploded")),
+			).toBe(true);
 
-		await vi.advanceTimersByTimeAsync(INTERVAL_MS);
-		expect(fake.signals).toHaveLength(2);
+			await vi.advanceTimersByTimeAsync(INTERVAL_MS);
+			expect(fake.signals).toHaveLength(2);
 
-		fake.resolve(1);
-		await sweep.stop();
+			fake.resolve(1);
+			await sweep.stop();
+		} finally {
+			logs.restore();
+		}
 	});
 
 	it("stop() aborts the in-flight run and waits for it to resolve", async () => {

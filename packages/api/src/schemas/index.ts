@@ -13,6 +13,7 @@ export * from "./extensions.ts";
 export * from "./job-notice.ts";
 export * from "./jobs.ts";
 export * from "./libraries.ts";
+export * from "./logs.ts";
 export * from "./models.ts";
 export * from "./nodes.ts";
 export * from "./policy.ts";

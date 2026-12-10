@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { generateKeyPair } from "@crh/noise";
 import { RemoteError, type TaskSpec } from "@crh/protocol";
 import { sql } from "kysely";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Cluster, specFromRow } from "../src/cluster/cluster.ts";
 import type { ServerIdentity } from "../src/cluster/identity.ts";
 import type { NodeRow } from "../src/cluster/nodes.ts";
@@ -21,6 +21,7 @@ import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { type FakeCrha, handshakeInit, TestAgentServer, waitFor } from "./helpers/agent.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 const HELLO = { tasks: [], taskKinds: ["file.push", "file.pull"], privilegedMode: "" };
 const sha256Hex = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -284,12 +285,12 @@ describe("file plane transfers", () => {
 		// Replace the staging root with a file: the shutdown discard's `rm(root/temp)` fails with ENOTDIR.
 		await rm(transferRoot, { recursive: true, force: true });
 		await writeFile(transferRoot, "");
-		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			await cluster.close();
-			expect(log).toHaveBeenCalledWith("discarding a transfer failed:", expect.any(Error));
+			expect(logs.lines().some((line) => line.includes("discarding a transfer failed"))).toBe(true);
 		} finally {
-			log.mockRestore();
+			logs.restore();
 		}
 	});
 

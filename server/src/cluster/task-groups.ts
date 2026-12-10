@@ -5,6 +5,7 @@ import type { Selectable } from "kysely";
 import type { Audit, AuditInput } from "../audit/audit.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import { openTransferLocation, type TransferLocationJson } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { targetRefs } from "../policy/refs.ts";
 import type { Evaluation } from "../policy/rules.ts";
 import type { RuleRef } from "../policy/store.ts";
@@ -49,6 +50,8 @@ import {
 	type TaskView,
 	TERMINAL,
 } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 export const DEFAULT_PARALLEL = 10;
 /** One task group targets at most this many nodes, after target expansion and de-duplication. */
@@ -227,7 +230,9 @@ export class TaskGroups {
 		if (this.#audit)
 			void this.#audit
 				.record(input)
-				.catch((err: unknown) => console.error(`audit: failed to record ${input.action}:`, err));
+				.catch((err: unknown) =>
+					log.error("audit: failed to record {action}: {error}", { action: input.action, error: err }),
+				);
 	}
 
 	/** Releases a wait() parked on the group: the group ended, by a decision or by any other path. */
@@ -249,7 +254,7 @@ export class TaskGroups {
 		try {
 			await openTransferLocation(this.#cluster.transferContext(), location).discard();
 		} catch (err) {
-			console.error(`task group ${id}: discarding its staged source failed:`, err);
+			log.error("task group {id}: discarding its staged source failed: {error}", { id, error: err });
 		}
 	}
 
@@ -543,7 +548,7 @@ export class TaskGroups {
 			const hook = this.onAwaitingApproval;
 			if (hook) {
 				const view = await this.get(id);
-				if (view) void hook(view, input.signal).catch((err: unknown) => console.error("review:", err));
+				if (view) void hook(view, input.signal).catch((err: unknown) => log.error("review: {error}", { error: err }));
 			}
 		} else {
 			// Every member is judged again when it is created, even though this group runs at once: a rule
@@ -578,7 +583,7 @@ export class TaskGroups {
 
 	#start(id: string, input: CreateTaskGroupInput, nodeIds: string[], parallel: number, approvedBy?: ApprovalDecision) {
 		const run = this.#run(id, input, nodeIds, parallel, approvedBy)
-			.catch((err: unknown) => console.error(`task group ${id} failed:`, err))
+			.catch((err: unknown) => log.error("task group {id} failed: {error}", { id, error: err }))
 			.finally(() => this.#running.delete(id));
 		this.#running.set(id, run);
 	}
@@ -675,7 +680,10 @@ export class TaskGroups {
 				try {
 					await this.#cancelMembers(id, `${GROUP_FAILED_REASON}: ${err instanceof Error ? err.message : String(err)}`);
 				} catch (cancelErr) {
-					console.error(`task group ${id}: cancelling its members after a failure failed:`, cancelErr);
+					log.error("task group {id}: cancelling its members after a failure failed: {error}", {
+						id,
+						error: cancelErr,
+					});
 				}
 			}
 		};
@@ -752,7 +760,7 @@ export class TaskGroups {
 		try {
 			await this.#cancelMembers(id, reason);
 		} catch (err) {
-			console.error(`task group ${id}: cancelling its remaining members failed:`, err);
+			log.error("task group {id}: cancelling its remaining members failed: {error}", { id, error: err });
 		}
 		this.#settle(id);
 	}
@@ -979,7 +987,10 @@ export class TaskGroups {
 					spec = specFromRow(current.spec, "task group");
 				} catch (err) {
 					// A group whose stored spec cannot be read must not stop the other waiting groups from settling.
-					console.warn(`task group ${current.id}: ${err instanceof Error ? err.message : String(err)}`);
+					log.warn("task group {id}: {reason}", {
+						id: current.id,
+						reason: err instanceof Error ? err.message : String(err),
+					});
 					return;
 				}
 				const nodes = await this.#db

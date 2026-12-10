@@ -14,10 +14,13 @@ import { ConnectionError, type MetricsSnapshot, type Peer, RemoteError, RequestT
 import type { ClientChannel } from "ssh2";
 import type { NodeRow } from "../cluster/nodes.ts";
 import { SshError, type SshSession } from "../cluster/ssh/connection.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { type ComputedSample, MetricsComputer } from "./compute.ts";
 import { parseSshMetricsScript, SSH_METRICS_SCRIPT, sshMetricsScriptComplete } from "./ssh-script.ts";
 import type { MetricValue } from "./store.ts";
+
+const log = getServerLogger("metrics");
 
 /** The one-second tick that starts due samples (doc/design/metrics.md "Collection"). */
 export const METRICS_TICK_MS = 1000;
@@ -270,7 +273,7 @@ export class MetricsCollector {
 		if (this.#timerEnabled) {
 			this.#interval = setInterval(() => {
 				void this.tick().catch((err: unknown) => {
-					if (!this.#closed) console.error("metrics: tick failed:", err);
+					if (!this.#closed) log.error("tick failed: {error}", { error: err });
 				});
 			}, this.#tickMs);
 			this.#interval.unref();
@@ -421,7 +424,7 @@ export class MetricsCollector {
 				this.#startBaseline(state);
 			}
 		} catch (err) {
-			console.error(`metrics: starting the baseline of node ${state.node.id} failed:`, err);
+			log.error("starting the baseline of node {nodeId} failed: {error}", { nodeId: state.node.id, error: err });
 		}
 	}
 
@@ -515,7 +518,7 @@ export class MetricsCollector {
 					if (added !== undefined) this.#linkUp(added);
 				})
 				.catch((err: unknown) => {
-					if (!this.#closed) console.error("metrics: loading a connected node failed:", err);
+					if (!this.#closed) log.error("loading a connected node failed: {error}", { error: err });
 				});
 			return;
 		}
@@ -577,7 +580,7 @@ export class MetricsCollector {
 		tracked = work
 			.catch((err: unknown) => {
 				if (this.#closed || err instanceof CollectorStoppedError) return;
-				console.error("metrics: sample failed:", err);
+				log.error("sample failed: {error}", { error: err });
 			})
 			.finally(() => {
 				this.#inFlight.delete(tracked);
@@ -863,7 +866,7 @@ export class MetricsCollector {
 		if (!state.failing) {
 			state.failing = true;
 			state.failure = { reason, since: new Date(this.#now()).toISOString() };
-			console.warn(`node ${state.node.id}: metrics sampling failed: ${reason}`);
+			log.warn("node {nodeId}: metrics sampling failed: {reason}", { nodeId: state.node.id, reason });
 			return;
 		}
 		// The failure continues: keep its start so the warning does not reset on every retry, but show
@@ -877,7 +880,7 @@ export class MetricsCollector {
 		if (!state.failing) return;
 		state.failing = false;
 		state.failure = undefined;
-		console.info(`node ${state.node.id}: metrics sampling recovered`);
+		log.info("node {nodeId}: metrics sampling recovered", { nodeId: state.node.id });
 	}
 
 	// ---- helpers ----

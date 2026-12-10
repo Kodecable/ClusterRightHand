@@ -25,8 +25,11 @@ import {
 	type WindowState,
 } from "@crh/protocol";
 import type { Audit } from "../audit/audit.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { NodeRow } from "./nodes.ts";
+
+const log = getServerLogger("cluster");
 
 export type { TrustStatus };
 
@@ -308,7 +311,7 @@ export function parseTrustReport(json: string | null): TrustReport | null {
 	try {
 		return trustReportFromJson(JSON.parse(json));
 	} catch (err) {
-		console.warn(`trust report ignored: ${err instanceof Error ? err.message : String(err)}`);
+		log.warn("trust report ignored: {reason}", { reason: err instanceof Error ? err.message : String(err) });
 		return null;
 	}
 }

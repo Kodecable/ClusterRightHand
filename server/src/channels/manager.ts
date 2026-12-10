@@ -28,6 +28,7 @@ import { beginLibraryUpload } from "../library/files.ts";
 import { findInvokedSkillFile, invokedSkillName } from "../library/invoked-skill.ts";
 import { findUserLibrary, libraryRef } from "../library/library.ts";
 import { validateLibraryPath } from "../library/paths.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { ScheduleReportInput } from "../scheduler/scheduler.ts";
 import { attachmentContent, resolveAttachments } from "../sessions/attachments.ts";
 import { rootSessionIdOf } from "../sessions/session-chain.ts";
@@ -91,6 +92,8 @@ import {
 	unlinkUserAccounts,
 } from "./store.ts";
 import { TelegramChannel } from "./telegram.ts";
+
+const log = getServerLogger("channels");
 
 /**
  * The chat-channel core (doc/design/channels.md): adapters, linking, conversations, inbound messages and files,
@@ -321,7 +324,7 @@ export class ChannelManager {
 		this.#started = true;
 		this.#options.runtime.onSessionStateChanged((sessionId) => {
 			void this.#stateChanged(sessionId).catch((err: unknown) => {
-				console.error("channels: syncing a session's waits failed:", err);
+				log.error("syncing a session's waits failed: {error}", { error: err });
 			});
 		});
 		// A placed completion notice sends its line where the session's text goes: one line per finished job,
@@ -329,7 +332,7 @@ export class ChannelManager {
 		if (typeof this.#options.runtime.onJobNotices === "function") {
 			this.#options.runtime.onJobNotices((sessionId, notices) => {
 				void this.#sendJobNotices(sessionId, notices).catch((err: unknown) => {
-					console.error("channels: sending a completion notice failed:", err);
+					log.error("sending a completion notice failed: {error}", { error: err });
 				});
 			});
 		}
@@ -337,7 +340,7 @@ export class ChannelManager {
 		// so the runtime and the external-call rows report their changes here.
 		this.#options.runtime.onApprovalChanged((actorId) => {
 			void this.#approvalChanged(actorId).catch((err: unknown) => {
-				console.error("channels: syncing waits after an approval change failed:", err);
+				log.error("syncing waits after an approval change failed: {error}", { error: err });
 			});
 		});
 		this.#unsubscribeExternalCalls = onExternalCallWaitChanged(() => this.#approvals.queueSync());
@@ -375,7 +378,7 @@ export class ChannelManager {
 			try {
 				await entry.adapter.stop();
 			} catch (err) {
-				console.error(`channels: stopping channel ${entry.row.name} failed:`, err);
+				log.error("stopping channel {channelName} failed: {error}", { channelName: entry.row.name, error: err });
 			}
 		}
 		this.#adapters.clear();
@@ -1355,7 +1358,7 @@ export class ChannelManager {
 			if (!view) await adapter.editText(target, press.messageId, m.noSessions);
 			else await adapter.editText(target, press.messageId, view.text, { buttons: view.buttons });
 		} catch (err) {
-			console.error("channels: editing the session list failed:", err);
+			log.error("editing the session list failed: {error}", { error: err });
 		}
 	}
 
@@ -1382,7 +1385,7 @@ export class ChannelManager {
 			try {
 				await adapter.sendText(target, body, { disablePreview: true });
 			} catch (err) {
-				console.error("channels: replaying a history message failed:", err);
+				log.error("replaying a history message failed: {error}", { error: err });
 				return;
 			}
 		}
@@ -1410,7 +1413,7 @@ export class ChannelManager {
 		void this.#eventQueue
 			.run(sessionId, () => this.#drainSessionEvents(sessionId))
 			.catch((err: unknown) => {
-				console.error("channels: handling session events failed:", err);
+				log.error("handling session events failed: {error}", { error: err });
 			});
 	}
 
@@ -1451,7 +1454,7 @@ export class ChannelManager {
 				}
 				this.#watchers.set(sessionId, stop);
 			} catch (err) {
-				if (!this.#options.runtime.closing) console.error("channels: watching a session failed:", err);
+				if (!this.#options.runtime.closing) log.error("watching a session failed: {error}", { error: err });
 			}
 		});
 	}
@@ -1546,7 +1549,7 @@ export class ChannelManager {
 					this.#collectDelivery(sessionId, event.entry);
 				}
 			} catch (err) {
-				console.error(`channels: handling a ${event.type} event failed:`, err);
+				log.error("handling a {eventType} event failed: {error}", { eventType: event.type, error: err });
 			}
 		}
 	}
@@ -1639,7 +1642,7 @@ export class ChannelManager {
 			await route.adapter.sendText(route.target, body, options);
 			return route;
 		} catch (err) {
-			console.error(`channels: sending from session ${sessionId} failed:`, err);
+			log.error("sending from session {sessionId} failed: {error}", { sessionId, error: err });
 			return undefined;
 		}
 	}
@@ -1753,7 +1756,7 @@ export class ChannelManager {
 				existing.lastText = text;
 			}
 		} catch (err) {
-			console.error("channels: showing progress failed:", err);
+			log.error("showing progress failed: {error}", { error: err });
 		}
 	}
 
@@ -1780,7 +1783,7 @@ export class ChannelManager {
 				draft.lastText = shown;
 				this.#armDraftKeepalive(sessionId, draft);
 			} catch (err) {
-				console.error("channels: sending a progress draft failed:", err);
+				log.error("sending a progress draft failed: {error}", { error: err });
 			}
 		});
 	}
@@ -1795,7 +1798,7 @@ export class ChannelManager {
 		try {
 			await entry.adapter.deleteMessage(status.target, status.messageId);
 		} catch (err) {
-			console.error("channels: removing a progress message failed:", err);
+			log.error("removing a progress message failed: {error}", { error: err });
 		}
 	}
 
@@ -1815,7 +1818,7 @@ export class ChannelManager {
 			draft.keepalive = undefined;
 			if (this.#drafts.get(sessionId) === draft) {
 				void this.#resendDraft(sessionId).catch((err: unknown) => {
-					console.error("channels: keeping a progress draft alive failed:", err);
+					log.error("keeping a progress draft alive failed: {error}", { error: err });
 				});
 			}
 		}, this.#draftKeepaliveMs);
@@ -1855,8 +1858,16 @@ export class ChannelManager {
 			const seen = draft
 				? `live draft ${draft.draftId} in ${draft.adapterName}:${draft.target.chatId}${draft.suppressed ? ", suppressed" : ""}`
 				: "no live draft";
-			console.log(
-				`channels: ignoring a generation stop for draft ${stop.draftId ?? "?"} in ${row.name}:${stop.chatId} on session ${sessionId}: ${seen}${this.#runs.has(sessionId) ? "" : ", no run"}`,
+			log.info(
+				"ignoring a generation stop for draft {draftId} in {channel}:{chatId} on session {sessionId}: {seen}{runSuffix}",
+				{
+					draftId: stop.draftId ?? "?",
+					channel: row.name,
+					chatId: stop.chatId,
+					sessionId,
+					seen,
+					runSuffix: this.#runs.has(sessionId) ? "" : ", no run",
+				},
 			);
 			return;
 		}
@@ -1893,7 +1904,7 @@ export class ChannelManager {
 			// Stopping from the draft's control answers like /stop does.
 			await adapter.sendText({ chatId: stop.chatId }, m.stopped);
 		} catch (err) {
-			console.error("channels: stopping a turn from a draft failed:", err);
+			log.error("stopping a turn from a draft failed: {error}", { error: err });
 		}
 	}
 
@@ -1962,7 +1973,7 @@ export class ChannelManager {
 		try {
 			await this.#markChatReplyRead(sessionId);
 		} catch (err) {
-			console.error(`channels: marking session ${sessionId} read failed:`, err);
+			log.error("marking session {sessionId} read failed: {error}", { sessionId, error: err });
 		}
 		await this.#approvals.refreshWaits(sessionId);
 	}
@@ -2003,12 +2014,15 @@ export class ChannelManager {
 	async reportScheduleRun(input: ScheduleReportInput): Promise<void> {
 		const account = await this.#reportAccount(input.ownerUserId, input.reportAccountId);
 		if (!account) {
-			console.error(`channels: report account ${input.reportAccountId} for schedule ${input.scheduleId} is gone`);
+			log.error("report account {reportAccountId} for schedule {scheduleId} is gone", {
+				reportAccountId: input.reportAccountId,
+				scheduleId: input.scheduleId,
+			});
 			return;
 		}
 		const entry = this.#adapters.get(account.channel.name);
 		if (!entry) {
-			console.error(`channels: report channel ${account.channel.name} is not running`);
+			log.error("report channel {channelName} is not running", { channelName: account.channel.name });
 			return;
 		}
 		const locale = botLocale(await this.#userLocale(account.account.user_id), account.account.language_code);
@@ -2030,7 +2044,10 @@ export class ChannelManager {
 					}
 				}
 			} catch (err) {
-				console.error(`channels: reading the report of session ${input.sessionId} failed:`, err);
+				log.error("reading the report of session {sessionId} failed: {error}", {
+					sessionId: input.sessionId,
+					error: err,
+				});
 			}
 		}
 		if (input.status === "failed" && input.reason !== null) pieces.push(m.reportError(input.reason));
@@ -2050,14 +2067,17 @@ export class ChannelManager {
 				buttons === undefined ? {} : { buttons },
 			);
 		} catch (err) {
-			console.error(`channels: sending the report of schedule ${input.scheduleId} failed:`, err);
+			log.error("sending the report of schedule {scheduleId} failed: {error}", {
+				scheduleId: input.scheduleId,
+				error: err,
+			});
 			return;
 		}
 		if (input.sessionId === null) return;
 		try {
 			await this.#markChatReplyRead(input.sessionId, true);
 		} catch (err) {
-			console.error(`channels: marking session ${input.sessionId} read failed:`, err);
+			log.error("marking session {sessionId} read failed: {error}", { sessionId: input.sessionId, error: err });
 		}
 	}
 

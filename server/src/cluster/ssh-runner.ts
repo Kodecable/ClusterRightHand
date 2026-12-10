@@ -5,6 +5,7 @@
 import { type TaskSpec, taskResultToJson } from "@crh/protocol";
 import type { Updateable } from "kysely";
 import { openTransferLocation } from "../library/transfer-location.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { TasksTable } from "../storage/schema.ts";
 import type { ReadAnchors } from "../util/read-anchors.ts";
 import type { ClusterCore } from "./core.ts";
@@ -26,6 +27,8 @@ import { finish, markUnknown, onAccepted } from "./task-end.ts";
 import { writeTask } from "./task-rows.ts";
 import { outputColumns } from "./task-view.ts";
 import type { ClusterOptions } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /** One pooled SSH connection and the shell its probe found (doc/design/execution.md "SSH execution"). */
 export interface SshConnection {
@@ -133,12 +136,18 @@ function openSshSession(core: ClusterCore, node: NodeRow): { link: Promise<SshCo
 			try {
 				shells = await probeShells(session);
 			} catch (err) {
-				console.warn(`node ${node.id}: shell probe failed: ${err instanceof Error ? err.message : String(err)}`);
+				log.warn("node {nodeId}: shell probe failed: {reason}", {
+					nodeId: node.id,
+					reason: err instanceof Error ? err.message : String(err),
+				});
 			}
 			const sh = shells?.sh ?? "/bin/sh";
 			if (shells !== null) {
 				await setSshNodeFacts(core.db, node.id, { sh, bash: shells.bash }).catch((err: unknown) =>
-					console.warn(`node ${node.id}: store shell facts: ${err instanceof Error ? err.message : String(err)}`),
+					log.warn("node {nodeId}: store shell facts: {reason}", {
+						nodeId: node.id,
+						reason: err instanceof Error ? err.message : String(err),
+					}),
 				);
 			}
 			const fresh = await getNode(core.db, node.id);
@@ -177,7 +186,7 @@ export function closeSsh(core: ClusterCore): void {
 				(x) => x.session.close(),
 				() => {},
 			)
-			.catch((err: unknown) => console.error("ssh session close failed:", err));
+			.catch((err: unknown) => log.error("ssh session close failed: {error}", { error: err }));
 }
 
 /**

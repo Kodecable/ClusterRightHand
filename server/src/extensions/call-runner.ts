@@ -15,6 +15,7 @@
  */
 import type { Audit, AuditActor } from "../audit/audit.ts";
 import type { ImageCache } from "../library/image-cache.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { UserError } from "../util/errors.ts";
 import { errorResult, type ToolResult, textResult } from "../util/tool-result.ts";
@@ -35,6 +36,8 @@ import {
 	ExtensionUnavailableError,
 } from "./model.ts";
 import { extensionsForUser } from "./store.ts";
+
+const log = getServerLogger("extensions");
 
 /** How a call's raw result becomes the cluster tools' output form (the tools layer supplies it). */
 export type CallResultConverter = (
@@ -266,7 +269,7 @@ class RunningCallImpl implements RunningCall {
 			outcome = await this.#execute();
 		} catch (err) {
 			// Only the finish path can reach here; report unknown rather than losing the row.
-			console.error(`extensions: finishing the call ${this.callId} failed:`, err);
+			log.error("finishing the call {callId} failed: {error}", { callId: this.callId, error: err });
 			outcome = { row: this.#input.row, error: err };
 		}
 		this.#state = "settled";
@@ -400,7 +403,7 @@ class RunningCallImpl implements RunningCall {
 		} catch (err) {
 			// A failed finish must not hide the result or the error the caller is waiting for: log it and let
 			// the next process recover the row.
-			console.error("extensions: finishing an extension call failed:", err);
+			log.error("finishing an extension call failed: {error}", { error: err });
 		}
 		let current = row;
 		try {
@@ -417,7 +420,7 @@ class RunningCallImpl implements RunningCall {
 		try {
 			await this.#input.jobs?.callResult(this.callKey, result);
 		} catch (err) {
-			console.error("extensions: storing an extension call's result failed:", err);
+			log.error("storing an extension call's result failed: {error}", { error: err });
 		}
 	}
 
@@ -436,7 +439,7 @@ class RunningCallImpl implements RunningCall {
 			// A lost, timed-out or aborted call may have run: unknown, and never repeated.
 			return this.#failed(row, "unknown", `${err.message}; its outcome is unknown and it was not retried`, "unknown");
 		}
-		console.error(`extensions: the call ${callLabel(row)} failed unexpectedly:`, err);
+		log.error("the call {call} failed unexpectedly: {error}", { call: callLabel(row), error: err });
 		return this.#failed(
 			row,
 			"unknown",

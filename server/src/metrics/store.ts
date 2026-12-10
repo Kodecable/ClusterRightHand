@@ -1,5 +1,6 @@
 import { MAX_METRICS_CORES, MAX_METRICS_DISKS } from "@crh/protocol";
 import { type SqlBool, sql, type Transaction } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import type { Database } from "../storage/schema.ts";
 import { errorText } from "../util/errors.ts";
@@ -19,6 +20,8 @@ import {
 	sweepMetricRetention,
 } from "./retention.ts";
 import { newTrafficPeriod, rollTrafficPeriod, type TrafficPeriod } from "./traffic.ts";
+
+const log = getServerLogger("metrics");
 
 /** How a series' values combine over a bucket (doc/design/metrics.md "Metrics"). */
 export type MetricKind = "gauge" | "delta";
@@ -217,7 +220,7 @@ export class MetricsStore {
 		this.#flushIntervalMs = options.flushIntervalMs ?? METRICS_FLUSH_INTERVAL_MS;
 		if (options.timer !== false) {
 			this.#timer = setInterval(() => {
-				void this.flush().catch((err: unknown) => console.error("metrics: flush failed:", err));
+				void this.flush().catch((err: unknown) => log.error("flush failed: {error}", { error: err }));
 			}, this.#flushIntervalMs);
 			// A timer alone must not keep the process alive.
 			this.#timer.unref();
@@ -527,9 +530,10 @@ export class MetricsStore {
 		if (this.#overflowDropped === 0) return;
 		const dropped = this.#overflowDropped;
 		this.#overflowDropped = 0;
-		console.error(
-			`metrics: dropped ${dropped} buffered value${dropped === 1 ? "" : "s"} over the ${METRICS_MAX_PENDING_VALUES}-value buffer limit`,
-		);
+		log.error(`dropped {dropped} buffered value${dropped === 1 ? "" : "s"} over the {limit}-value buffer limit`, {
+			dropped,
+			limit: METRICS_MAX_PENDING_VALUES,
+		});
 	}
 
 	async #flushOnce(): Promise<void> {
@@ -622,8 +626,9 @@ export class MetricsStore {
 			if (now - previous < SERIES_CAP_LOG_INTERVAL_MS) continue;
 			this.#seriesCapLoggedAt.set(nodeId, now);
 			const first = [...new Set(dropped)].slice(0, 3).join(", ");
-			console.error(
-				`metrics: node ${nodeId}: dropped ${dropped.length} value${dropped.length === 1 ? "" : "s"} of new series over the ${MAX_METRICS_SERIES_PER_NODE}-series limit (${first})`,
+			log.error(
+				`node {nodeId}: dropped {count} value${dropped.length === 1 ? "" : "s"} of new series over the {limit}-series limit ({first})`,
+				{ nodeId, count: dropped.length, limit: MAX_METRICS_SERIES_PER_NODE, first },
 			);
 		}
 		return capped;
@@ -666,9 +671,10 @@ export class MetricsStore {
 		this.#pendingValues += keptValues;
 		if (dropped > 0) {
 			const reason = errorText(err).replace(/\s+/g, " ").trim();
-			console.error(
-				`metrics: dropped ${dropped} buffered value${dropped === 1 ? "" : "s"} after a second failed flush: ${reason}`,
-			);
+			log.error(`dropped {dropped} buffered value${dropped === 1 ? "" : "s"} after a second failed flush: {reason}`, {
+				dropped,
+				reason,
+			});
 		}
 		this.#trimPending();
 		this.#logOverflowDropped();

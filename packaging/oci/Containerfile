@@ -13,7 +13,8 @@ COPY . /opt/crhs/
 RUN chmod -R go-w /opt/crhs
 RUN install -d -o node -g node -m 0700 /crhs-data
 WORKDIR /opt/crhs
-ENV CRHS_DATA_DIR=/crhs-data
+ENV CRHS_DATA_DIR=/crhs-data \
+	CRHS_IN_CONTAINER=1
 VOLUME /crhs-data
 EXPOSE 8080
 USER node

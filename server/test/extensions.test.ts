@@ -58,6 +58,7 @@ import { execJobRenderers } from "../src/tools/job-renderers.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 
 /**
  * A Db whose external-call finishes fail, as a busy database would. Reads and inserts still go through, so the
@@ -1567,16 +1568,16 @@ describe("MCP extensions", () => {
 				}),
 			],
 		};
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			await expect(
 				runExtensionTool({ ...ctx, db: finishFailingDb(db), callKey: "finish-db-fail" }, "fake", "echo", {
 					message: "hi",
 				}),
 			).rejects.toThrow("boom");
-			expect(spy).toHaveBeenCalledWith("extensions: finishing an extension call failed:", expect.any(Error));
+			expect(logs.lines().some((line) => line.includes("extensions: finishing an extension call failed:"))).toBe(true);
 		} finally {
-			spy.mockRestore();
+			logs.restore();
 		}
 		expect(await getExternalCall(db, externalCallId("finish-db-fail"))).toMatchObject({ state: "running" });
 	});
@@ -1585,16 +1586,18 @@ describe("MCP extensions", () => {
 		await addServer();
 		const waiting = await waitingCall("finish-orphan-db-fail", "echo");
 		const ctx = await context({ name: "fake", description: "A fake server", enabled: false, available: false });
-		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const logs = captureAppLogs();
 		try {
 			await expect(
 				runExtensionTool({ ...ctx, db: finishFailingDb(db), callKey: "finish-orphan-db-fail" }, "fake", "echo", {
 					message: "hi",
 				}),
 			).rejects.toThrow(/turned off/);
-			expect(spy).toHaveBeenCalledWith("tools: finishing an orphaned extension call failed:", expect.any(Error));
+			expect(logs.lines().some((line) => line.includes("tools: finishing an orphaned extension call failed:"))).toBe(
+				true,
+			);
 		} finally {
-			spy.mockRestore();
+			logs.restore();
 		}
 		expect(await getExternalCall(db, waiting.id)).toMatchObject({ state: "awaiting_approval" });
 	});

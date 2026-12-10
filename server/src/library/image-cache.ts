@@ -8,7 +8,10 @@ import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
+
+const log = getServerLogger("library");
 
 /** What the cache keeps of one image. */
 export interface CachedImage {
@@ -144,7 +147,7 @@ export class ImageCache {
 
 	async #delete(name: string): Promise<void> {
 		await rm(this.#path(name), { force: true }).catch((err: unknown) => {
-			console.error(`image cache: deleting ${name} failed:`, err);
+			log.error("image cache: deleting {name} failed: {error}", { name, error: err });
 		});
 	}
 
@@ -189,7 +192,7 @@ export function startImageCacheSweep(cache: ImageCache, intervalMs = SWEEP_INTER
 		running = cache
 			.sweep()
 			.then(() => {})
-			.catch((err: unknown) => console.error("image cache sweep failed:", err))
+			.catch((err: unknown) => log.error("image cache sweep failed: {error}", { error: err }))
 			.finally(() => {
 				running = null;
 			});

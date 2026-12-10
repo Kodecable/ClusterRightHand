@@ -6,8 +6,11 @@ import {
 	createAssistantMessageEventStream,
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
+import { getServerLogger } from "../logging/logging.ts";
 import type { TimingSink } from "./latency.ts";
 import { RepetitionDetector } from "./repetition.ts";
+
+const log = getServerLogger("agent");
 
 /** Reports a metered `completeSimple` call so the runtime can charge it to the owning session. */
 export type CompleteMeter = (
@@ -103,7 +106,7 @@ function tapStream(
 		} catch (error) {
 			// The protocol reports provider failures as error events, so an iteration error is a broken source.
 			// End the forwarded iteration; its result stays pending, as the source's does.
-			console.error("metering: observing a generation stream failed:", error);
+			log.error("metering: observing a generation stream failed: {error}", { error });
 			forwarded.end();
 			return;
 		}

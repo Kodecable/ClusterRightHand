@@ -35,6 +35,7 @@ import { createLibraryBackend } from "./library/backend.ts";
 import { ImageCache, startImageCacheSweep } from "./library/image-cache.ts";
 import { startLibrarySweep } from "./library/sweep.ts";
 import { cleanupStaging } from "./library/transfer-location.ts";
+import { configureLogging, getServerLogger, type LogFormat, parseLogFormat } from "./logging/logging.ts";
 import { MetricsCollector } from "./metrics/collector.ts";
 import { MetricsStore } from "./metrics/store.ts";
 import { loadAuthorizationSigningKeys } from "./privilege/key.ts";
@@ -54,7 +55,7 @@ import { installProcessErrorHandlers } from "./util/process-errors.ts";
 import { configureOutboundProxy } from "./util/proxy.ts";
 import { CRH_VERSION } from "./version.ts";
 
-const USAGE = `usage: crhs [--config <path>] <command>
+const USAGE = `usage: crhs [--config <path>] [--log-format <normal|journald|notime|auto>] <command>
 
 commands:
   version, --version                    print the version and exit
@@ -80,10 +81,19 @@ const { values, positionals } = parseArgs({
 		out: { type: "string", short: "o" },
 		answers: { type: "string" },
 		"save-answers": { type: "string" },
+		"log-format": { type: "string", default: "auto" },
 		help: { type: "boolean", short: "h", default: false },
 		version: { type: "boolean", default: false },
 	},
 });
+
+let logFormat: LogFormat;
+try {
+	logFormat = parseLogFormat(values["log-format"]);
+} catch (err) {
+	console.error(`crhs: ${(err as Error).message}`);
+	process.exit(2);
+}
 
 if (values.help) {
 	console.log(USAGE);
@@ -136,7 +146,7 @@ async function runCommand(command: string, args: string[]): Promise<void> {
 		if (command === "serve") {
 			const masterKey = await readMasterKeyFile(config.masterKeyFile);
 			await bindMasterKey(db, masterKey);
-			await runServer(config, db, masterKey, settings);
+			await runServer(config, db, masterKey, settings, logFormat);
 		} else {
 			try {
 				if (command === "keys" && args[0] === "init") {
@@ -193,7 +203,15 @@ async function readExportPassphrase(): Promise<string> {
 	return passphrase;
 }
 
-async function runServer(config: Config, db: Db, masterKey: MasterKey, settings: SettingsStore): Promise<void> {
+async function runServer(
+	config: Config,
+	db: Db,
+	masterKey: MasterKey,
+	settings: SettingsStore,
+	logFormat: LogFormat,
+): Promise<void> {
+	configureLogging({ format: logFormat });
+	const log = getServerLogger("main");
 	// Outbound requests follow the environment, before the first client is created (doc/guide/install.md
 	// "Outbound proxy"). An invalid proxy configuration stops startup through the UserError handling below.
 	configureOutboundProxy();
@@ -243,7 +261,9 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 		transferRoot,
 		libraryBackend,
 	});
-	const agents = new AgentServer(db, identity, cluster, audit);
+	const agents = new AgentServer(db, identity, cluster, audit, undefined, {
+		realIpHeader: () => settings.current().realIpHeader,
+	});
 	// The terminal subsystem (doc/design/pty.md): memory-only copies of crha's terminals, the heads'
 	// screens and the idle timers. It installs itself as the cluster's terminal sink.
 	const terminals = new TerminalService({
@@ -315,25 +335,25 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 	// agent-runtime.md "Session state").
 	terminals.setApprovalListener((sessionId) => {
 		void runtime.refreshState(sessionId).catch((err: unknown) => {
-			console.error(
-				`agent runtime: refreshing the state of session ${sessionId} after a terminal approval failed:`,
-				err,
-			);
+			log.error("refreshing the state of session {sessionId} after a terminal approval failed: {error}", {
+				sessionId,
+				error: err,
+			});
 		});
 	});
 	// A privileged terminal's signature wait is the acting session's wait too (doc/design/pty.md "Approvals").
 	terminals.setAuthorizationListener((sessionId) => {
 		void runtime.refreshState(sessionId).catch((err: unknown) => {
-			console.error(
-				`agent runtime: refreshing the state of session ${sessionId} after a terminal authorization failed:`,
-				err,
-			);
+			log.error("refreshing the state of session {sessionId} after a terminal authorization failed: {error}", {
+				sessionId,
+				error: err,
+			});
 		});
 	});
 	// Reconcile node access and signature waits before requests are served.
 	await cluster
 		.endTasksWithoutNodeAccess()
-		.catch((err: unknown) => console.error("waiting task access sweep failed:", err));
+		.catch((err: unknown) => log.error("waiting task access sweep failed: {error}", { error: err }));
 	await cluster.sweepAuthorizationWaits();
 	// A token that expired while crhs was down must not leave its waiting work behind either.
 	await cancelExpiredTokenWaits(db, cluster, taskGroups);
@@ -387,9 +407,12 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 	await scheduler.start();
 	// serve() is typed for HTTP/2 too; crhs listens over HTTP/1, whose connections can be drained.
 	const server = serve({ fetch: app.fetch, hostname: config.listen.host, port: config.listen.port }, (info) => {
-		console.log(
-			`crhs listening on http://${info.address}:${info.port} (identity ${identity.fingerprint}, ${signingKeys.describe()})`,
-		);
+		log.info("crhs listening on http://{host}:{port} (identity {fingerprint}, {signingKeys})", {
+			host: info.address,
+			port: info.port,
+			fingerprint: identity.fingerprint,
+			signingKeys: signingKeys.describe(),
+		});
 	}) as Server;
 	server.on("upgrade", (req, socket, head) => {
 		try {
@@ -398,7 +421,7 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 			if (!agents.handleUpgrade(req, socket, head)) socket.destroy();
 		} catch (err) {
 			// This listener runs inside the HTTP server's `upgrade` emit: a throw here is uncaught.
-			console.error("upgrade failed:", err);
+			log.error("upgrade failed: {error}", { error: err });
 			socket.destroy();
 		}
 	});
@@ -408,14 +431,16 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 	const sweep = setInterval(
 		() => {
 			sweepRun = Promise.all([
-				deleteExpiredWebSessions(db).catch((err: unknown) => console.error("session sweep failed:", err)),
+				deleteExpiredWebSessions(db).catch((err: unknown) =>
+					log.error("session sweep failed: {error}", { error: err }),
+				),
 				cluster
 					.endTasksWithoutNodeAccess()
-					.catch((err: unknown) => console.error("waiting task access sweep failed:", err))
+					.catch((err: unknown) => log.error("waiting task access sweep failed: {error}", { error: err }))
 					.then(() => cluster.sweepAuthorizationWaits())
-					.catch((err: unknown) => console.error("authorization wait sweep failed:", err)),
+					.catch((err: unknown) => log.error("authorization wait sweep failed: {error}", { error: err })),
 				cancelExpiredTokenWaits(db, cluster, taskGroups).catch((err: unknown) =>
-					console.error("API token expiry sweep failed:", err),
+					log.error("API token expiry sweep failed: {error}", { error: err }),
 				),
 			]).then(() => {});
 		},
@@ -486,22 +511,24 @@ async function runServer(config: Config, db: Db, masterKey: MasterKey, settings:
 	for (const signal of ["SIGINT", "SIGTERM"] as const) {
 		process.on(signal, () => {
 			if (shuttingDown) {
-				console.error(`crhs: ${signal} during shutdown, exiting`);
+				log.error("{signal} during shutdown, exiting", { signal });
 				process.exit(1);
 			}
 			shuttingDown = true;
+			log.info("received {signal}, shutting down", { signal });
 			const timer = setTimeout(() => {
-				console.error(`crhs: shutdown did not finish within ${SHUTDOWN_TIMEOUT_MS} ms, exiting`);
+				log.error("shutdown did not finish within {timeoutMs} ms, exiting", { timeoutMs: SHUTDOWN_TIMEOUT_MS });
 				process.exit(1);
 			}, SHUTDOWN_TIMEOUT_MS);
 			shutdown().then(
 				() => {
 					clearTimeout(timer);
+					log.info("shutdown complete");
 					process.exit(0);
 				},
 				(err: unknown) => {
 					clearTimeout(timer);
-					console.error("crhs: shutdown failed:", err);
+					log.error("shutdown failed: {error}", { error: err });
 					process.exit(1);
 				},
 			);

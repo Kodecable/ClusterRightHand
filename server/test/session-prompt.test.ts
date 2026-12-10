@@ -31,6 +31,7 @@ import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { addUserGroupMember, createUserGroup } from "../src/users/user-groups.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -460,19 +461,18 @@ it("leaves invalid UTF-8 out of the prompt and warns once", async () => {
 	await uploadToLibrary(`user:${owner.username}`, "AGENTS.md", Buffer.from([0xff, 0xfe, 0x41]));
 	const session = await runtime.createSession(owner, { title: "agents-invalid", model: model(), rulePreset: "ask" });
 	const captured: TranscriptContext[] = [];
-	const warnings: unknown[][] = [];
-	const warn = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
-		warnings.push(args);
-	});
+	const logs = captureAppLogs();
+	let lines: string[] = [];
 	try {
 		await submitAndCapture(session.id, "hello", captured, { by: owner });
+		lines = logs.lines();
 	} finally {
-		warn.mockRestore();
+		logs.restore();
 	}
 	const prompt = systemPromptOf(captured[0] as TranscriptContext);
 	expect(prompt).toBe(`${sessionSystemPrompt(null)}\n\n${userNote(owner.username)}${BUILTIN_GUIDE}`);
 	expect(prompt).not.toContain("User instructions:");
-	expect(warnings.filter(([message]) => String(message).includes("AGENTS.md"))).toHaveLength(1);
+	expect(lines.filter((line) => line.includes("AGENTS.md"))).toHaveLength(1);
 });
 
 it("adds nothing when the owner has no AGENTS.md", async () => {

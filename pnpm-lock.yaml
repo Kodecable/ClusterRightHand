@@ -240,6 +240,9 @@ importers:
       '@hono/zod-openapi':
         specifier: 1.6.3
         version: 1.6.3(hono@4.13.23)(zod@4.6.7)
+      '@logtape/logtape':
+        specifier: ^2.4.3
+        version: 2.4.3
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
@@ -1443,6 +1446,9 @@ packages:
         optional: true
       rolldown:
         optional: true
+
+  '@logtape/logtape@2.4.3':
+    resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
 
   '@messageformat/date-skeleton@1.1.0':
     resolution: {integrity: sha512-rmGAfB1tIPER+gh3p/RgA+PVeRE/gxuQ2w4snFWPF5xtb5mbWR7Cbw7wCOftcUypbD6HVoxrVdyyghPm3WzP5A==}
@@ -5659,6 +5665,8 @@ snapshots:
       - babel-plugin-macros
       - esbuild
       - supports-color
+
+  '@logtape/logtape@2.4.3': {}
 
   '@messageformat/date-skeleton@1.1.0': {}
 

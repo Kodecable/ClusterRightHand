@@ -2,6 +2,7 @@ import type { SubmissionId } from "@earendil-works/pi-durable";
 import { sql } from "kysely";
 import type { SessionUser } from "../auth/sessions.ts";
 import { approvalPhaseOf } from "../cluster/approval.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { parentOf, type SessionRow } from "../sessions/session-chain.ts";
 import { exhaustedLevel, exhaustedLevels } from "./quota.ts";
 import type { RuntimeHost } from "./runtime-core.ts";
@@ -14,6 +15,8 @@ import {
 	setSessionState,
 } from "./session-state.ts";
 import { maybeGenerateTitle } from "./title.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * A session's run state (doc/design/agent-runtime.md "Session state"): recomputed from durable and the session's wait
@@ -506,7 +509,7 @@ export async function reconcileSessionStates(host: RuntimeHost): Promise<void> {
 			if (submission.type === "input") unsettled.add(String(submission.id));
 		}
 	} catch (error) {
-		console.error("agent runtime: inspecting unsettled submissions failed:", error);
+		log.error("inspecting unsettled submissions failed: {error}", { error });
 	}
 	const unresolved = [...unsettled];
 	for (let start = 0; start < unresolved.length; start += RECONCILE_CHUNK) {
@@ -557,7 +560,7 @@ export async function reconcileSessionStates(host: RuntimeHost): Promise<void> {
 		await recordTreeReply(host.db, row.id, row.state, desired.state);
 		const before = row.state === "awaiting" ? `awaiting/${row.waiting_kind ?? "?"}` : row.state;
 		const after = desired.state === "awaiting" ? `awaiting/${kind ?? "?"}` : desired.state;
-		console.log(`session state reconciled: ${row.id} ${before} -> ${after}`);
+		log.info("session state reconciled: {sessionId} {before} -> {after}", { sessionId: row.id, before, after });
 	}
 }
 
@@ -570,7 +573,7 @@ function watchSubmission(host: RuntimeHost, sessionId: string, submissionId: str
 		await settleInput(host, sessionId, submissionId, { generateTitle: false });
 	})().catch((err: unknown) => {
 		// The Harness refuses submissions once close() begins; a resumed run that was still waiting is not an error.
-		if (!host.closing()) console.error("agent runtime: recording a resumed run's end failed:", err);
+		if (!host.closing()) log.error("recording a resumed run's end failed: {error}", { error: err });
 	});
 }
 
@@ -604,6 +607,6 @@ export async function endOrphanWaits(host: RuntimeHost): Promise<void> {
 		.execute();
 	for (const row of running) orphaned.add(row.actorId);
 	if (orphaned.size === 0) return;
-	console.log(`agent runtime: ending the waits of ${orphaned.size} session(s) whose run is over`);
+	log.info("ending the waits of {count} session(s) whose run is over", { count: orphaned.size });
 	await endSessionWork(host, [...orphaned], "the session's run ended", { includeRunning: false });
 }

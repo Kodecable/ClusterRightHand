@@ -42,6 +42,7 @@ import { type FakeCrha, handshakeInit, PTY_REQUIRED_NAMES, TestAgentServer, wait
 import { type App, call, login, makeApp } from "./helpers/api.ts";
 import { createSshKey } from "./helpers/authenticator.ts";
 import { openTestDb, revokeNodeGrantAfterList } from "./helpers/db.ts";
+import { captureAppLogs } from "./helpers/logging.ts";
 import { registerSshCredential } from "./helpers/signing-credentials.ts";
 
 const EXITED_MS = 60;
@@ -847,10 +848,7 @@ describe("terminals", () => {
 			reads.push(read);
 			return read.promise;
 		});
-		const errors: unknown[][] = [];
-		const errorSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-			errors.push(args);
-		});
+		const logs = captureAppLogs();
 		const rejections: unknown[] = [];
 		const onRejection = (reason: unknown) => rejections.push(reason);
 		process.on("unhandledRejection", onRejection);
@@ -860,7 +858,9 @@ describe("terminals", () => {
 				expect(calls).toBe(1);
 				await new Promise<void>((resolve) => setImmediate(resolve));
 				expect(rejections).toEqual([]);
-				expect(errors).toEqual([["idle sweep failed:", failure]]);
+				expect(
+					logs.lines().filter((line) => line.includes("idle sweep failed:") && line.includes(failure.message)),
+				).toHaveLength(1);
 
 				// The rejection neither stops the interval nor leaves the in-flight flag set.
 				await vi.advanceTimersByTimeAsync(10);
@@ -879,7 +879,7 @@ describe("terminals", () => {
 			});
 		} finally {
 			process.off("unhandledRejection", onRejection);
-			errorSpy.mockRestore();
+			logs.restore();
 		}
 	});
 
@@ -1622,15 +1622,15 @@ describe("terminals", () => {
 			const terminal = await openPerson(node);
 			const cookie = await login(app, "owner", "password-123");
 			const failure = vi.spyOn(terminals, "attachViewer").mockRejectedValue(new Error("snapshot failed"));
-			const log = vi.spyOn(console, "error").mockImplementation(() => {});
+			const logs = captureAppLogs();
 			try {
 				const ws = await attachWebSocket(terminal.id, cookie);
 				await waitFor("socket closed", () => ws.readyState === WebSocket.CLOSED);
-				expect(log.mock.calls.some(([message]) => message === "terminal attach failed:")).toBe(true);
+				expect(logs.lines().some((line) => line.includes("terminal attach failed:"))).toBe(true);
 				expect((await terminals.view(terminal)).viewers).toEqual([]);
 			} finally {
 				failure.mockRestore();
-				log.mockRestore();
+				logs.restore();
 			}
 		});
 

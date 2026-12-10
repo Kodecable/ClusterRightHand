@@ -8,6 +8,9 @@
  * while it holds a task's slot. Turns nest (taskQueue → trustQueue), so a stack is kept.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { getServerLogger } from "../logging/logging.ts";
+
+const log = getServerLogger("queue");
 
 /** One queue turn in progress: the queue's label and the key it works on. */
 export interface QueueTurn {
@@ -55,7 +58,7 @@ export class KeyedQueue {
 			.then(() => {
 				if (this.#tails.get(key) === tail) this.#tails.delete(key);
 			})
-			.catch((err: unknown) => console.error(`${this.#label} cleanup failed:`, err));
+			.catch((err: unknown) => log.error("{label} cleanup failed: {error}", { label: this.#label, error: err }));
 		return next;
 	}
 

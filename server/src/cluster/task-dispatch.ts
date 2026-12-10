@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { type TaskSpec, taskSpecToJson } from "@crh/protocol";
 import type { Insertable, Selectable } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import { type Evaluation, evaluate, operationOf } from "../policy/rules.ts";
 import { loadChain, type RuleRef } from "../policy/store.ts";
 import type { TasksTable } from "../storage/schema.ts";
@@ -35,6 +36,8 @@ import { pendingInputColumn, sendTaskStart, taskStartOf } from "./task-start.ts"
 import { getTask } from "./task-wait.ts";
 import { TransferBusyError } from "./transfer-scheduler.ts";
 import type { ApprovalRecord, CreateTaskInput, TaskView } from "./types.ts";
+
+const log = getServerLogger("cluster");
 
 /** How the rule chain judges running `spec` on a node. */
 export async function evaluateFor(
@@ -236,7 +239,9 @@ export async function createTask(core: ClusterCore, input: CreateTaskInput): Pro
 	if (waiting) {
 		core.onChange?.(view.actorId);
 		if (core.onAwaitingApproval) {
-			void core.onAwaitingApproval(view, input.signal).catch((err: unknown) => console.error("review:", err));
+			void core
+				.onAwaitingApproval(view, input.signal)
+				.catch((err: unknown) => log.error("review: {error}", { error: err }));
 		}
 	}
 	return view;

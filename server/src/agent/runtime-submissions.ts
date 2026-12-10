@@ -11,6 +11,7 @@ import {
 import { sql } from "kysely";
 import type { SessionUser } from "../auth/sessions.ts";
 import { invokedSkillName } from "../library/invoked-skill.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import { UserError } from "../util/errors.ts";
 import { replaceInvalidText } from "../util/text.ts";
 import { syncSessionExtensions } from "./extension.ts";
@@ -22,6 +23,8 @@ import { loadConversation } from "./runtime-core.ts";
 import { settleInput } from "./runtime-state.ts";
 import { type SentTimeZone, senderTimeZone, withSentTime } from "./sent-time.ts";
 import { recordTreeReply } from "./session-replies.ts";
+
+const log = getServerLogger("agent");
 
 /**
  * Submitting user input and tracking the run it starts (doc/design/agent-runtime.md "Session state"). A submission is
@@ -189,7 +192,7 @@ async function trackCompaction(
 		host.noticeActivity.notify(sessionId);
 		host.goals.kick(host, sessionId);
 	} catch (err) {
-		if (!host.closing()) console.error("agent runtime: recording a compaction's end failed:", err);
+		if (!host.closing()) log.error("recording a compaction's end failed: {error}", { error: err });
 	}
 }
 
@@ -410,7 +413,7 @@ export async function recordInput(
 				// watch records the end then. Anything else must not vanish.
 				if (host.closing() || err instanceof SessionFailed) return;
 				if (err instanceof Error && err.message === "Harness is closed") return;
-				console.error("agent runtime: recording a run's end failed:", err);
+				log.error("recording a run's end failed: {error}", { error: err });
 			});
 		return true;
 	}

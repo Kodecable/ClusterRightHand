@@ -10,6 +10,7 @@ import {
 	type Tool,
 } from "@modelcontextprotocol/client";
 import type { MasterKey } from "../keys/master-key.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { errorText } from "../util/errors.ts";
 import { redactUrlsInText } from "../util/url.ts";
@@ -27,6 +28,8 @@ import {
 	revisedTools,
 	saveExtensionCache,
 } from "./store.ts";
+
+const log = getServerLogger("extensions");
 
 /**
  * The MCP client connections behind extensions (doc/design/extensions.md "MCP connections"). crhs connects to a
@@ -250,7 +253,23 @@ export class McpConnections {
 	}
 
 	#notifyStatus(state: ServerState): void {
-		this.#options.onStatusChanged?.(state.name, this.#statusOf(state));
+		const status = this.#statusOf(state);
+		if (status.state === "ready") {
+			log.info("MCP {name} state={state} (tools={toolCount})", {
+				name: state.name,
+				state: status.state,
+				toolCount: status.toolCount,
+			});
+		} else if (status.state === "unavailable") {
+			log.warn("MCP {name} state={state}: {reason}", {
+				name: state.name,
+				state: status.state,
+				reason: status.lastError ?? "unknown error",
+			});
+		} else {
+			log.info("MCP {name} state={state}", { name: state.name, state: status.state });
+		}
+		this.#options.onStatusChanged?.(state.name, status);
 	}
 
 	#now(): number {
@@ -417,7 +436,10 @@ export class McpConnections {
 							onChanged: (error, tools) => {
 								if (error || !tools || state.client !== client) return;
 								this.#setTools(state, client, tools).catch((err: unknown) => {
-									console.error(`mcp: refreshing the tool list of ${name} failed:`, redactUrlsInText(errorText(err)));
+									log.error("mcp: refreshing the tool list of {name} failed: {error}", {
+										name,
+										error: redactUrlsInText(errorText(err)),
+									});
 								});
 							},
 						},

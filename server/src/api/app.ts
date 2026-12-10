@@ -21,6 +21,7 @@ import { createJobs, type Jobs } from "../jobs/jobs.ts";
 import type { MasterKey } from "../keys/master-key.ts";
 import type { LibraryBackend } from "../library/backend.ts";
 import type { ImageCache } from "../library/image-cache.ts";
+import { accessLogger, getServerLogger } from "../logging/logging.ts";
 import { mcpRoutes } from "../mcp/mcp.ts";
 import type { LatestMetrics } from "../metrics/collector.ts";
 import type { MetricsStore } from "../metrics/store.ts";
@@ -37,12 +38,14 @@ import { auditRoutes } from "./audit-routes.ts";
 import { type AuthRoutesOptions, authRoutes } from "./auth-routes.ts";
 import { authorizationRoutes } from "./authorization-routes.ts";
 import { channelRoutes } from "./channel-routes.ts";
+import { directClientAddress } from "./client-address.ts";
 import type { AppEnv } from "./context.ts";
 import { RequestDrain } from "./drain.ts";
 import { apiErrorHandler } from "./errors.ts";
 import { extensionRoutes } from "./extension-routes.ts";
 import { jobRoutes } from "./job-routes.ts";
 import { libraryRoutes } from "./library-routes.ts";
+import { logRoutes } from "./log-routes.ts";
 import { csrfGuard, requireUser } from "./middleware.ts";
 import { modelPresetRoutes } from "./model-preset-routes.ts";
 import { modelProviderRoutes } from "./model-provider-routes.ts";
@@ -231,7 +234,9 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 			cluster?.endTasksWithoutNodeAccess(),
 		]);
 		for (const result of results) {
-			if (result.status === "rejected") console.error("revalidating node access failed:", result.reason);
+			if (result.status === "rejected") {
+				getServerLogger("api").error("revalidating node access failed: {error}", { error: result.reason });
+			}
 		}
 	};
 
@@ -244,6 +249,20 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 	app.use("*", async (c, next) => {
 		c.header("X-Robots-Tag", "noindex, nofollow");
 		await next();
+	});
+
+	app.use("*", async (c, next) => {
+		const start = performance.now();
+		const peerIp = directClientAddress(c) ?? "-";
+		const clientIp = options.clientAddress?.(c) ?? peerIp;
+		try {
+			await next();
+		} finally {
+			const durationMs = Math.round(performance.now() - start);
+			accessLogger.info(
+				`${c.req.method} ${c.req.path} ${c.res.status} ${durationMs}ms peerIp=${peerIp} clientIp=${clientIp}`,
+			);
+		}
 	});
 
 	// Before everything else but the header above, so that a request arriving during shutdown is refused before it can authenticate or query the
@@ -312,6 +331,7 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 		}),
 	);
 	app.route("/api", userSettingsRoutes(db, options.agent ? { models: options.agent.models } : {}));
+	app.route("/api", logRoutes());
 	app.route(
 		"/api",
 		settingsRoutes(db, {

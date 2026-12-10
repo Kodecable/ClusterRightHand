@@ -1,6 +1,9 @@
+import { getServerLogger } from "../logging/logging.ts";
 import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, backoffDelay } from "../util/backoff.ts";
 import { errorText } from "../util/errors.ts";
 import type { ChannelStatus } from "./model.ts";
+
+const log = getServerLogger("channels");
 
 /**
  * Connection lifecycle shared by channel kinds (doc/design/channels.md "Channels"): connect, retry with the
@@ -66,8 +69,10 @@ export abstract class ChannelConnection {
 		await this.#done;
 		this.#done = null;
 		this.#abort = null;
+		const wasActive = this.#status.state !== "disabled";
 		this.#status = { ...this.#status, state: "disabled", nextAttemptAt: null };
 		await this.close();
+		if (wasActive) log.info("channel connection stopped (account={account})", { account: this.#status.account ?? "-" });
 	}
 
 	status(): ChannelStatus {
@@ -86,13 +91,18 @@ export abstract class ChannelConnection {
 
 	/** Marks a successful connection; `account` is the bot's label when the platform reported one. */
 	protected markConnected(account?: string | null): void {
+		const wasConnected = this.#status.state === "connected";
 		this.#attempt = 0;
+		const resolvedAccount = account === undefined ? this.#status.account : account;
 		this.#status = {
 			state: "connected",
 			lastError: null,
 			nextAttemptAt: null,
-			account: account === undefined ? this.#status.account : account,
+			account: resolvedAccount,
 		};
+		if (!wasConnected) {
+			log.info("channel connection ready (account={account})", { account: resolvedAccount ?? "-" });
+		}
 	}
 
 	/** Records an error during an otherwise healthy connection without dropping to backoff. */
@@ -122,6 +132,11 @@ export abstract class ChannelConnection {
 				const message = this.redact(errorText(err));
 				this.#status = { ...this.#status, state: "unavailable", lastError: message };
 				const delay = backoffDelay(this.#attempt, { baseMs: this.#baseMs, maxMs: this.#maxMs });
+				log.warn("channel connection unavailable (attempt={attempt}, retryMs={delayMs}): {reason}", {
+					attempt: this.#attempt,
+					delayMs: delay,
+					reason: message,
+				});
 				this.#status = { ...this.#status, nextAttemptAt: new Date(Date.now() + delay).toISOString() };
 				await this.#sleep(delay, signal);
 			}

@@ -42,6 +42,7 @@ describe("API document", () => {
 		const settings = doc.paths?.["/api/settings"];
 		expect(settings?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");
 		expect(settings?.patch?.[AGENT_ACCESS_EXTENSION]).toBe("deny");
+		expect(doc.paths?.["/api/logs"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("ask");
 		expect(doc.paths?.["/api/me/signing-credentials"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");
 		expect(doc.paths?.["/api/privilege/crhs-key"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");
 		expect(doc.paths?.["/api/privilege/trust-config"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");

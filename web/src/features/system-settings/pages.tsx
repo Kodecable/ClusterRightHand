@@ -1,7 +1,9 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ErrorState } from "@/components/error-state";
+import { InternalLink } from "@/components/internal-link";
 import { Page } from "@/components/page";
 import { PageHeader } from "@/components/page-header";
+import { Panel, SectionTitle } from "@/components/section";
 import { PageSkeleton } from "@/components/skeletons";
 import { useSystemSettings } from "./api";
 import { AttachmentsSection, DirectoryCopySkillsSection, ImageCacheSection } from "./attachments-section";
@@ -47,6 +49,19 @@ export function SystemSettingsPage() {
 				title={<Trans>System settings</Trans>}
 				description={t`Runtime settings for this crhs. A save applies without a restart and is recorded in the audit log.`}
 			/>
+			<Panel as="section" className="flex flex-wrap items-center justify-between gap-3">
+				<div className="space-y-1">
+					<SectionTitle>
+						<Trans>Server logs</Trans>
+					</SectionTitle>
+					<p className="text-xs text-muted-foreground">
+						<Trans>In-memory 1024-line log buffer, for deployment debugging only.</Trans>
+					</p>
+				</div>
+				<InternalLink to="/logs" className="text-sm font-medium">
+					<Trans>View logs</Trans>
+				</InternalLink>
+			</Panel>
 			<GeneralSection settings={settings.data.settings} defaults={settings.data.defaults} />
 			<SignInSection settings={settings.data.settings} defaults={settings.data.defaults} />
 			<PasskeysSection settings={settings.data.settings} defaults={settings.data.defaults} />

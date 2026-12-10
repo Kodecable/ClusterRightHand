@@ -7,12 +7,15 @@
  * requested.
  */
 import type { Selectable } from "kysely";
+import { getServerLogger } from "../../logging/logging.ts";
 import type { TasksTable } from "../../storage/schema.ts";
 import { parseTaskAuthorization } from "../authorization.ts";
 import type { ClusterCore } from "../core.ts";
 import { type ApprovalRecord, AUTHORIZATION_WAIT_MS } from "../types.ts";
 import { finishAuthorization } from "./common.ts";
 import { syncStaleAuthorizationWaits } from "./sync.ts";
+
+const log = getServerLogger("cluster");
 
 /**
  * Ends the tasks whose authorization has not arrived within AUTHORIZATION_WAIT_MS since they began to
@@ -50,7 +53,7 @@ export async function sweepAuthorizationWaits(core: ClusterCore, nowMs: number =
 		} catch (err) {
 			// A row that cannot be ended (a bad row, or a transient database error) must not stop
 			// the expiry of every later row.
-			console.error(`expiring the authorization wait of task ${row.id} failed:`, err);
+			log.error("expiring the authorization wait of task {taskId} failed: {error}", { taskId: row.id, error: err });
 		}
 	}
 	syncStaleAuthorizationWaits(core, waiting);

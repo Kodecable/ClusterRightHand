@@ -12,10 +12,13 @@ import { type ExternalCallRow, finishExternalCall } from "../extensions/external
 import { extensionOf } from "../extensions/registry.ts";
 import { extensionsForUser } from "../extensions/store.ts";
 import type { ImageCache } from "../library/image-cache.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { parseJson } from "../util/json.ts";
 import { errorResult } from "../util/tool-result.ts";
 import type { Jobs } from "./jobs.ts";
+
+const log = getServerLogger("jobs");
 
 export interface RearmCallOptions {
 	db: Db;
@@ -59,9 +62,10 @@ export async function rearmWaitingCallJobs(options: RearmCallOptions): Promise<n
 		);
 		const extension = extensionRow ? extensionOf(extensionRow, options.mcp) : undefined;
 		if (!extension) {
-			console.error(
-				`jobs: the waiting call ${row.id} cannot be re-armed: the extension ${row.extension_name} is unavailable`,
-			);
+			log.error("the waiting call {callId} cannot be re-armed: the extension {extension} is unavailable", {
+				callId: row.id,
+				extension: row.extension_name,
+			});
 			await failUnarmedCall(
 				options,
 				row,
@@ -76,7 +80,7 @@ export async function rearmWaitingCallJobs(options: RearmCallOptions): Promise<n
 			.where("id", "=", row.on_behalf_of_user_id)
 			.executeTakeFirst();
 		if (!user) {
-			console.error(`jobs: the waiting call ${row.id} cannot be re-armed: its acting user is gone`);
+			log.error("the waiting call {callId} cannot be re-armed: its acting user is gone", { callId: row.id });
 			await failUnarmedCall(
 				options,
 				row,
@@ -119,7 +123,7 @@ async function failUnarmedCall(
 	try {
 		await finishExternalCall(options.db, row.id, { state: "failed" });
 	} catch (err) {
-		console.error(`jobs: failing the un-re-armable call ${row.id} failed:`, err);
+		log.error("failing the un-re-armable call {callId} failed: {error}", { callId: row.id, error: err });
 		return;
 	}
 	void options.audit?.record({
@@ -142,6 +146,6 @@ async function failUnarmedCall(
 		await options.jobs.callResult(callKey, errorResult("text", "failed", message, callDetails(row)));
 	} catch (err) {
 		// The row is failed either way; the next projection still settles the job.
-		console.error(`jobs: keeping the un-re-armable call's message failed:`, err);
+		log.error("keeping the un-re-armable call's message failed: {error}", { error: err });
 	}
 }

@@ -26,7 +26,9 @@ import {
 } from "@crh/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Audit } from "../audit/audit.ts";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
+import { resolveClientAddress } from "../util/client-address.ts";
 import { newId } from "../util/id.ts";
 import type { Cluster } from "./cluster.ts";
 import { closeReason, NodeConnection, toBytes } from "./connection.ts";
@@ -34,6 +36,8 @@ import { EnrollmentError, type EnrollmentResult, enrollNodeWithResult } from "./
 import type { ServerIdentity } from "./identity.ts";
 import { refusalResponse, SERVED_MAJORS, type ServedMajor, servedMajor } from "./majors.ts";
 import { findNodeByPublicKey, type NodeRow } from "./nodes.ts";
+
+const log = getServerLogger("cluster");
 
 export const AGENT_PATH = "/agent";
 /** The data connection's path: the control path plus `/data` (doc/design/protocol.md "Data connections"). */
@@ -73,6 +77,7 @@ export class AgentServer {
 	readonly #cluster: Cluster;
 	readonly #audit: Audit | undefined;
 	readonly #majors: readonly ServedMajor[];
+	readonly #realIpHeader: (() => string | null | undefined) | undefined;
 	// crha names its major as the subprotocol `crh.<major>`; echoing it tells crha that crhs read it
 	// (doc/design/protocol.md "The major in the clear").
 	readonly #wss = new WebSocketServer({
@@ -91,9 +96,11 @@ export class AgentServer {
 		cluster: Cluster,
 		audit?: Audit,
 		majors: readonly ServedMajor[] = SERVED_MAJORS,
+		options: { realIpHeader?: () => string | null | undefined } = {},
 	) {
 		this.#audit = audit;
 		this.#majors = majors;
+		this.#realIpHeader = options.realIpHeader;
 		this.#db = db;
 		this.#identity = identity;
 		this.#cluster = cluster;
@@ -121,8 +128,13 @@ export class AgentServer {
 		const served = servedMajor(clientMajor, this.#majors);
 		if (served === undefined || !served.current) {
 			// Only the current major is served until an older codec exists; the window is in majors.ts.
-			console.warn(
-				`agent connection refused: protocol major ${clientMajor ?? "unreadable"} from ${req.socket.remoteAddress ?? "unknown address"}; crhs serves ${this.#majors.map((entry) => entry.major).join(", ")}`,
+			log.warn(
+				"agent connection refused: protocol major {clientMajor} from {remoteAddress}; crhs serves {servedMajors}",
+				{
+					clientMajor: clientMajor ?? "unreadable",
+					remoteAddress: req.socket.remoteAddress ?? "unknown address",
+					servedMajors: this.#majors.map((entry) => entry.major).join(", "),
+				},
 			);
 			// The peer may reset the connection before the response is written; an unhandled socket
 			// error here would end the process.
@@ -130,15 +142,19 @@ export class AgentServer {
 			socket.end(refusalResponse(clientMajor, this.#majors));
 			return true;
 		}
+		const headerName = this.#realIpHeader?.() ?? undefined;
+		const headerRaw = headerName ? req.headers[headerName.toLowerCase()] : undefined;
+		const headerValue = Array.isArray(headerRaw) ? headerRaw[0] : headerRaw;
+		const clientIp = resolveClientAddress(req.socket.remoteAddress, headerName, headerValue);
 		this.#wss.handleUpgrade(req, socket, head, (ws) => {
 			// Until the handshake attaches a message listener nothing owns this socket's protocol errors
 			// (an oversized frame, a bad frame, a reset), and an unhandled ws `error` event ends the process.
 			ws.on("error", () => {});
 			const accepted: Promise<void> = (
-				data ? this.#acceptData(ws, served) : pty ? this.#acceptPty(ws, served) : this.#accept(ws, served)
+				data ? this.#acceptData(ws, served) : pty ? this.#acceptPty(ws, served) : this.#accept(ws, served, clientIp)
 			)
 				.catch((err: unknown) => {
-					console.error("agent connection failed:", err);
+					log.error("agent connection failed: {error}", { error: err });
 					ws.terminate();
 				})
 				.then(() => {
@@ -164,7 +180,7 @@ export class AgentServer {
 		await new Promise<void>((resolve) => this.#wss.close(() => resolve()));
 	}
 
-	async #accept(ws: WebSocket, served: ServedMajor): Promise<void> {
+	async #accept(ws: WebSocket, served: ServedMajor, clientIp?: string): Promise<void> {
 		const challenge = randomBytes(CHALLENGE_LEN);
 		const first = new Promise<Uint8Array>((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("handshake timeout")), HANDSHAKE_TIMEOUT_MS);
@@ -266,7 +282,7 @@ export class AgentServer {
 		};
 		ws.send(hs.writeMessage(encodeCbor(handshakeResponseCodec.encode(response))));
 		const conn = new NodeConnection(connectionId, node.id, ws, hs.split(), negotiated, !served.current);
-		this.#cluster.attach(conn, node as NodeRow);
+		this.#cluster.attach(conn, node as NodeRow, clientIp);
 	}
 
 	/**

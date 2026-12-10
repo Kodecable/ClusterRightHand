@@ -9,8 +9,11 @@
  * read, so they keep only their state/node guards.
  */
 import { type Insertable, type Kysely, sql, type Updateable } from "kysely";
+import { getServerLogger } from "../logging/logging.ts";
 import type { Database, TaskState, TasksTable } from "../storage/schema.ts";
 import { currentTurns } from "../util/keyed-queue.ts";
+
+const log = getServerLogger("cluster");
 
 /**
  * The label ClusterCore gives its task queue (core.ts). A task-row turn is a turn of that queue on the
@@ -41,7 +44,7 @@ function assertTaskRowTurn(id: string): void {
 	if (process.env.VITEST) throw new Error(message);
 	if (reportedOutOfTurn) return;
 	reportedOutOfTurn = true;
-	console.error(`${message}\n${new Error(message).stack ?? ""}`);
+	log.error("{message}\n{stack}", { message, stack: new Error(message).stack ?? "" });
 }
 
 /** What a task-row write must match. `{}` is the explicit choice for the few node-side writes that need no guard. */
