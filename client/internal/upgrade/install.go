@@ -175,7 +175,7 @@ func (in *installer) run(ctx context.Context) error {
 	in.prune()
 
 	// 1. Plan: read the fixed set, migrate the configuration, render the units, self-test.
-	if err := in.plan(); err != nil {
+	if err := in.plan(ctx); err != nil {
 		in.fail("plan", fmt.Errorf("%v; nothing was changed", err))
 		return err
 	}
@@ -232,7 +232,7 @@ func (in *installer) run(ctx context.Context) error {
 // plan works out the fixed set as this version sets it up, changing nothing: the same plan crha enroll
 // makes, from the files already there, with the migrations as the configuration's edits and this binary
 // as the new one.
-func (in *installer) plan() error {
+func (in *installer) plan(ctx context.Context) error {
 	server, err := readManagedUnit(in.opts.Root, units.Server)
 	if err != nil {
 		return err
@@ -251,9 +251,10 @@ func (in *installer) plan() error {
 	in.fixed, err = setup.BuildPlan(setup.PlanInput{
 		Root: in.opts.Root, ConfigPath: server.Meta.Config, Executable: server.Executable,
 		Mode: in.mode, Version: in.opts.To,
-		Config:     setup.Content{Edit: migrate(FileCrha)},
-		Privileged: setup.Content{Edit: migrate(FilePrivileged)},
-		Binary:     binary,
+		NotifyReload: units.SupportsNotifyReload(ctx, in.opts.Sys.Run),
+		Config:       setup.Content{Edit: migrate(FileCrha)},
+		Privileged:   setup.Content{Edit: migrate(FilePrivileged)},
+		Binary:       binary,
 	})
 	if err != nil {
 		return err

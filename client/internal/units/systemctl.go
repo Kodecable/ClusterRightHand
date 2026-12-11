@@ -7,12 +7,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Kodecable/ClusterRightHand/client/internal/config"
 )
 
 // Runner runs a program to completion and returns its output; it fails when the program does.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+// SupportsNotifyReload queries the running manager for a service property introduced alongside
+// Type=notify-reload in systemd 253. An unavailable manager or property selects the older unit type.
+func SupportsNotifyReload(ctx context.Context, run Runner) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	output, err := run(ctx, "systemctl", "--system", "show", "--property=ReloadSignal", "--value", "systemd-journald.service")
+	return err == nil && strings.TrimSpace(string(output)) != ""
+}
 
 // Systemctl runs systemctl with args.
 func Systemctl(ctx context.Context, run Runner, args ...string) error {

@@ -45,10 +45,10 @@ type UnitFile struct {
 
 // UnitFiles are the units crha runs under in mode, in start order: crha-privileged.service (forward
 // mode) before crha.service.
-func UnitFiles(executable, configPath, mode, version string) []UnitFile {
+func UnitFiles(executable, configPath, mode, version string, notifyReload bool) []UnitFile {
 	var out []UnitFile
 	if mode == config.ModeForward {
-		out = append(out, UnitFile{units.Privileged, units.RenderPrivileged(executable, PrivilegedConfigPath, version)})
+		out = append(out, UnitFile{units.Privileged, units.RenderPrivileged(executable, PrivilegedConfigPath, version, notifyReload)})
 	}
-	return append(out, UnitFile{units.Server, units.RenderServer(executable, configPath, mode, SystemUser, version)})
+	return append(out, UnitFile{units.Server, units.RenderServer(executable, configPath, mode, SystemUser, version, notifyReload)})
 }

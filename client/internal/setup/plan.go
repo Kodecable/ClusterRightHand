@@ -42,9 +42,11 @@ type PlanInput struct {
 	Executable string
 	Mode       string
 	// Version is the version the units' X-CRH-Meta records.
-	Version    string
-	Config     Content
-	Privileged Content
+	Version string
+	// NotifyReload is set when the running systemd supports Type=notify-reload.
+	NotifyReload bool
+	Config       Content
+	Privileged   Content
 	// Binary is the binary's new content; nil keeps it.
 	Binary []byte
 }
@@ -89,7 +91,7 @@ func BuildPlan(in PlanInput) (*Plan, error) {
 		return data, err
 	}
 	rendered := map[string][]byte{}
-	for _, unit := range UnitFiles(in.Executable, in.ConfigPath, in.Mode, in.Version) {
+	for _, unit := range UnitFiles(in.Executable, in.ConfigPath, in.Mode, in.Version, in.NotifyReload) {
 		rendered[unit.Name] = []byte(unit.Content)
 	}
 	for _, name := range []string{units.Privileged, units.Server} {

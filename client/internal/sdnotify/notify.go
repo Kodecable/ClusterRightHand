@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const timeout = 250 * time.Millisecond
@@ -25,6 +27,21 @@ func FromEnvironment(log *slog.Logger) func(string) {
 			log.Warn("systemd notification failed", "err", err)
 		}
 	}
+}
+
+// BeginReload announces a local configuration reload and returns its completion notification.
+// Complete the cycle even if the configuration is rejected and the running configuration is kept.
+func BeginReload(notify func(string), log *slog.Logger) func() {
+	if notify == nil {
+		return func() {}
+	}
+	var now unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &now); err != nil {
+		log.Warn("read monotonic clock for systemd reload", "err", err)
+		return func() {}
+	}
+	notify(fmt.Sprintf("RELOADING=1\nMONOTONIC_USEC=%d", now.Nano()/1000))
+	return func() { notify("READY=1") }
 }
 
 func send(path, message string) error {

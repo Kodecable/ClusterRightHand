@@ -196,10 +196,12 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err := EnsureLayout(ctx, host, mode, say); err != nil {
 		return err
 	}
+	run := hostRunner(host)
 	want := PlanInput{
 		Root: host.Root(), ConfigPath: configPath, Executable: executable, Mode: mode, Version: v,
-		Config:     Content{New: []byte(renderConfig(answers)), Mode: 0o640, Owner: "root", Group: SystemUser},
-		Privileged: Content{Mode: 0o600, Owner: "root", Group: "root"},
+		NotifyReload: units.SupportsNotifyReload(ctx, run),
+		Config:       Content{New: []byte(renderConfig(answers)), Mode: 0o640, Owner: "root", Group: SystemUser},
+		Privileged:   Content{Mode: 0o600, Owner: "root", Group: "root"},
 	}
 	if existing != nil {
 		want.Config.Edit = editing(configChanges(existing, answers)...)
@@ -251,7 +253,6 @@ func Run(ctx context.Context, opts Options) (err error) {
 	// Before anything changes, the units the node runs stop, as for an upgrade: crha must not run on a
 	// key or a configuration being replaced, and the privileged mode keeps writing its state while it
 	// runs. A failure from here on starts them again.
-	run := hostRunner(host)
 	var stopped []string
 	if existing != nil && (plan.Changed() || !keep) {
 		stopped = units.Present(host.Root())

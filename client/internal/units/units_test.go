@@ -9,7 +9,7 @@ import (
 )
 
 func TestParseReadsWhatRenderWrites(t *testing.T) {
-	server := Parse(RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0"))
+	server := Parse(RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0", false))
 	want := Parsed{
 		Managed:    true,
 		Meta:       &Meta{V: MetaVersion, Version: "1.2.0", Mode: config.ModeForward, Config: "/etc/crha/crha.toml"},
@@ -18,7 +18,7 @@ func TestParseReadsWhatRenderWrites(t *testing.T) {
 	if !reflect.DeepEqual(server, want) {
 		t.Fatalf("server unit: %+v, want %+v", server, want)
 	}
-	privileged := Parse(RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0"))
+	privileged := Parse(RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0", false))
 	if !privileged.Managed || privileged.Meta.Config != "/etc/crha/privileged.toml" || privileged.Meta.Mode != config.ModeForward {
 		t.Fatalf("privileged unit: %+v", privileged)
 	}
@@ -45,8 +45,8 @@ func TestNames(t *testing.T) {
 // stripped from MESSAGE rather than printed.
 func TestUnitsKeepSyslogLevelPrefix(t *testing.T) {
 	renderings := map[string]string{
-		Server:     RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0"),
-		Privileged: RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0"),
+		Server:     RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0", false),
+		Privileged: RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0", false),
 	}
 	for name, unit := range renderings {
 		if strings.Contains(unit, "SyslogLevelPrefix") {

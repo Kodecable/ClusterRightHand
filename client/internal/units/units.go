@@ -49,7 +49,7 @@ func Names(mode string) []string {
 }
 
 // RenderServer renders crha.service: the unprivileged mode, as user, with its configuration.
-func RenderServer(executable, configPath, mode, user, version string) string {
+func RenderServer(executable, configPath, mode, user, version string, notifyReload bool) string {
 	after := "network-online.target"
 	wants := "network-online.target"
 	if mode == config.ModeForward {
@@ -64,12 +64,9 @@ X-CRH-Managed=1
 ` + metaLine(mode, configPath, version) + `
 
 [Service]
-Type=notify
-NotifyAccess=main
-User=` + user + `
+` + notificationSettings(notifyReload) + `User=` + user + `
 Group=` + user + `
 ExecStart=` + executable + ` run --config ` + configPath + `
-ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 
 [Install]
@@ -78,7 +75,7 @@ WantedBy=multi-user.target
 }
 
 // RenderPrivileged renders crha-privileged.service: the privileged mode, as root.
-func RenderPrivileged(executable, configPath, version string) string {
+func RenderPrivileged(executable, configPath, version string, notifyReload bool) string {
 	return ManagedHeader + `[Unit]
 Description=ClusterRightHand node agent (privileged)
 Before=` + Server + `
@@ -86,19 +83,23 @@ X-CRH-Managed=1
 ` + metaLine(config.ModeForward, configPath, version) + `
 
 [Service]
-Type=notify
-NotifyAccess=main
-User=root
+` + notificationSettings(notifyReload) + `User=root
 RuntimeDirectory=crha
 RuntimeDirectoryMode=0755
 ExecStart=` + executable + ` privileged run --config ` + configPath + `
-ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 UMask=0077
 
 [Install]
 WantedBy=multi-user.target
 `
+}
+
+func notificationSettings(notifyReload bool) string {
+	if notifyReload {
+		return "Type=notify-reload\nNotifyAccess=main\n"
+	}
+	return "Type=notify\nNotifyAccess=main\nExecReload=/bin/kill -HUP $MAINPID\n"
 }
 
 // Parsed is what crha reads back from a unit file.

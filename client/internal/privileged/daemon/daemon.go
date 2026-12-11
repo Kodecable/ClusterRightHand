@@ -31,6 +31,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/termhost"
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/wire"
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
+	"github.com/Kodecable/ClusterRightHand/client/internal/sdnotify"
 )
 
 // shutdownTaskWait bounds how long Run waits for aborted tasks during shutdown.
@@ -409,9 +410,22 @@ func (s *Server) forwardConns() []*conn {
 // and is recorded in the local log. When the trust digest changed, every forward connection
 // receives a fresh trust.summary.
 func (s *Server) reload() {
+	finishReload := sdnotify.BeginReload(s.opts.Notify, s.log)
+	report := s.reloadConfig()
+	finishReload()
+	if report == nil {
+		return
+	}
+	for _, c := range s.forwardConns() {
+		// A timed-out write closes that connection. Queue the push so a slow peer cannot block Run.
+		c.enqueue(protocol.EventTrustSummary, *report)
+	}
+}
+
+func (s *Server) reloadConfig() *protocol.TrustReport {
 	if s.opts.ConfigPath == "" {
 		s.log.Error("SIGHUP without a configuration path")
-		return
+		return nil
 	}
 	next, err := config.Load(s.opts.ConfigPath)
 	var summary *protocol.TrustSummary
@@ -422,7 +436,7 @@ func (s *Server) reload() {
 	if err != nil {
 		s.log.Error("configuration reload failed, keeping the current one", "err", err)
 		_ = s.opts.Log.Log(audit.Record{Event: "config.reload_failed", Detail: err.Error()})
-		return
+		return nil
 	}
 	old := s.cfg.Load()
 	oldSummary := old.Summary()
@@ -430,7 +444,7 @@ func (s *Server) reload() {
 	oldDigest, err := protocol.TrustDigest(oldSummary)
 	if err != nil {
 		s.log.Error("cannot digest the current trust summary", "err", err)
-		return
+		return nil
 	}
 	// Close a window the new configuration can no longer back before computing its digest.
 	s.closeWindowForReload(next)
@@ -439,7 +453,7 @@ func (s *Server) reload() {
 	if err != nil {
 		s.log.Error("cannot digest the new trust summary, keeping the current configuration", "err", err)
 		_ = s.opts.Log.Log(audit.Record{Event: "config.reload_failed", Detail: err.Error()})
-		return
+		return nil
 	}
 	s.cfg.Store(next)
 	detail := "digest unchanged"
@@ -455,15 +469,9 @@ func (s *Server) reload() {
 		s.log.Warn("write local log", "err", err)
 	}
 	if !changed {
-		return
+		return nil
 	}
-	report := protocol.TrustReport{Kind: protocol.TrustReportOK, Summary: summary}
-	for _, c := range s.forwardConns() {
-		// Queue the push instead of writing it here: a peer that stopped reading must not keep
-		// the Run loop (and SIGTERM handling) behind its socket buffer. A timed-out write closes
-		// that connection.
-		c.enqueue(protocol.EventTrustSummary, report)
-	}
+	return &protocol.TrustReport{Kind: protocol.TrustReportOK, Summary: summary}
 }
 
 // validateTrustSummaryFrames reserves enough space for a future open window and any request ID.

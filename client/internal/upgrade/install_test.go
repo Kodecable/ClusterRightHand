@@ -26,6 +26,8 @@ import (
 // fakeSystem records systemctl calls and answers journal follows from scripted lines.
 type fakeSystem struct {
 	calls []string
+	// reloadSignal is the manager's reply to the capability probe.
+	reloadSignal string
 	// handOver and ready say whether the journal carries those lines.
 	handOver, ready bool
 	// failStart fails `systemctl start` of a unit.
@@ -45,6 +47,9 @@ func (f *fakeSystem) Run(ctx context.Context, name string, args ...string) ([]by
 	// As exec.CommandContext: a cancelled context runs nothing.
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if call == "systemctl --system show --property=ReloadSignal --value systemd-journald.service" {
+		return []byte(f.reloadSignal), nil
 	}
 	f.calls = append(f.calls, call)
 	if f.failStart != "" && call == "systemctl start "+f.failStart {
@@ -114,7 +119,7 @@ func newNode(t *testing.T, mode string) *node {
 	}
 	write(target, "old crha", 0o755)
 	write("/etc/crha/crha.toml", fmt.Sprintf("server = \"https://crh.example.com\"\nstate_dir = %q\n", t.TempDir()), 0o640)
-	write(filepath.Join(units.Dir, units.Server), units.RenderServer(target, "/etc/crha/crha.toml", mode, "crha", "1.2.0"), 0o644)
+	write(filepath.Join(units.Dir, units.Server), units.RenderServer(target, "/etc/crha/crha.toml", mode, "crha", "1.2.0", false), 0o644)
 	if mode == config.ModeForward {
 		state := t.TempDir()
 		write("/etc/crha/privileged.toml", fmt.Sprintf(`node_id          = "0192f000-0000-7000-8000-000000000001"
@@ -128,7 +133,7 @@ name = "local-admins"
 role = "local"
 uids = [0]
 `, filepath.Join(state, "priv.sock"), filepath.Join(state, "state"), filepath.Join(state, "log.jsonl")), 0o600)
-		write(filepath.Join(units.Dir, units.Privileged), units.RenderPrivileged(target, "/etc/crha/privileged.toml", "1.2.0"), 0o644)
+		write(filepath.Join(units.Dir, units.Privileged), units.RenderPrivileged(target, "/etc/crha/privileged.toml", "1.2.0", false), 0o644)
 	}
 	dir := filepath.Join(t.TempDir(), "crha-upgrade")
 	self := filepath.Join(t.TempDir(), "crha-new")
@@ -179,6 +184,7 @@ func (n *node) outcome(t *testing.T) Entry {
 
 func TestInstallUpgradesForward(t *testing.T) {
 	n := newNode(t, config.ModeForward)
+	n.sys.reloadSignal = "1\n"
 	if err := n.install(t); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +195,12 @@ func TestInstallUpgradesForward(t *testing.T) {
 	privileged := units.Parse(n.read(t, filepath.Join(units.Dir, units.Privileged)))
 	if server.Meta.Version != "1.3.0" || privileged.Meta.Version != "1.3.0" || server.Executable != target {
 		t.Fatalf("units not regenerated: %+v %+v", server.Meta, privileged.Meta)
+	}
+	for _, name := range []string{units.Server, units.Privileged} {
+		unit := n.read(t, filepath.Join(units.Dir, name))
+		if !strings.Contains(unit, "\nType=notify-reload\n") || strings.Contains(unit, "\nExecReload=") {
+			t.Fatalf("%s did not use notify-reload: %s", name, unit)
+		}
 	}
 	want := []string{
 		"systemctl stop crha-privileged.service crha.service",

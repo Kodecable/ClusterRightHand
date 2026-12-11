@@ -439,11 +439,16 @@ sudo systemctl edit crhs          # or crha, crha-privileged
 The units are `crhs.service`, `crha.service` and `crha-privileged.service` (forward mode only). Restart a
 service after changing its configuration or unit.
 
-The generated `crha` units use `Type=notify`. `crha.service` reports ready as it starts connecting,
-and `crha-privileged.service` reports ready once its local socket is listening. `systemctl status crha`
-shows the connection state, tasks received since startup and the current number running. On a package upgrade,
-units already on disk keep their service type. Run `crha enroll` again and keep the existing enrollment
-to regenerate managed units, or set `Type=notify` and `NotifyAccess=main` in a drop-in for a manual unit.
+The generated `crha` units use `Type=notify-reload` when the running systemd exposes `ReloadSignal`
+(introduced in systemd 253). Otherwise they use `Type=notify` with a `SIGHUP` reload command.
+`crha.service` reports ready before dialing, and `crha-privileged.service` reports ready once its local
+socket is listening. `systemctl status crha` shows the connection state and task counts.
+
+With `Type=notify-reload`, `systemctl reload` waits for the local configuration check and update.
+Both the start and completion of that reload are independent of connections to crhs and the privileged
+process. An invalid file keeps the previous configuration and logs an error before reporting completion.
+Package upgrades keep the existing units. Run `crha enroll` again and keep the existing enrollment to
+regenerate managed units.
 
 ## Outbound proxy
 

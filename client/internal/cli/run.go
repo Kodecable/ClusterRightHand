@@ -146,7 +146,11 @@ func runWithDebug(ctx context.Context, configPath string, startDebug func(contex
 		InUse:    a.OutputFilesInUse,
 		Logger:   log,
 	}, time.Hour)
-	go reloadOnHangup(ctx, log, configPath, &cfg, a)
+	// systemd can request reload as soon as it sees READY, so register before starting the agent.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go reloadOnHangup(ctx, log, configPath, &cfg, a, hup, notify)
 
 	log.Info("crha starting", "server", first.AgentURL(), "identity", identity.Fingerprint(key.Public))
 	// What the metrics configuration resolves to, so a misconfiguration is visible in the log
@@ -170,19 +174,37 @@ func runWithDebug(ctx context.Context, configPath string, startDebug func(contex
 // reloadOnHangup re-reads the configuration on SIGHUP. An invalid file keeps the running configuration.
 // Notes are reported again; a changed server or TLS setting reconnects. Settings fixed at start
 // (state_dir, output, privileged mode) need a restart.
-func reloadOnHangup(ctx context.Context, log *slog.Logger, path string, cfg *atomic.Pointer[config.Config], a *agent.Agent) {
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	defer signal.Stop(hup)
+func reloadOnHangup(ctx context.Context, log *slog.Logger, path string, cfg *atomic.Pointer[config.Config], a *agent.Agent, hup <-chan os.Signal, notify func(string)) {
+	// One pending update is enough because both operations read the current configuration.
+	// A slow connection must not hold up this reload or the next one.
+	connectionUpdate := make(chan struct{}, 1)
+	var reconnect atomic.Bool
+	go func() {
+		for ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-connectionUpdate:
+				if reconnect.Swap(false) {
+					a.Reconnect()
+				} else if err := a.RefreshFacts(ctx); err != nil {
+					log.Warn("report facts after reload", "err", err)
+				}
+			}
+		}
+	}()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-hup:
 		}
+		finishReload := sdnotify.BeginReload(notify, log)
 		next, err := config.Load(path)
 		if err != nil {
 			log.Error("reload failed, keeping the current configuration", "err", err)
+			finishReload()
 			continue
 		}
 		prev := cfg.Swap(next)
@@ -192,10 +214,13 @@ func reloadOnHangup(ctx context.Context, log *slog.Logger, path string, cfg *ato
 			log.Warn("state_dir, clock_warn, [output], [metrics] and [privileged] changes take effect after a restart")
 		}
 		log.Info("configuration reloaded")
+		finishReload()
 		if next.Server != prev.Server || next.TLSVerify != prev.TLSVerify {
-			a.Reconnect()
-		} else if err := a.RefreshFacts(ctx); err != nil {
-			log.Warn("report facts after reload", "err", err)
+			reconnect.Store(true)
+		}
+		select {
+		case connectionUpdate <- struct{}{}:
+		default:
 		}
 	}
 }

@@ -37,10 +37,10 @@ const inUnit = "0::/system.slice/crha.service\n"
 
 func managed(mode string) map[string]string {
 	files := map[string]string{
-		units.Server: units.RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", mode, "crha", "1.2.0"),
+		units.Server: units.RenderServer("/usr/local/bin/crha", "/etc/crha/crha.toml", mode, "crha", "1.2.0", false),
 	}
 	if mode == config.ModeForward {
-		files[units.Privileged] = units.RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0")
+		files[units.Privileged] = units.RenderPrivileged("/usr/local/bin/crha", "/etc/crha/privileged.toml", "1.2.0", false)
 	}
 	return files
 }
@@ -73,7 +73,7 @@ func TestStaticReasons(t *testing.T) {
 		{
 			"units start different binaries",
 			fakeNode(t, inUnit, map[string]string{
-				units.Server:     units.RenderServer("/opt/crha/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0"),
+				units.Server:     units.RenderServer("/opt/crha/crha", "/etc/crha/crha.toml", config.ModeForward, "crha", "1.2.0", false),
 				units.Privileged: managed(config.ModeForward)[units.Privileged],
 			}),
 			config.ModeForward, false, []string{ReasonUnitMismatch},

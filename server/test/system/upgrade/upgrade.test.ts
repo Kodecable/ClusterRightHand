@@ -122,8 +122,9 @@ describe.skipIf(!podmanAvailable)("upgrade system: crha self-upgrade under syste
 			expect((await node.node()).facts.selfUpgrade.available).toBe(true);
 			for (const unit of ["crha.service", "crha-privileged.service"]) {
 				const state = await node.execOk(["systemctl", "show", "-p", "Type", "-p", "ActiveState", unit]);
-				expect(state).toContain("Type=notify");
+				expect(state).toContain("Type=notify-reload");
 				expect(state).toContain("ActiveState=active");
+				await node.execOk(["systemctl", "reload", unit]);
 			}
 			const statusText = await node.execOk(["systemctl", "show", "--value", "-p", "StatusText", "crha.service"]);
 			expect(statusText.trim()).toBe("Connected, 0 task(s) received, 0 task(s) running.");

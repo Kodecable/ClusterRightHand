@@ -47,7 +47,7 @@ func TestPlanKeepsAHandWrittenPrivilegedUnitAndDropsAManagedOne(t *testing.T) {
 	if f := plan.File(filepath.Join(units.Dir, units.Privileged)); f.Changed() {
 		t.Fatal("a unit crha did not write would be removed")
 	}
-	managed := units.RenderPrivileged("/usr/local/bin/crha", PrivilegedConfigPath, "1.0.0")
+	managed := units.RenderPrivileged("/usr/local/bin/crha", PrivilegedConfigPath, "1.0.0", false)
 	root = planRoot(t, map[string]string{DefaultConfigPath: planConfig, filepath.Join(units.Dir, units.Privileged): managed})
 	if plan, err = ignorePlan(t, root, Content{}); err != nil {
 		t.Fatal(err)
