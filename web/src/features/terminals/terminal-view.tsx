@@ -17,6 +17,7 @@ import {
 	type TerminalDimensions,
 	viewportHeightBudget,
 } from "./fit";
+import { attachTouchScroll } from "./touch-scroll";
 import { forwardUserInput, StickyModifiers } from "./user-input";
 
 /** How many times an unexpected socket close re-attaches before the viewer is told the link is lost. */
@@ -476,6 +477,9 @@ export function TerminalView({
 			},
 			{ sticky },
 		);
+		const touchScroll = attachTouchScroll(container, term, {
+			getLineHeight: () => measureCell(term)?.height,
+		});
 		connect();
 
 		return () => {
@@ -486,6 +490,7 @@ export function TerminalView({
 			window.removeEventListener("resize", onWindowResize);
 			window.removeEventListener("focus", focus);
 			document.removeEventListener("visibilitychange", onVisibility);
+			touchScroll.dispose();
 			input.dispose();
 			socket?.close();
 			term.dispose();

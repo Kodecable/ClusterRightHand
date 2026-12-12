@@ -28,6 +28,7 @@ function KeyButton({ label, testId, onClick }: { label: string; testId: string; 
 			data-testid={testId}
 			className="h-8 shrink-0 rounded-md border bg-background px-2 font-mono text-xs whitespace-nowrap hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 			onMouseDown={(event) => event.preventDefault()}
+			onPointerDown={(event) => event.preventDefault()}
 			onClick={onClick}
 		>
 			{label}
@@ -63,6 +64,7 @@ function StickyButton({
 					: "bg-background hover:bg-muted",
 			)}
 			onMouseDown={(event) => event.preventDefault()}
+			onPointerDown={(event) => event.preventDefault()}
 			onClick={onClick}
 		>
 			{label}
@@ -127,7 +129,10 @@ export function ExtraKeysBar({
 				active={state !== "off"}
 				locked={state === "locked"}
 				testId={`extra-key-${modifier}`}
-				onClick={() => sticky.tap(modifier)}
+				onClick={() => {
+					sticky.tap(modifier);
+					terminalRef.current?.focus();
+				}}
 			/>
 		);
 	};
