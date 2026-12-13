@@ -1,13 +1,5 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import {
-	type ConversationId,
-	type EntryId,
-	MemoryStorage,
-	type StorageWrite,
-	type TaskId,
-} from "@earendil-works/pi-durable";
-import { commitWrites } from "@earendil-works/pi-durable/testing";
+import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { MemoryStorage } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { ModelConfig } from "../src/agent/models.ts";
 import { AgentRuntime } from "../src/agent/runtime.ts";
@@ -24,6 +16,7 @@ import { defaultOrgId } from "../src/storage/org.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { openTestDb } from "./helpers/db.ts";
+import { recordToolCall as recordToolCallHelper, reviewAnswer, waitFor as waitForHelper } from "./helpers/review.ts";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -35,9 +28,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 const faux = fauxProvider();
 const model = () => ({ provider: faux.provider.id, modelId: faux.getModel().id });
-const ESCALATE = fauxAssistantMessage([
-	fauxToolCall("submit_review", { decision: "escalate", risk: "high", reason: "judge it again" }),
-]);
+const ESCALATE = reviewAnswer("escalate", "high", "judge it again");
 
 let db: Db;
 let runtime: AgentRuntime;
@@ -49,15 +40,8 @@ let owner: SessionUser;
 let sessionId = "";
 let nodeId = "";
 
-async function waitFor<T>(what: string, probe: () => Promise<T | undefined>, timeoutMs = 8_000): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		const value = await probe();
-		if (value !== undefined) return value;
-		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-}
+const waitFor = <T>(what: string, probe: () => Promise<T | undefined>, timeoutMs = 8_000): Promise<T> =>
+	waitForHelper(what, probe, timeoutMs);
 
 beforeAll(async () => {
 	db = await openTestDb("sqlite");
@@ -135,51 +119,8 @@ afterAll(async () => {
 const chain = () => [{ type: "session" as const, id: sessionId }];
 
 /** Records the assistant entry and the terminal pi.tool task of one call the reviewer can read. */
-async function recordToolCall(name: string, args: Record<string, unknown>, callId: string): Promise<string> {
-	const row = await db
-		.selectFrom("sessions")
-		.select("conversation_id")
-		.where("id", "=", sessionId)
-		.executeTakeFirstOrThrow();
-	const conversationId = Number(row.conversation_id) as ConversationId;
-	const entryId = await storage.mintId<EntryId>();
-	const toolTaskId = await storage.mintId<TaskId>();
-	await commitWrites(
-		storage,
-		[
-			{
-				type: "entry",
-				value: {
-					id: entryId,
-					conversationId,
-					kind: "pi.assistant",
-					model: [
-						{
-							role: "assistant",
-							content: [{ type: "toolCall", id: callId, name, arguments: args }],
-							timestamp: Date.now(),
-						},
-					],
-				},
-			},
-			{
-				type: "task",
-				value: {
-					id: toolTaskId,
-					conversationId,
-					kind: "pi.tool",
-					version: 1,
-					input: { kind: "model", assistant: entryId, callId },
-					background: false,
-					abortRequested: false,
-					state: { status: "terminal", outcome: { status: "completed", result: { kind: "model", entryId } } },
-				},
-			},
-		] as unknown as StorageWrite[],
-		BACKGROUND_CONTEXT,
-	);
-	return String(toolTaskId);
-}
+const recordToolCall = (name: string, args: Record<string, unknown>, callId: string): Promise<string> =>
+	recordToolCallHelper(db, storage, sessionId, name, args, callId);
 
 it("re-reviews a task, a task group and an external call left pending by a restart", async () => {
 	const taskCall = await recordToolCall("exec", { targets: [nodeId], cmd: "true" }, "call-0");

@@ -315,6 +315,59 @@ it("keeps pending after a failed generation and retries at the next run end", as
 	expect(await sessionRow(session.id)).toEqual({ title: "Recovered title", title_pending: 0 });
 });
 
+it("does not retry a provider error in-call, logs the error, and retries at the next run end", async () => {
+	faux.setResponses([]);
+	const session = await runtime.createSession(owner, { model: model(), rulePreset: "yolo" });
+	const logs = captureAppLogs();
+	try {
+		faux.setResponses([
+			answer("First answer"),
+			fauxAssistantMessage([fauxText("Truncated error title")], {
+				stopReason: "error",
+				errorMessage: "503 service unavailable",
+			}),
+			answer("Must not be consumed by an in-call retry"),
+		]);
+		const first = await runtime.submit(session.id, owner, "First input", "title-error-1");
+		expect((await waitSubmission(runtime, session.id, first)).status).toBe("done");
+		await vi.waitFor(
+			() => {
+				expect(
+					logs.lines().some((line) => line.includes("title generation:") && line.includes("503 service unavailable")),
+				).toBe(true);
+			},
+			{ timeout: 10_000, interval: 25 },
+		);
+		expect(faux.getPendingResponseCount()).toBe(1);
+		// Partial text on an error response must never be written as the title.
+		expect(await sessionRow(session.id)).toEqual({ title: null, title_pending: 1 });
+
+		faux.setResponses([
+			answer("Second answer"),
+			fauxAssistantMessage([fauxText("Truncated aborted title")], { stopReason: "aborted" }),
+		]);
+		const second = await runtime.submit(session.id, owner, "Second input", "title-aborted-2");
+		expect((await waitSubmission(runtime, session.id, second)).status).toBe("done");
+		await vi.waitFor(
+			() => {
+				expect(logs.lines().some((line) => line.includes("title generation:") && line.includes("was aborted"))).toBe(
+					true,
+				);
+			},
+			{ timeout: 10_000, interval: 25 },
+		);
+		expect(await sessionRow(session.id)).toEqual({ title: null, title_pending: 1 });
+
+		faux.setResponses([answer("Third answer"), answer("Recovered after error")]);
+		const third = await runtime.submit(session.id, owner, "Third input", "title-error-3");
+		expect((await waitSubmission(runtime, session.id, third)).status).toBe("done");
+		await waitTitle(session.id, "Recovered after error");
+		expect(await sessionRow(session.id)).toEqual({ title: "Recovered after error", title_pending: 0 });
+	} finally {
+		logs.restore();
+	}
+});
+
 it("cuts a stalled generation at the idle limit and retries at the next run end", async () => {
 	faux.setResponses([]);
 	models.llmTimeouts = { idleMs: 20, overallMs: 500 };

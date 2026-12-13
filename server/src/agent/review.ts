@@ -1,5 +1,14 @@
 import { defaultThinkingLevel } from "@crh/api";
-import type { Api, Model, TextContent, ThinkingContent, Tool, ToolCall, ToolChoice } from "@earendil-works/pi-ai";
+import type {
+	Api,
+	AssistantMessage,
+	Model,
+	TextContent,
+	ThinkingContent,
+	Tool,
+	ToolCall,
+	ToolChoice,
+} from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { Type } from "typebox";
 import type { Audit } from "../audit/audit.ts";
@@ -26,7 +35,8 @@ import { canonicalArgv } from "../terminals/approval.ts";
 import type { TerminalService } from "../terminals/registry.ts";
 import type { Terminal } from "../terminals/types.ts";
 import { SingleFlight } from "../util/single-flight.ts";
-import { LlmTimeoutError, streamSimpleWithTimeouts } from "./llm-timeout.ts";
+import { type LlmRetryDecision, streamSimpleWithRetries } from "./llm-retry.ts";
+import { LlmTimeoutError } from "./llm-timeout.ts";
 import type { ModelPresets } from "./model-presets.ts";
 import type { ModelConfig, ModelRef } from "./models.ts";
 import { chargeCall } from "./quota.ts";
@@ -38,7 +48,7 @@ import {
 	reviewTimeline,
 } from "./review-history.ts";
 import { streamSessionId } from "./stream-session-id.ts";
-import { type CallTokens, callTokens, estimateRequestTokens } from "./tokens.ts";
+import { type CallTokens, callTokens, estimateRequestTokens, hasTokenActivity } from "./tokens.ts";
 
 const log = getServerLogger("agent");
 
@@ -53,6 +63,8 @@ export {
 
 /** The tokens an operation may use when its model declares no output limit; the review answer is one tool call. */
 const REVIEW_OUTPUT_RESERVE = 8192;
+/** Non-transient format/tool-call retries per review (e.g. a text-only reply when thinking disables forced tool choice). */
+const MAX_FORMAT_RETRIES = 1;
 
 /**
  * Auto Review (doc/design/access-control.md "Rule chain"): for a root whose rule preset is auto_review (a session, or the
@@ -223,31 +235,79 @@ interface ParsedAnswer {
 	reason: string;
 }
 
+type ParsedReviewAnswer =
+	| { kind: "valid"; outcome: ParsedAnswer }
+	| { kind: "missing_tool" | "unreadable" | "invalid_risk" | "high_approve"; outcome: ParsedAnswer };
+
+const UNREADABLE_ANSWER_REASON = "the reviewer's answer could not be read";
+
+function escalateAnswer(reason: string, risk: ReviewRisk = "high"): ParsedAnswer {
+	return { decision: "escalate", risk, reason };
+}
+
 /**
- * The outcome a `submit_review` call carries, or undefined when the answer has no such call (then `#ask`
- * escalates). A missing or invalid risk, and a high-risk approval, are invalid answers and escalate.
+ * Parses the `submit_review` call carried by a non-error model answer. Missing tool calls, unreadable
+ * arguments and invalid/missing risk levels may be retried once; a `high` + `approve` contradiction is never
+ * retried because the reviewer already identified high risk and fails closed immediately.
  */
-function outcomeFromToolCalls(content: readonly AnswerContent[]): ParsedAnswer | undefined {
+function parseReviewAnswer(content: readonly AnswerContent[]): ParsedReviewAnswer {
 	const call = content.find((block): block is ToolCall => block.type === "toolCall" && block.name === REVIEW_TOOL_NAME);
-	if (!call) return undefined;
+	if (!call) {
+		return { kind: "missing_tool", outcome: escalateAnswer("the reviewer did not answer through submit_review") };
+	}
 	const args = call.arguments as { decision?: unknown; risk?: unknown; reason?: unknown };
 	// The tool's schema requires both fields; checking them one by one keeps "unreadable" apart from "inconsistent".
-	if (args.decision !== "approve" && args.decision !== "escalate") {
-		return { decision: "escalate", risk: "high", reason: "the reviewer's answer could not be read" };
-	}
-	if (typeof args.reason !== "string") {
-		return { decision: "escalate", risk: "high", reason: "the reviewer's answer could not be read" };
+	if ((args.decision !== "approve" && args.decision !== "escalate") || typeof args.reason !== "string") {
+		return { kind: "unreadable", outcome: escalateAnswer(UNREADABLE_ANSWER_REASON) };
 	}
 	if (!isRisk(args.risk)) {
-		return { decision: "escalate", risk: "high", reason: "invalid review answer" };
+		return { kind: "invalid_risk", outcome: escalateAnswer("invalid review answer") };
 	}
 	const risk = args.risk;
 	const decision = args.decision === "approve" ? "approve" : "escalate";
 	// A high-risk approval is not a valid answer; low+escalate stays an escalation, which is harmless.
 	if (risk === "high" && decision === "approve") {
-		return { decision: "escalate", risk, reason: "invalid review answer" };
+		return { kind: "high_approve", outcome: escalateAnswer("invalid review answer", risk) };
 	}
-	return { decision, risk, reason: args.reason.slice(0, 300) };
+	return { kind: "valid", outcome: { decision, risk, reason: args.reason.slice(0, 300) } };
+}
+
+/** Stateless answer-retry predicate: retries format/tool-call misses immediately, never `high` + `approve`. */
+function shouldRetryReviewAnswer(answer: AssistantMessage): LlmRetryDecision {
+	const parsed = parseReviewAnswer(answer.content);
+	if (parsed.kind === "valid" || parsed.kind === "high_approve") return false;
+	return { reason: parsed.outcome.reason, delayMs: 0 };
+}
+
+/** Converts a settled provider response (including terminal error/abort responses) into a `ReviewOutcome`. */
+function reviewOutcomeFromAnswer(answer: AssistantMessage, model: string): ReviewOutcome {
+	if (answer.stopReason === "error") {
+		const detail = answer.errorMessage?.trim() || "the review model returned an error";
+		return { ...escalateAnswer(`review failed: ${detail}`.slice(0, 300)), model };
+	}
+	if (answer.stopReason === "aborted") {
+		return { ...escalateAnswer("review failed: the model call was aborted"), model };
+	}
+	return { ...parseReviewAnswer(answer.content).outcome, model };
+}
+
+/** Accumulates token accounting across all billable attempts of a review call. */
+function createTokenAccumulator(estimatedInput: number): {
+	readonly totals: CallTokens;
+	record(answer: AssistantMessage): void;
+} {
+	const totals = { budget: 0, usage: 0, context: 0, cacheRead: 0 };
+	return {
+		totals,
+		record(answer: AssistantMessage): void {
+			if (!hasTokenActivity(answer)) return;
+			const spent = callTokens(answer, estimatedInput);
+			totals.budget += spent.budget;
+			totals.usage += spent.usage;
+			totals.context += spent.context;
+			totals.cacheRead += spent.cacheRead ?? 0;
+		},
+	};
 }
 
 /** One node of the operation's trusted context: its name and groups, not just its id. */
@@ -427,6 +487,7 @@ export class Reviewer {
 				outcome: { decision: "escalate", risk: "high", reason: `review model ${name} is not configured`, model: name },
 				tokens: { budget: 0, usage: 0, context: 0 },
 			};
+		let accounting = createTokenAccumulator(0);
 		try {
 			const systemPrompt = reviewSystemPrompt(this.#presets.get("review").systemPrompt);
 			const requestFor = (content: string) => ({
@@ -445,7 +506,12 @@ export class Reviewer {
 				model.thinkingLevel === undefined
 					? defaultThinkingLevel(getSupportedThinkingLevels(resolved))
 					: clampThinkingLevel(resolved, model.thinkingLevel);
-			const answer = await streamSimpleWithTimeouts(
+			// The review's request (system prompt plus messages) is the input basis when no usage is reported.
+			accounting = createTokenAccumulator(
+				estimateRequestTokens({ systemPrompt: request.systemPrompt, messages: request.messages }),
+			);
+			const retryPolicy = this.#models.llmRetry;
+			const answer = await streamSimpleWithRetries(
 				(streamSignal) =>
 					this.#models.streamSimple(resolved, request, {
 						...(sessionId === undefined ? {} : { sessionId: streamSessionId(sessionId, "review") }),
@@ -458,33 +524,38 @@ export class Reviewer {
 						toolChoice: level === "off" ? forcedToolChoice(resolved, REVIEW_TOOL_NAME) : "auto",
 						signal: streamSignal,
 					}),
-				{ limits: this.#models.llmTimeouts, ...(signal ? { signal } : {}) },
+				{
+					limits: this.#models.llmTimeouts,
+					retry: retryPolicy,
+					maxAnswerRetries: retryPolicy.maxRetries > 0 ? MAX_FORMAT_RETRIES : 0,
+					...(signal ? { signal } : {}),
+					onAttempt: (attemptAnswer) => accounting.record(attemptAnswer),
+					shouldRetryAnswer: shouldRetryReviewAnswer,
+					onRetry: (event) => {
+						log.warn("review: retrying {model} ({kind} retry {attempt}/{maxRetries}) in {delayMs}ms: {reason}", {
+							model: name,
+							kind: event.kind,
+							attempt: event.attempt,
+							maxRetries: event.maxRetries,
+							delayMs: event.delayMs,
+							reason: event.reason,
+						});
+					},
+				},
 			);
-			const outcome = outcomeFromToolCalls(answer.content) ?? {
-				decision: "escalate" as const,
-				risk: "high" as const,
-				reason: "the reviewer did not answer through submit_review",
-			};
-			return {
-				outcome: { ...outcome, model: name },
-				// The review's request (system prompt plus messages) is the input basis when no usage is reported.
-				tokens: callTokens(
-					answer,
-					estimateRequestTokens({ systemPrompt: request.systemPrompt, messages: request.messages }),
-				),
-			};
+			return { outcome: reviewOutcomeFromAnswer(answer, name), tokens: accounting.totals };
 		} catch (err) {
 			return {
 				outcome: {
-					decision: "escalate",
-					risk: "high",
-					reason: (err instanceof LlmTimeoutError
-						? "Auto Review timed out"
-						: `review failed: ${(err as Error).message}`
-					).slice(0, 300),
+					...escalateAnswer(
+						(err instanceof LlmTimeoutError
+							? "Auto Review timed out"
+							: `review failed: ${(err as Error).message}`
+						).slice(0, 300),
+					),
 					model: name,
 				},
-				tokens: { budget: 0, usage: 0, context: 0 },
+				tokens: accounting.totals,
 			};
 		}
 	}

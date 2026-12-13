@@ -11,7 +11,7 @@ import { chargeCall, exhaustedLevel } from "./quota.ts";
 import type { RuntimeHost } from "./runtime-core.ts";
 import { conversationOf } from "./runtime-core.ts";
 import { streamSessionId } from "./stream-session-id.ts";
-import { callTokens, estimateRequestTokens } from "./tokens.ts";
+import { callTokens, estimateRequestTokens, hasTokenActivity } from "./tokens.ts";
 
 const log = getServerLogger("agent");
 
@@ -250,7 +250,19 @@ async function generateTitle(host: RuntimeHost, sessionId: string, submissionId:
 			),
 		{ limits: host.models.llmTimeouts },
 	);
-	await chargeCall(host.db, sessionId, callTokens(answer, estimateRequestTokens({ systemPrompt, messages })));
+	if (hasTokenActivity(answer)) {
+		await chargeCall(host.db, sessionId, callTokens(answer, estimateRequestTokens({ systemPrompt, messages })));
+	}
+	if (answer.stopReason === "error" || answer.stopReason === "aborted") {
+		log.error("title generation: session {sessionId} failed: {error}", {
+			sessionId,
+			error:
+				answer.stopReason === "aborted"
+					? "the title model call was aborted"
+					: answer.errorMessage?.trim() || "the title model returned an error",
+		});
+		return;
+	}
 
 	const title = sanitizeTitle(answer.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""));
 	if (!title) {

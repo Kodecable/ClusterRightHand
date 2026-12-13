@@ -102,6 +102,20 @@ export function accountedInputTokens(message: AccountedMessage, estimatedInput: 
 }
 
 /**
+ * Whether a model response incurred billable/measurable token activity: any non-error response, or an error
+ * response that still produced content or reported usage. Rejected error responses with neither output nor
+ * reported usage return false so callers do not charge estimated input tokens for a request the provider refused.
+ */
+export function hasTokenActivity(message: AccountedMessage & { readonly stopReason?: string }): boolean {
+	if (message.stopReason !== "error") return true;
+	if ((message.content?.length ?? 0) > 0) return true;
+	const usage = message.usage;
+	return (
+		(usage?.input ?? 0) > 0 || (usage?.output ?? 0) > 0 || (usage?.cacheRead ?? 0) > 0 || (usage?.cacheWrite ?? 0) > 0
+	);
+}
+
+/**
  * What one model call costs under both measures. The output half follows the budget's rule, so a call the
  * provider did not account for is estimated the same way by both measures.
  */

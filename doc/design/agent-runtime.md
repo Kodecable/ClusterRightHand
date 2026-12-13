@@ -496,9 +496,17 @@ provider's for conversation calls. Auto Review and title generation drive `strea
 bound it themselves: an idle limit of 300 seconds (reset on every stream event, thinking deltas
 included) and an overall limit of 600 seconds, both aborting the provider request through an
 `AbortSignal` (combined with the tool call's or turn's own signal). The limits are in
-`server/src/agent/llm-timeout.ts` and are injectable for tests. A review cut by a limit escalates with
-the reason "Auto Review timed out"; a title call that fails leaves the session untitled until its next
-run ends.
+`server/src/agent/llm-timeout.ts`, and reusable caller-controlled retries over those limits live in
+`server/src/agent/llm-retry.ts`; both are injectable on `ModelConfig` for tests. The overall limit is
+a single time budget shared across all attempts and backoffs: a retry starts only while time remains
+after its backoff delay, each attempt's timeout is clamped to the remaining budget, and caller aborts
+(during streaming or backoff) throw `LlmAbortedError`. Auto Review opts into up to three retries
+(2 s, 4 s, 8 s backoff) on retryable provider/transport errors and idle timeouts, plus an independent
+budget of at most one immediate retry for a missing, unreadable, or invalid-risk `submit_review` call
+(never retrying deterministic provider errors, caller aborts, overall timeouts, or a `high` + `approve`
+contradiction), accumulating token accounting across attempts. A review cut by a limit escalates with
+the reason "Auto Review timed out", and a provider error escalates with its error message; title
+generation does not retry in-call and leaves the session untitled until its next run ends.
 
 ### Title generation
 

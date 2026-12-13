@@ -1,7 +1,8 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { DEFAULT_LLM_RETRY } from "../src/agent/llm-retry.ts";
 import { DEFAULT_LLM_TIMEOUTS } from "../src/agent/llm-timeout.ts";
 import { ModelPresets } from "../src/agent/model-presets.ts";
 import { ModelConfig } from "../src/agent/models.ts";
@@ -120,8 +121,14 @@ beforeAll(async () => {
 		.execute();
 });
 
+beforeEach(() => {
+	models.llmTimeouts = { ...DEFAULT_LLM_TIMEOUTS };
+	models.llmRetry = { ...DEFAULT_LLM_RETRY };
+});
+
 afterAll(async () => {
 	models.llmTimeouts = { ...DEFAULT_LLM_TIMEOUTS };
+	models.llmRetry = { ...DEFAULT_LLM_RETRY };
 	await runtime.close();
 	cluster.endWaits();
 	groups.endWaits();
@@ -144,21 +151,24 @@ const pendingTask = async (sessionId: string) =>
 const taskView = async (id: string) => (await cluster.getTask(id)) as TaskView;
 
 it("hides a request while Auto Review runs, then escalates it when the reviewer times out", async () => {
-	models.llmTimeouts = { idleMs: 300, overallMs: 5_000 };
+	models.llmTimeouts = { idleMs: 250, overallMs: 650 };
+	models.llmRetry = { maxRetries: 1, baseDelayMs: 50 };
 	const session = await runtime.createSession(owner, {
 		model: model(),
 		rulePreset: "auto_review",
 		title: "reviewing phase",
 	});
+	const stall = (_context: unknown, options?: { signal?: AbortSignal }) =>
+		new Promise<AssistantMessage>((_resolve, reject) => {
+			// The timeout aborts the stream; rejecting lets the faux provider finish cleanly.
+			options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+		});
 	faux.setResponses([
 		fauxAssistantMessage([fauxToolCall("exec", { targets: ["phase-1"], cmd: "true" }, { id: "phase-tool" })], {
 			stopReason: "toolUse",
 		}),
-		(_context: unknown, options?: { signal?: AbortSignal }) =>
-			new Promise<AssistantMessage>((_resolve, reject) => {
-				// The timeout aborts the stream; rejecting lets the faux provider finish cleanly.
-				options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
-			}),
+		stall,
+		stall,
 	]);
 	const submission = await runtime.submit(session.id, owner, "run it", "phase-review-1");
 	const taskId = await pendingTask(session.id);

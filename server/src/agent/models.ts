@@ -29,8 +29,9 @@ import { parseJson } from "../util/json.ts";
 import { USER_AGENT } from "../util/user-agent.ts";
 import { customProvider, type ProviderSessionResolver, withKey } from "./custom-provider.ts";
 import type { TimingSink } from "./latency.ts";
+import { DEFAULT_LLM_RETRY, type LlmRetryPolicy } from "./llm-retry.ts";
 import { DEFAULT_LLM_TIMEOUTS, type LlmTimeoutLimits } from "./llm-timeout.ts";
-import { type CompleteMeter, meteredModels } from "./metering.ts";
+import { type CompleteMeter, meteredModels, streamWithNetworkErrors } from "./metering.ts";
 import { modelProviderApiKey } from "./model-providers.ts";
 import { type CustomModel, levelDisplayName, type ModelRef, type ThinkingLevelLabels } from "./model-types.ts";
 
@@ -89,10 +90,15 @@ export class ModelConfig {
 	/** Custom models by `provider/modelId`, for their per-level display names (`available`). */
 	readonly #customModels = new Map<string, CustomModel>();
 	/**
-	 * Idle and overall limits of the auxiliary streams (Auto Review and title generation). Tests shorten
-	 * them; production keeps the constants (doc/design/agent-runtime.md "Title generation").
+	 * Process-level default idle and overall limits of the auxiliary streams (Auto Review and title generation),
+	 * not per-preset settings. Tests shorten them; production keeps the constants (doc/design/agent-runtime.md "Title generation").
 	 */
 	llmTimeouts: LlmTimeoutLimits = { ...DEFAULT_LLM_TIMEOUTS };
+	/**
+	 * Process-level default retry policy for auxiliary calls that opt into retries (Auto Review), not a
+	 * per-preset setting. Tests shorten or disable it; production keeps the defaults (doc/design/agent-runtime.md "Model presets").
+	 */
+	llmRetry: LlmRetryPolicy = { ...DEFAULT_LLM_RETRY };
 	/** Installed by the runtime: provider session id -> crh session id (doc/design/agent-runtime.md "Custom providers"). */
 	#providerSessionId: ProviderSessionResolver = () => undefined;
 	#providerSessionFor: (sessionId: string) => string | undefined = () => undefined;
@@ -135,7 +141,7 @@ export class ModelConfig {
 		return this.#models.getModel(provider, modelId);
 	}
 
-	/** The one-shot completion Auto Review and title generation use, on the configured registry. */
+	/** One-shot completion on the configured registry (production auxiliary calls use `streamSimple` for timeouts). */
 	completeSimple(model: Model<Api>, context: Context, options?: ModelsSimpleStreamOptions): Promise<AssistantMessage> {
 		return this.#models.completeSimple(model, context, withClientIdentity(options));
 	}
@@ -146,7 +152,9 @@ export class ModelConfig {
 	 * through `completeSimple` (doc/design/agent-runtime.md "Custom providers").
 	 */
 	streamSimple(model: Model<Api>, context: Context, options?: ModelsSimpleStreamOptions): AssistantMessageEventStream {
-		return this.#models.streamSimple(model, context, withClientIdentity(options));
+		return streamWithNetworkErrors(model, withClientIdentity(options), (wrapped) =>
+			this.#models.streamSimple(model, context, wrapped),
+		);
 	}
 
 	/**

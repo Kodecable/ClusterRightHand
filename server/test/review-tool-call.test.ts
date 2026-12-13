@@ -1,124 +1,56 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { TaskSpec } from "@crh/protocol";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import {
-	type ConversationId,
-	type EntryId,
-	MemoryStorage,
-	type StorageWrite,
-	type TaskId,
-} from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { EntryId, MemoryStorage, StorageWrite } from "@earendil-works/pi-durable";
 import { commitWrites } from "@earendil-works/pi-durable/testing";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { ModelConfig, saveModelProvider } from "../src/agent/models.ts";
-import { AgentRuntime } from "../src/agent/runtime.ts";
+import { type ModelConfig, saveModelProvider } from "../src/agent/models.ts";
+import type { AgentRuntime } from "../src/agent/runtime.ts";
 import { streamSessionId } from "../src/agent/stream-session-id.ts";
-import { Audit } from "../src/audit/audit.ts";
 import type { SessionUser } from "../src/auth/sessions.ts";
 import { isPendingReview } from "../src/cluster/approval.ts";
-import type { TaskView } from "../src/cluster/cluster.ts";
-import { Cluster } from "../src/cluster/cluster.ts";
-import { TaskGroups } from "../src/cluster/task-groups.ts";
-import { CallRunner } from "../src/extensions/call-runner.ts";
-import { MasterKey } from "../src/keys/master-key.ts";
+import type { Cluster, TaskView } from "../src/cluster/cluster.ts";
+import type { MasterKey } from "../src/keys/master-key.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
-import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
-import { openTestDb } from "./helpers/db.ts";
+import {
+	commitToolCallEntry as commitToolCallEntryHelper,
+	commitToolTask as commitToolTaskHelper,
+	conversationIdOf,
+	openReviewFixture,
+	type ReviewFixture,
+	recordToolCall as recordToolCallHelper,
+	reviewAnswer,
+	sendReviewSse,
+	startSseServer,
+	waitFor,
+} from "./helpers/review.ts";
 import { waitSubmission } from "./helpers/runtime.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const faux = fauxProvider({ models: [{ id: "reviewer", reasoning: true }] });
-const model = () => ({ provider: faux.provider.id, modelId: "reviewer" });
-const REVIEW_ANSWER = (decision: "approve" | "escalate", risk: "low" | "medium" | "high", reason: string) =>
-	fauxAssistantMessage([fauxToolCall("submit_review", { decision, risk, reason })]);
+const REVIEW_ANSWER = reviewAnswer;
 
 interface Recorded {
 	url: string;
 	body: Record<string, unknown>;
 }
 
-/** A Chat Completions endpoint that records the review request and answers with a submit_review tool call. */
-function startStub(): Promise<{ server: Server; url: string; requests: Recorded[] }> {
-	const requests: Recorded[] = [];
-	const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-		let raw = "";
-		req.setEncoding("utf8");
-		req.on("data", (chunk) => {
-			raw += chunk;
-		});
-		req.on("end", () => {
-			requests.push({ url: req.url ?? "", body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {} });
-			res.writeHead(200, { "content-type": "text/event-stream", connection: "keep-alive" });
-			const send = (delta: Record<string, unknown>, finish: string | null = null) =>
-				res.write(
-					`data: ${JSON.stringify({
-						id: "chatcmpl-1",
-						object: "chat.completion.chunk",
-						created: 1,
-						model: "m-1",
-						choices: [{ index: 0, delta, finish_reason: finish }],
-					})}\n\n`,
-				);
-			send({ role: "assistant", content: null });
-			send({
-				tool_calls: [
-					{
-						index: 0,
-						id: "call_1",
-						type: "function",
-						function: { name: "submit_review", arguments: '{"decision":"approve","risk":"low",' },
-					},
-				],
-			});
-			send({ tool_calls: [{ index: 0, function: { arguments: '"reason":"only reads"}' } }] });
-			send({}, "tool_calls");
-			res.write(
-				`data: ${JSON.stringify({
-					id: "chatcmpl-1",
-					object: "chat.completion.chunk",
-					created: 1,
-					model: "m-1",
-					choices: [],
-					usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-				})}\n\n`,
-			);
-			res.end("data: [DONE]\n\n");
-		});
-	});
-	return new Promise((resolve) => {
-		server.listen(0, "127.0.0.1", () => {
-			const { port } = server.address() as AddressInfo;
-			resolve({ server, url: `http://127.0.0.1:${port}/v1`, requests });
-		});
-	});
-}
-
+let fx: ReviewFixture;
+let faux: ReviewFixture["faux"];
+let model: ReviewFixture["model"];
 let db: Db;
 let cluster: Cluster;
 let runtime: AgentRuntime;
 let models: ModelConfig;
 let masterKey: MasterKey;
 let storage: MemoryStorage;
-let stub: { server: Server; url: string; requests: Recorded[] };
+let stub: { url: string; requests: Recorded[]; close: () => Promise<void> };
 let owner: SessionUser;
 let nodeId = "";
 
 const spec: TaskSpec = { kind: "exec", command: { argv: ["echo", "hi"] }, env: {}, cwd: "", stdin: null };
-
-async function waitFor<T>(what: string, probe: () => Promise<T | undefined>, timeoutMs = 5000): Promise<T> {
-	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		const value = await probe();
-		if (value !== undefined) return value;
-		if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-		await new Promise((r) => setTimeout(r, 25));
-	}
-}
 
 async function autoReviewSession(
 	title: string,
@@ -132,51 +64,19 @@ async function autoReviewSession(
 	return session.id;
 }
 
-async function conversationIdOf(sessionId: string): Promise<ConversationId> {
-	const session = await db
-		.selectFrom("sessions")
-		.select("conversation_id")
-		.where("id", "=", sessionId)
-		.executeTakeFirstOrThrow();
-	return Number(session.conversation_id) as ConversationId;
-}
-
-/** Records one assistant entry holding a single tool call; returns its entry id. */
-async function commitToolCallEntry(
+const commitToolCallEntry = (
 	sessionId: string,
 	callId: string,
 	name: string,
 	arguments_: Record<string, unknown>,
-): Promise<EntryId> {
-	const conversationId = await conversationIdOf(sessionId);
-	const entryId = await storage.mintId<EntryId>();
-	await commitWrites(
-		storage,
-		[
-			{
-				type: "entry",
-				value: {
-					id: entryId,
-					conversationId,
-					kind: "pi.assistant",
-					model: [
-						{
-							role: "assistant",
-							content: [{ type: "toolCall", id: callId, name, arguments: arguments_ }],
-							timestamp: Date.now(),
-						},
-					],
-				},
-			},
-		] as unknown as StorageWrite[],
-		BACKGROUND_CONTEXT,
-	);
-	return entryId;
-}
+): Promise<EntryId> => commitToolCallEntryHelper(db, storage, sessionId, callId, name, arguments_);
+
+const commitToolTask = (sessionId: string, assistant: EntryId, callId: string): Promise<string> =>
+	commitToolTaskHelper(db, storage, sessionId, assistant, callId);
 
 /** Records a user instruction entry, as the transcript stores it. */
 async function commitUserEntry(sessionId: string, text: string): Promise<void> {
-	const conversationId = await conversationIdOf(sessionId);
+	const conversationId = await conversationIdOf(db, sessionId);
 	await commitWrites(
 		storage,
 		[
@@ -194,62 +94,30 @@ async function commitUserEntry(sessionId: string, text: string): Promise<void> {
 	);
 }
 
-/** Records the terminal pi.tool task whose input names the assistant entry and call id. */
-async function commitToolTask(sessionId: string, assistant: EntryId, callId: string): Promise<string> {
-	const conversationId = await conversationIdOf(sessionId);
-	const taskRecordId = await storage.mintId<TaskId>();
-	await commitWrites(
-		storage,
-		[
-			{
-				type: "task",
-				value: {
-					id: taskRecordId,
-					conversationId,
-					kind: "pi.tool",
-					version: 1,
-					input: { kind: "model", assistant, callId },
-					background: false,
-					abortRequested: false,
-					state: {
-						status: "terminal",
-						outcome: { status: "completed", result: { kind: "model", entryId: assistant } },
-					},
-				},
-			},
-		] as unknown as StorageWrite[],
-		BACKGROUND_CONTEXT,
-	);
-	return String(taskRecordId);
-}
-
-/** Records one tool call and its durable tool task, as the runtime would for a real call. */
-async function recordToolCall(
+const recordToolCall = (
 	sessionId: string,
 	name: string,
 	arguments_: Record<string, unknown>,
 	callId = "call_0",
-): Promise<string> {
-	const entryId = await commitToolCallEntry(sessionId, callId, name, arguments_);
-	return commitToolTask(sessionId, entryId, callId);
-}
+): Promise<string> => recordToolCallHelper(db, storage, sessionId, name, arguments_, callId);
 
 const DEFAULT_CALL = { name: "exec", arguments: { targets: ["review-node"], argv: ["echo", "hi"] } };
 
 /** Creates a task under the session and waits for its Auto Review verdict. */
 async function review(
 	sessionId: string,
-	answer: ReturnType<typeof fauxAssistantMessage>,
+	answer: ReturnType<typeof fauxAssistantMessage> | ReturnType<typeof fauxAssistantMessage>[],
 	taskSpec: TaskSpec = spec,
 	call: { name: string; arguments: Record<string, unknown> } = DEFAULT_CALL,
 ): Promise<{ task: TaskView; reviewed: TaskView; seen: unknown[] }> {
 	const seen: unknown[] = [];
-	faux.setResponses([
-		(context, options) => {
+	const responses = Array.isArray(answer) ? answer : [answer];
+	faux.setResponses(
+		responses.map((item) => (context: unknown, options: unknown) => {
 			seen.push({ context, options });
-			return answer;
-		},
-	]);
+			return item;
+		}),
+	);
 	const sourceToolTask = await recordToolCall(sessionId, call.name, call.arguments);
 	const task = await cluster.createTask({
 		nodeId,
@@ -267,68 +135,15 @@ async function review(
 }
 
 beforeAll(async () => {
-	db = await openTestDb("sqlite");
-	const audit = new Audit(db);
-	cluster = new Cluster(db, { audit });
-	masterKey = MasterKey.generate();
-	models = new ModelConfig(db, masterKey);
-	models.addProvider(faux.provider);
-	await models.reload();
-	storage = new MemoryStorage();
-	runtime = await AgentRuntime.open({
-		callRunner: new CallRunner(),
-		db,
-		storage,
-		models,
-		cluster,
-		taskGroups: new TaskGroups(db, cluster, { audit }),
-		audit,
-	});
+	fx = await openReviewFixture({ username: "owner", sessionId: "review", nodeName: "review-node" });
+	({ faux, model, db, cluster, runtime, models, masterKey, storage, owner, nodeId } = fx);
 	await runtime.modelPresets.update("review", { model: { ...model(), thinkingLevel: "high" } });
-	const user = await createUser(db, { username: "owner", kind: "member", password: "password-123" });
-	owner = { sessionId: "review", userId: user.id, username: user.username, kind: "member" };
-	nodeId = newId();
-	const now = new Date().toISOString();
-	await db
-		.insertInto("nodes")
-		.values({
-			id: nodeId,
-			org_id: await defaultOrgId(db),
-			name: "review-node",
-			name_key: "review-node",
-			transport: "client",
-			status: "active",
-			public_key: null,
-			hostname: "review-node",
-			facts: null,
-			client_version: null,
-			privileged_mode: null,
-			last_seen_at: null,
-			created_at: now,
-			approved_at: now,
-			approved_by_user_id: null,
-			ssh_host: null,
-			ssh_port: null,
-			ssh_user: null,
-			ssh_host_fingerprint: null,
-			ssh_credential_id: null,
-			ssh_jumps: null,
-		})
-		.execute();
-	await db
-		.insertInto("node_access_grants")
-		.values({
-			id: newId(),
-			org_id: await defaultOrgId(db),
-			grantee_type: "user",
-			grantee_id: user.id,
-			target_type: "node",
-			target_id: nodeId,
-			created_by_user_id: user.id,
-			created_at: now,
-		})
-		.execute();
-	stub = await startStub();
+	const requests: Recorded[] = [];
+	const server = await startSseServer((req, res, body) => {
+		requests.push({ url: req.url ?? "", body });
+		sendReviewSse(res);
+	});
+	stub = { url: server.url, requests, close: server.close };
 	await saveModelProvider(db, masterKey, {
 		kind: "custom",
 		providerId: "review-stub",
@@ -341,10 +156,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	await runtime.close();
-	await cluster.close();
-	await new Promise((resolve) => stub.server.close(resolve));
-	await db.destroy();
+	await stub.close();
+	await fx.close();
 });
 
 it("approves through the submit_review tool call and passes the thinking level", async () => {
@@ -377,7 +190,8 @@ it("escalates invalid tool arguments instead of reading the text", async () => {
 		fauxToolCall("submit_review", { decision: "maybe", reason: "unsure" }),
 		fauxText('{"decision":"approve","reason":"text says approve"}'),
 	]);
-	const { reviewed } = await review(sessionId, answer);
+	const { reviewed, seen } = await review(sessionId, [answer, answer]);
+	expect(seen).toHaveLength(2);
 	expect(reviewed.approval?.review).toMatchObject({
 		decision: "escalate",
 		reason: "the reviewer's answer could not be read",
@@ -386,10 +200,11 @@ it("escalates invalid tool arguments instead of reading the text", async () => {
 
 it("escalates when the reviewer answers in text instead of calling submit_review", async () => {
 	const sessionId = await autoReviewSession("text only");
-	const { reviewed } = await review(
-		sessionId,
-		fauxAssistantMessage([fauxText('The command looks safe.\n{"decision":"approve","reason":"safe enough"}')]),
-	);
+	const answer = fauxAssistantMessage([
+		fauxText('The command looks safe.\n{"decision":"approve","reason":"safe enough"}'),
+	]);
+	const { reviewed, seen } = await review(sessionId, [answer, answer]);
+	expect(seen).toHaveLength(2);
 	expect(reviewed.approval?.review).toMatchObject({
 		decision: "escalate",
 		reason: "the reviewer did not answer through submit_review",
@@ -399,10 +214,9 @@ it("escalates when the reviewer answers in text instead of calling submit_review
 
 it("escalates a text-only reply that is only a decision object", async () => {
 	const sessionId = await autoReviewSession("bare text");
-	const { reviewed } = await review(
-		sessionId,
-		fauxAssistantMessage([fauxText('{"decision":"approve","reason":"safe enough"}')]),
-	);
+	const answer = fauxAssistantMessage([fauxText('{"decision":"approve","reason":"safe enough"}')]);
+	const { reviewed, seen } = await review(sessionId, [answer, answer]);
+	expect(seen).toHaveLength(2);
 	expect(reviewed.approval?.review).toMatchObject({
 		decision: "escalate",
 		reason: "the reviewer did not answer through submit_review",
@@ -540,6 +354,7 @@ it("escalates a high-risk approval and a missing risk as invalid answers", async
 	await runtime.modelPresets.update("review", { model: { ...model(), thinkingLevel: "high" } });
 	const highSession = await autoReviewSession("high approved");
 	const high = await review(highSession, REVIEW_ANSWER("approve", "high", "send the credentials"));
+	expect(high.seen).toHaveLength(1);
 	expect(high.reviewed.approval?.review).toMatchObject({
 		decision: "escalate",
 		risk: "high",
@@ -548,10 +363,11 @@ it("escalates a high-risk approval and a missing risk as invalid answers", async
 	expect(high.reviewed.approval?.decision).toBeUndefined();
 
 	const missingSession = await autoReviewSession("missing risk");
-	const missing = await review(
-		missingSession,
-		fauxAssistantMessage([fauxToolCall("submit_review", { decision: "approve", reason: "no risk given" })]),
-	);
+	const missingAnswer = fauxAssistantMessage([
+		fauxToolCall("submit_review", { decision: "approve", reason: "no risk given" }),
+	]);
+	const missing = await review(missingSession, [missingAnswer, missingAnswer]);
+	expect(missing.seen).toHaveLength(2);
 	expect(missing.reviewed.approval?.review).toMatchObject({
 		decision: "escalate",
 		risk: "high",

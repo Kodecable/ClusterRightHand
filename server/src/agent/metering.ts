@@ -1,3 +1,9 @@
+/**
+ * Metering, generation timing, repetition guarding, and provider transport-error decoration (`networkFetch`,
+ * `withFailureMessage`, `streamWithNetworkErrors`). Keeping transport-error decoration here lets both the
+ * Harness (`meteredModels`) and direct auxiliary streams (Auto Review, title generation) share one fetch
+ * wrapper and error format.
+ */
 import type { SystemSettingsRepetitionDetection } from "@crh/api";
 import {
 	type AssistantMessage,
@@ -81,6 +87,7 @@ function tapStream(
 	timing: { sink: TimingSink; providerSessionId: string } | undefined,
 	failure: NetworkFailure,
 	guard: { detector: RepetitionDetector; controller: AbortController; signal: AbortSignal } | undefined,
+	logLabel = "metering",
 ): AssistantMessageEventStream {
 	const forwarded = createAssistantMessageEventStream();
 	void (async () => {
@@ -106,7 +113,7 @@ function tapStream(
 		} catch (error) {
 			// The protocol reports provider failures as error events, so an iteration error is a broken source.
 			// End the forwarded iteration; its result stays pending, as the source's does.
-			log.error("metering: observing a generation stream failed: {error}", { error });
+			log.error("{label}: observing a provider stream failed: {error}", { label: logLabel, error });
 			forwarded.end();
 			return;
 		}
@@ -223,6 +230,22 @@ function withNetworkFetch<O extends FetchOptions | undefined>(
 ): O {
 	if (!CUSTOM_FETCH_APIS.has(model.api)) return options;
 	return { ...options, fetch: networkFetch(options?.fetch ?? globalThis.fetch, failure) } as O;
+}
+
+/**
+ * Wraps a direct `streamSimple` call (Auto Review, title generation) with the same network-error fetch and
+ * error-message replacement that `meteredModels` applies to Harness streams, so transport failures carry the
+ * host, phase and cause and remain classifiable by `isRetryableAssistantError`.
+ */
+export function streamWithNetworkErrors<O extends FetchOptions | undefined>(
+	model: { api: string },
+	options: O,
+	open: (wrappedOptions: O) => AssistantMessageEventStream,
+): AssistantMessageEventStream {
+	if (!CUSTOM_FETCH_APIS.has(model.api)) return open(options);
+	const failure: NetworkFailure = { error: undefined };
+	const stream = open(withNetworkFetch(model, options, failure));
+	return tapStream(stream, undefined, failure, undefined, "provider stream");
 }
 
 /**

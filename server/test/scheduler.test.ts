@@ -835,7 +835,7 @@ it("Auto Review in a run session without a review model uses the session's own m
 			[fauxToolCall("exec", { targets: [nodeId], cmd: "echo hi", wait: 0 }, { id: "review-model-call" })],
 			{ stopReason: "toolUse" },
 		),
-		fauxAssistantMessage([fauxText('{"decision":"escalate","reason":"check it"}')]),
+		fauxAssistantMessage([fauxToolCall("submit_review", { decision: "escalate", risk: "medium", reason: "check it" })]),
 		fauxAssistantMessage([fauxText("run")]),
 	]);
 	await startAt("2026-01-05T09:01:00.000Z");
