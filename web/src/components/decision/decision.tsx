@@ -1,9 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
 import type { ReactNode } from "react";
+import { CopyButton } from "@/components/copy-button";
 import { PrivilegedMark } from "@/components/privileged-mark";
 import { Panel } from "@/components/section";
 import { StatusBadge } from "@/components/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { DECISION_RISK_LABELS } from "./content";
 
@@ -23,6 +25,7 @@ export function DecisionCard({
 	risk,
 	reason,
 	detail,
+	detailCopyText,
 	kind,
 	variant = "inline",
 	count,
@@ -40,10 +43,12 @@ export function DecisionCard({
 	/** The same line as plain text for its hover title. */
 	metaText?: string;
 	risk?: "low" | "medium" | "high";
-	/** Auto Review's reason, shown after the risk badge. */
+	/** Auto Review's reason, shown after the risk badge with its full text in a hover tooltip. */
 	reason?: string;
 	/** The monochrome one-line detail block. */
 	detail?: string;
+	/** Text copied by the detail bar's icon button; defaults to `detail` except on quota cards. Pass `false` to hide. */
+	detailCopyText?: string | false;
 	kind?: "approval" | "signature" | "quota";
 	variant?: "inline" | "page";
 	/** e.g. "1 of 3" while more decisions wait behind this one. */
@@ -55,6 +60,8 @@ export function DecisionCard({
 	className?: string;
 } & Omit<React.ComponentProps<"div">, "title" | "children">) {
 	const { i18n } = useLingui();
+	const copyDetailText =
+		detailCopyText === false ? undefined : (detailCopyText ?? (kind === "quota" ? undefined : detail));
 	return (
 		<Panel
 			as="section"
@@ -89,24 +96,44 @@ export function DecisionCard({
 							<StatusBadge tone={RISK_TONES[risk]}>{i18n._(DECISION_RISK_LABELS[risk])}</StatusBadge>
 						</span>
 						{reason !== undefined && reason !== "" && (
-							<p
-								data-testid="decision-reason"
-								title={reason}
-								className="min-w-0 truncate text-xs text-muted-foreground"
-							>
-								{reason}
-							</p>
+							<Tooltip>
+								<TooltipTrigger
+									render={
+										<p
+											data-testid="decision-reason"
+											// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users can focus the truncated reason to read its tooltip.
+											tabIndex={0}
+											className="min-w-0 cursor-default truncate text-xs text-muted-foreground outline-none focus-visible:underline"
+										/>
+									}
+								>
+									{reason}
+								</TooltipTrigger>
+								<TooltipContent className="max-w-[min(24rem,calc(100vw-2rem))] whitespace-normal break-words">
+									{reason}
+								</TooltipContent>
+							</Tooltip>
 						)}
 					</div>
 				)}
 				{detail !== undefined && detail !== "" && (
-					<code
-						data-testid="decision-detail"
-						title={detail}
-						className="block w-full min-w-0 truncate rounded bg-muted px-2 py-1 font-mono text-xs leading-5"
-					>
-						{detail}
-					</code>
+					<div className="flex min-w-0 items-center gap-1 rounded bg-muted px-2 py-1">
+						<code
+							data-testid="decision-detail"
+							title={detail}
+							className="block min-w-0 flex-1 truncate font-mono text-xs leading-5"
+						>
+							{detail}
+						</code>
+						{copyDetailText !== undefined && copyDetailText !== "" && (
+							<CopyButton
+								text={copyDetailText}
+								variant="ghost"
+								size="icon-xs"
+								className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
+							/>
+						)}
+					</div>
 				)}
 			</div>
 			<div data-slot="decision-tabs" className="min-w-0 border-t pt-3">

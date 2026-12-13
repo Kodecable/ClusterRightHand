@@ -26,6 +26,8 @@ export interface DecisionCardContent {
 	reason?: string;
 	/** The monochrome one-line block: the command, file operation, request or tool. */
 	detail?: string;
+	/** Exact text copied by the detail bar's copy button (e.g. raw multi-line exec command). */
+	detailCopyText?: string;
 }
 
 /** Where a decision card is rendered: inline in a dock, or on a detail page with its full details. */
@@ -96,13 +98,16 @@ export function requestCardContent(
 				)}
 			</>
 		) : undefined;
+	const detail = actionText(i18n, request.action);
+	const detailCopyText = request.action.type === "exec" ? request.action.command : detail;
 	return {
 		title,
 		privileged: request.privileged,
 		...(meta !== undefined ? { meta } : {}),
 		...(metaText !== "" ? { metaText } : {}),
 		...(request.review !== undefined ? { risk: request.review.risk, reason: oneLine(request.review.reason) } : {}),
-		detail: actionText(i18n, request.action),
+		detail,
+		detailCopyText,
 	};
 }
 

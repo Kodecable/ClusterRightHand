@@ -175,8 +175,9 @@ behaves the same on every page:
   so no page downloads a full list of users or nodes ([Entity search](#entity-search)).
 - **Decision component.** One card layout for every wait, mirroring the chat card's line order: the
   title with its privileged mark, a grey meta line, Auto Review's risk badge and reason, the one-line
-  monospace detail, a divider with room on both sides, then the panel's own tabs. Every slot except the
-  title and the tabs is optional, and the truncated meta and reason lines show their full text on hover.
+  monospace detail (with an icon-only copy button on approval and signature cards), a divider with room
+  on both sides, then the panel's own tabs. Every slot except the title and the tabs is optional; the
+  truncated reason shows its full text in a tooltip on hover or focus.
   Three panels share it: **ApprovalPanel** (**Reject / Approve / Always allow**), **SignaturePanel**
   (**Reject / Passkey / Passkey 5min / crhu / crhu 5min / OpenSSH / Local**, rendered from the options
   the server planned: the Passkey tab only when a `sign` option exists with a trusted Passkey, the crhu

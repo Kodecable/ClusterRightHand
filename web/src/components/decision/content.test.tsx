@@ -25,13 +25,18 @@ beforeEach(() => {
 });
 
 describe("requestCardContent", () => {
-	test("renders an exec command on the detail line and no risk without a settled review", () => {
+	test("renders an exec command on the detail line and preserves raw multiline commands for copy", () => {
 		const card = content();
 		expect(card.title).toBe("Your approval is needed");
 		expect(card.detail).toBe("systemctl restart nginx");
+		expect(card.detailCopyText).toBe("systemctl restart nginx");
 		expect(card.metaText).toBe("Nodes: worker-01");
 		expect(card.risk).toBeUndefined();
 		expect(card.reason).toBeUndefined();
+
+		const multiline = content({ action: { type: "exec", command: "set -e\nrm -rf /tmp/build" } });
+		expect(multiline.detail).toBe("set -e rm -rf /tmp/build");
+		expect(multiline.detailCopyText).toBe("set -e\nrm -rf /tmp/build");
 	});
 
 	test("renders a file operation with its path and line range", () => {
@@ -118,6 +123,7 @@ describe("quotaCardContent", () => {
 		expect(card.meta).toBe("Nightly cluster check");
 		expect(card.metaText).toBe("Nightly cluster check");
 		expect(card.detail).toBe("Used up, over by 300");
+		expect(card.detailCopyText).toBeUndefined();
 		expect(card.risk).toBeUndefined();
 	});
 

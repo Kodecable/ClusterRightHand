@@ -1,7 +1,15 @@
-import { screen, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { copyText } from "@/lib/clipboard";
 import { renderWithRouter } from "@/test/render";
 import { DecisionCard } from "./decision";
+
+vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+
+beforeEach(() => {
+	vi.mocked(copyText).mockClear();
+});
 
 /** The DOM order of two elements: true when `left` precedes `right`. */
 function precedes(left: Element, right: Element): boolean {
@@ -43,9 +51,14 @@ describe("DecisionCard", () => {
 		expect(risk).toHaveTextContent("Medium risk");
 		expect(within(risk).getByText("Medium risk").closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
 		expect(within(card).getByTestId("decision-reason")).toHaveTextContent("touches a system file");
-		expect(within(card).getByTestId("decision-reason")).toHaveAttribute("title", "touches a system file");
+		expect(within(card).getByTestId("decision-reason")).not.toHaveAttribute("title");
 		expect(detail).toHaveTextContent("systemctl restart nginx");
 		expect(detail).toHaveAttribute("title", "systemctl restart nginx");
+		const copyButton = within(card).getByRole("button", { name: "Copy" });
+		// Icon-only copy button beside the detail command.
+		expect(copyButton).toHaveTextContent("");
+		fireEvent.click(copyButton);
+		expect(copyText).toHaveBeenCalledWith("systemctl restart nginx");
 		expect(precedes(title, meta)).toBe(true);
 		expect(precedes(meta, risk)).toBe(true);
 		expect(precedes(risk, detail)).toBe(true);
@@ -86,5 +99,53 @@ describe("DecisionCard", () => {
 			</DecisionCard>,
 		);
 		expect(screen.getByText("High risk").closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
+	});
+
+	test("shows the full review reason in a tooltip on hover without adding a tooltip to the detail bar", async () => {
+		const user = userEvent.setup();
+		const fullReason =
+			"Restarts the production nginx service on worker-01 without an explicit user instruction authorizing a service restart.";
+		await renderWithRouter(
+			<DecisionCard
+				title="Your approval is needed"
+				risk="medium"
+				reason={fullReason}
+				detail="systemctl restart nginx"
+				kind="approval"
+			>
+				<div />
+			</DecisionCard>,
+		);
+		await user.hover(screen.getByTestId("decision-detail"));
+		expect(document.querySelector("[data-slot=tooltip-content]")).toBeNull();
+
+		const reasonEl = screen.getByTestId("decision-reason");
+		await user.hover(reasonEl);
+		await waitFor(() => {
+			expect(document.querySelector("[data-slot=tooltip-content]")).toHaveTextContent(fullReason);
+		});
+	});
+
+	test("copies detailCopyText when provided and hides the copy button on quota cards", async () => {
+		const { unmount } = await renderWithRouter(
+			<DecisionCard
+				title="Your approval is needed"
+				detail="echo first echo second"
+				detailCopyText={"echo first\necho second"}
+				kind="approval"
+			>
+				<div />
+			</DecisionCard>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+		expect(copyText).toHaveBeenCalledWith("echo first\necho second");
+		unmount();
+
+		await renderWithRouter(
+			<DecisionCard title="Token quota used up" detail="Used up, over by 300" kind="quota">
+				<div />
+			</DecisionCard>,
+		);
+		expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
 	});
 });

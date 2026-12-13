@@ -1,8 +1,15 @@
 import type { ApprovalBody, ApprovalRequest } from "@crh/api";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { copyText } from "@/lib/clipboard";
 import { renderWithRouter } from "@/test/render";
 import { ApprovalPanel } from "./approval-panel";
+
+vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+
+beforeEach(() => {
+	vi.mocked(copyText).mockClear();
+});
 
 const COMMAND = "/bin/sh -c 'cat /etc/shadow | head -n 3'";
 
@@ -36,6 +43,8 @@ describe("ApprovalPanel", () => {
 		expect(card).toHaveAttribute("data-variant", "inline");
 		expect(within(card).getByTestId("decision-meta")).toHaveTextContent("Nodes: worker-01");
 		expect(within(card).getByTestId("decision-detail")).toHaveTextContent(COMMAND);
+		fireEvent.click(within(card).getByRole("button", { name: "Copy" }));
+		expect(copyText).toHaveBeenCalledWith(COMMAND);
 		expect(within(card).queryByText(/Source:/)).not.toBeInTheDocument();
 		expect(within(card).queryByText(/Issued|Deadline|Attempt/)).not.toBeInTheDocument();
 		// Reject always comes first; the panel opens on Approve, the tab after it.
