@@ -9,6 +9,7 @@ import type { Selectable } from "kysely";
 import type { Evaluation } from "../policy/rules.ts";
 import type { RuleRef } from "../policy/store.ts";
 import type { TasksTable } from "../storage/schema.ts";
+import { APPROVAL_REJECTED_MESSAGE } from "../util/tool-result.ts";
 import {
 	type ApprovalReview,
 	agentRouting,
@@ -94,7 +95,7 @@ export async function decide(
 				set: {
 					state: "rejected",
 					error_code: "approval_rejected",
-					error_message: decision.reason ?? "approval rejected",
+					error_message: decision.reason ?? APPROVAL_REJECTED_MESSAGE,
 					approval: JSON.stringify(record),
 					pending_input: null,
 					handler_type: null,

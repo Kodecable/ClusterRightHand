@@ -338,7 +338,7 @@ describe("channels", () => {
 			fake.text(userId, `/approve ${terminal.id}`);
 			const result = await fake.waitForSent((call) => plainText(call).includes("Approved"));
 			expect(plainText(result)).toContain("by alice");
-			await expect(deciding).resolves.toBe("approve");
+			await expect(deciding).resolves.toMatchObject({ decision: "approved" });
 			expect(terminal.approval).toBeNull();
 		} finally {
 			crha.ws.close();

@@ -5,10 +5,17 @@
  * (task_id / task_group_id, state, per-node states, error codes).
  */
 import type { JsonTaskResult } from "@crh/protocol";
+import { AUTHORIZATION_DECLINED } from "../cluster/authorization/reject.ts";
 import { countOutputLines, type TaskView } from "../cluster/cluster.ts";
 import { taskOutcome } from "../cluster/outcome.ts";
 import type { TaskGroupView } from "../cluster/task-groups.ts";
 import { GROUP_TERMINAL } from "../cluster/types.ts";
+import {
+	APPROVAL_REJECTED_MESSAGE,
+	AUTHORIZATION_DECLINED_MESSAGE,
+	formatRejectionReason,
+	reviewerRoleOf,
+} from "../util/tool-result.ts";
 import type { ToolContext } from "./catalog.ts";
 import { jsonResult, type TextBlock, type ToolResult, textResult } from "./render.ts";
 import { MAX_OUTPUT_BYTES, type NodePrivilege, type NodeTransport, type Started } from "./task-tool.ts";
@@ -63,6 +70,34 @@ function groupFailed(group: TaskGroupView): boolean {
 	return group.outcome?.failed === true;
 }
 
+/** Model-facing error message of a rejected task: quotes a reviewer's own text, keeps system/default text plain. */
+function rejectedTaskMessage(task: TaskView, code: string, rawMessage: string | null | undefined): string {
+	if (code === "approval_rejected") {
+		const decision = task.approval?.decision;
+		if (decision?.decision === "rejected") {
+			return formatRejectionReason(decision.reason, reviewerRoleOf(decision.by?.type), APPROVAL_REJECTED_MESSAGE);
+		}
+		const trimmed = rawMessage?.trim() ?? "";
+		return trimmed === "" ? APPROVAL_REJECTED_MESSAGE : trimmed;
+	}
+	if (code === AUTHORIZATION_DECLINED) {
+		const raw = rawMessage === AUTHORIZATION_DECLINED_MESSAGE ? undefined : rawMessage;
+		return formatRejectionReason(raw, "user", AUTHORIZATION_DECLINED_MESSAGE);
+	}
+	return rawMessage ?? "the task was rejected";
+}
+
+/** The model-facing error of a task group rejected at rule approval; undefined for other group states. */
+function groupApprovalError(group: TaskGroupView): { code: string; message: string } | undefined {
+	if (group.state !== "rejected") return undefined;
+	const decision = group.approval?.decision;
+	if (decision?.decision !== "rejected") return undefined;
+	return {
+		code: "approval_rejected",
+		message: formatRejectionReason(decision.reason, reviewerRoleOf(decision.by?.type), APPROVAL_REJECTED_MESSAGE),
+	};
+}
+
 /** The stable code and message of a failed task; undefined for one that did not fail. */
 export function taskError(task: TaskView): { code: string; message: string } | undefined {
 	const outcome = task.outcome ?? taskOutcome(task);
@@ -77,11 +112,13 @@ export function taskError(task: TaskView): { code: string; message: string } | u
 			return { code: "signal", message: `the process was killed by ${outcome.signal ?? task.signal ?? "a signal"}` };
 		case "exit":
 			return { code: "exit_code", message: `the process exited with code ${outcome.exitCode ?? task.exitCode ?? "?"}` };
-		case "rejected":
+		case "rejected": {
+			const code = outcome.errorCode ?? "rejected";
 			return {
-				code: outcome.errorCode ?? "rejected",
-				message: outcome.errorMessage ?? "the task was rejected",
+				code,
+				message: rejectedTaskMessage(task, code, outcome.errorMessage ?? task.errorMessage),
 			};
+		}
 		case "denied":
 			return {
 				code: outcome.errorCode ?? "denied",
@@ -330,8 +367,11 @@ export function groupTextNote(
 		fields.push("still running");
 	} else if (group.state === "cancelled") {
 		fields.push("cancelled");
-	} else if (group.state === "interrupted" || group.state === "rejected") {
-		fields.push(group.state);
+	} else if (group.state === "rejected") {
+		const error = groupApprovalError(group);
+		fields.push(error ? `error ${error.code}: ${error.message}` : "rejected");
+	} else if (group.state === "interrupted") {
+		fields.push("interrupted");
 	}
 	if (jobId !== undefined && !GROUP_TERMINAL.has(group.state)) {
 		fields.push(`job ${jobId}: call job_wait with this id`);
@@ -385,7 +425,17 @@ function groupTextResult(
  */
 function statusNode(task: TaskView, nodeName: string): Record<string, unknown> {
 	const out: Record<string, unknown> = { node: nodeName, state: task.state };
-	if (task.outcome !== null) out.outcome = task.outcome;
+	if (task.outcome !== null) {
+		if (task.outcome.kind === "rejected") {
+			const code = task.outcome.errorCode ?? "rejected";
+			out.outcome = {
+				...task.outcome,
+				errorMessage: rejectedTaskMessage(task, code, task.outcome.errorMessage ?? task.errorMessage),
+			};
+		} else {
+			out.outcome = task.outcome;
+		}
+	}
 	if (task.privileged) out.privileged = true;
 	if (task.outputLost) out.output_lost = true;
 	if (task.outputFile) out.output_file = task.outputFile;
@@ -435,6 +485,8 @@ function execGroupStatusResult(
 		state: group.state,
 	};
 	if (group.privileged) value.privileged = true;
+	const error = groupApprovalError(group);
+	if (error !== undefined) value.error = error;
 	if (group.state === "awaiting_approval") {
 		value.approval = {
 			status: "waiting for the user's approval",
@@ -542,6 +594,8 @@ export function fileJsonResult(ctx: ToolContext, task: TaskView, nodeName: strin
 /** A blocking file task group as JSON: one object per node, `isError` if any failed. */
 export function fileJsonGroupResult(ctx: ToolContext, group: TaskGroupView, names: Map<string, string>): ToolResult {
 	const value: Record<string, unknown> = { state: group.state };
+	const error = groupApprovalError(group);
+	if (error !== undefined) value.error = error;
 	const nodes = group.tasks.map((task) => fileNode(task, names.get(task.nodeId) ?? task.nodeId));
 	if (group.skipped.length > 0) value.skipped = group.skipped.map((id) => names.get(id) ?? id);
 	void ctx;

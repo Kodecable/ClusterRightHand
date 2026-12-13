@@ -205,7 +205,7 @@ describe.skipIf(!hasGo)("MCP against in-process crhs and a real crha", () => {
 		await env.crhs.api(`/api/tasks/${secondTask.id}/approval`, { body: { decision: "reject", reason: "no" } });
 		const rejected = await result(client, "job_wait", { job_id: secondJob });
 		expect(rejected.isError).toBe(true);
-		expect(resultText(rejected)).toContain("error approval_rejected: no");
+		expect(resultText(rejected)).toContain('error approval_rejected: reviewer(user): "no"');
 		await client.close();
 	});
 

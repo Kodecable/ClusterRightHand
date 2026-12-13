@@ -80,6 +80,42 @@ export function errorResult(
 	return jsonResult({ error: { code, message } }, { isError: true, details });
 }
 
+/** Who wrote a rejection reason, for the rendered tool result (never written into task, approval or audit records). */
+export type ReviewerRole = "user" | "parent";
+
+/** Default model-facing error message when a rule approval is rejected without a reason. */
+export const APPROVAL_REJECTED_MESSAGE = "approval rejected";
+
+/** Default model-facing error message when a privileged signature wait is declined without a reason. */
+export const AUTHORIZATION_DECLINED_MESSAGE = "the owner rejected the authorization";
+
+/**
+ * Maps an approval decision's actor type (`ApprovalDecision["by"]["type"]`) to a model-facing reviewer role:
+ * a person is `user`, an ancestor session/subagent deciding via `subagent_decide` is `parent`, and system
+ * rejections (expiry, rule re-evaluation, session stop) have no reviewer role.
+ */
+export function reviewerRoleOf(byType: string | undefined): ReviewerRole | undefined {
+	if (byType === "user") return "user";
+	if (byType === "session" || byType === "subagent") return "parent";
+	return undefined;
+}
+
+/**
+ * Formats a rejection reason for the model: a reviewer's own text is quoted as `reviewer(<role>): "<reason>"`
+ * (using JSON string quoting so newlines and embedded quotes stay inside the delimiter); a system reason or
+ * an empty reason stays plain without the reviewer wrapper.
+ */
+export function formatRejectionReason(
+	reason: string | null | undefined,
+	role: ReviewerRole | undefined,
+	fallback: string = APPROVAL_REJECTED_MESSAGE,
+): string {
+	const trimmed = reason?.trim() ?? "";
+	if (trimmed === "") return fallback;
+	if (role === undefined) return trimmed;
+	return `reviewer(${role}): ${JSON.stringify(trimmed)}`;
+}
+
 /**
  * The hard bound on one result (util/output-limits.ts, doc/design/agent-runtime.md "Tool output"): text blocks are
  * kept in order until the bound, the block that crosses it is cut, and one marker block says so. `details` are not

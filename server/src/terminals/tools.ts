@@ -16,10 +16,18 @@ import type { RuleRef } from "../policy/store.ts";
 import { loadChain } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
 import { UserError } from "../util/errors.ts";
-import { jsonResult, type ToolResult, textResult } from "../util/tool-result.ts";
+import {
+	APPROVAL_REJECTED_MESSAGE,
+	AUTHORIZATION_DECLINED_MESSAGE,
+	formatRejectionReason,
+	jsonResult,
+	reviewerRoleOf,
+	type ToolResult,
+	textResult,
+} from "../util/tool-result.ts";
 import type { RuleApprovalRequest } from "./approval.ts";
 import type { TerminalService } from "./registry.ts";
-import { type Terminal, TerminalError, type TerminalRead } from "./types.ts";
+import { type ApprovalOutcome, type Terminal, TerminalError, type TerminalRead } from "./types.ts";
 
 /** What the pty tools need from the tool context; the catalog's ToolContext satisfies it. */
 export interface PtyToolContext {
@@ -146,18 +154,31 @@ export async function ptyOpen(
 	},
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
-	const terminal = await service.openForAgent({
-		user: ctx.user,
-		sessionId: ctx.actor.id,
-		chain: ctx.chain,
-		node: args.node,
-		...(args.argv === undefined ? {} : { argv: args.argv }),
-		...(args.privileged === undefined ? {} : { privileged: args.privileged }),
-		...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
-		idleTimeoutMs: args.idle_timeout * 1000,
-		...(ctx.signal ? { signal: ctx.signal } : {}),
-		authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
-	});
+	let terminal: Terminal;
+	try {
+		terminal = await service.openForAgent({
+			user: ctx.user,
+			sessionId: ctx.actor.id,
+			chain: ctx.chain,
+			node: args.node,
+			...(args.argv === undefined ? {} : { argv: args.argv }),
+			...(args.privileged === undefined ? {} : { privileged: args.privileged }),
+			...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
+			idleTimeoutMs: args.idle_timeout * 1000,
+			...(ctx.signal ? { signal: ctx.signal } : {}),
+			authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
+		});
+	} catch (err) {
+		if (err instanceof TerminalError && err.rejection !== undefined) {
+			const fallback =
+				err.code === "authorization_declined" ? AUTHORIZATION_DECLINED_MESSAGE : APPROVAL_REJECTED_MESSAGE;
+			throw new TerminalError(
+				err.code,
+				formatRejectionReason(err.rejection.reason, reviewerRoleOf(err.rejection.by?.type), fallback),
+			);
+		}
+		throw err;
+	}
 	return textResult(
 		[
 			{
@@ -431,7 +452,12 @@ async function requireIoDecision(
 		chain: [...ctx.chain],
 	};
 	const outcome = await authorizePty(ctx, terminal, request);
-	if (outcome !== "approve") throw new UserError("the user rejected writing to this terminal", "approval_rejected");
+	if (outcome.decision !== "approved") {
+		throw new UserError(
+			formatRejectionReason(outcome.reason, reviewerRoleOf(outcome.by?.type), APPROVAL_REJECTED_MESSAGE),
+			"approval_rejected",
+		);
+	}
 }
 
 /**
@@ -443,7 +469,7 @@ async function authorizePty(
 	ctx: PtyToolContext,
 	terminal: Terminal,
 	request: RuleApprovalRequest,
-): Promise<"approve" | "reject"> {
+): Promise<ApprovalOutcome> {
 	const service = requireService(ctx);
 	const reviewing = ctx.reviewPty !== undefined && (await ctx.willReview?.(request.chain)) === true;
 	const approval = await service.beginRuleApproval(terminal, request, reviewing ? "reviewing" : "awaiting_user");

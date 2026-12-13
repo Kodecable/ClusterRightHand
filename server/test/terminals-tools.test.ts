@@ -4,6 +4,7 @@
  * chunks and an OSC terminator's BEL that is not a bell, and pty_close restricted to the creator.
  */
 import { generateKeyPair } from "@crh/noise";
+import type { TrustEntry } from "@crh/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionUser } from "../src/auth/sessions.ts";
 import { Cluster } from "../src/cluster/cluster.ts";
@@ -11,6 +12,7 @@ import type { ServerIdentity } from "../src/cluster/identity.ts";
 import type { NodeRow } from "../src/cluster/nodes.ts";
 import type { Actor } from "../src/cluster/types.ts";
 import { createRootRuleSet, setRulePreset, setRules } from "../src/policy/store.ts";
+import { addSshSigningCredential } from "../src/privilege/signing-credentials.ts";
 import { DEFAULT_SYSTEM_SETTINGS, SettingsStore } from "../src/settings/settings.ts";
 import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
@@ -27,6 +29,8 @@ import {
 	ptyWatch,
 	ptyWrite,
 } from "../src/terminals/tools.ts";
+import { callTool } from "../src/tools/adapter.ts";
+import { TOOLS, type ToolContext } from "../src/tools/catalog.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import {
@@ -37,6 +41,7 @@ import {
 	TestAgentServer,
 	waitFor,
 } from "./helpers/agent.ts";
+import { createSshKey } from "./helpers/authenticator.ts";
 import { openTestDb, revokeNodeGrantAfterList } from "./helpers/db.ts";
 
 describe("terminal tools", () => {
@@ -551,6 +556,169 @@ describe("terminal tools", () => {
 		expect(new TextDecoder().decode(keysToBytes(["Enter", "ctrl-c", "Up"]))).toBe("\r\u0003\u001b[A");
 		expect(new TextDecoder().decode(keysToBytes(["Up", "Home", "End"], true))).toBe("\u001bOA\u001bOH\u001bOF");
 		expect(() => keysToBytes(["nope"])).toThrowError(/unknown key/);
+	});
+
+	it("returns formatted approval_rejected reasons through callTool for pty_open, pty_write and pty_resize", async () => {
+		const ptyOpenTool = TOOLS.find((t) => t.name === "pty_open");
+		const ptyWriteTool = TOOLS.find((t) => t.name === "pty_write");
+		const ptyResizeTool = TOOLS.find((t) => t.name === "pty_resize");
+		if (!ptyOpenTool || !ptyWriteTool || !ptyResizeTool) throw new Error("missing pty tools");
+		const toolCtx = ctx as unknown as ToolContext;
+
+		await setRulePreset(db, { type: "user", id: owner.id }, "ask");
+
+		// pty_open rejected WITH user reason -> TerminalError is caught by callTool and formatted.
+		const openPending = callTool(ptyOpenTool, { node: node.id, argv: ["/bin/sh"], idle_timeout: 60 }, toolCtx, {
+			via: "session",
+		});
+		const opening = await waitFor("opening terminal for rejection", async () => {
+			for (const entry of (await terminals.list(user)).terminals) {
+				if (entry.state === "opening") return terminals.get(entry.id);
+			}
+			return undefined;
+		});
+		await waitFor("open approval", async () => (await terminals.view(opening)).approval !== null);
+		await terminals.decideApproval(opening, user, { decision: "reject", reason: "不要开交互终端" });
+		const openResult = await openPending;
+		expect(openResult.isError).toBe(true);
+		expect(openResult.content.map((b) => b.text).join("\n")).toBe(
+			'[error approval_rejected: reviewer(user): "不要开交互终端"]',
+		);
+
+		// pty_open rejected WITHOUT reason -> plain fallback without reviewer() wrapper.
+		const openEmptyPending = callTool(ptyOpenTool, { node: node.id, argv: ["/bin/sh"], idle_timeout: 60 }, toolCtx, {
+			via: "session",
+		});
+		const openingEmpty = await waitFor("second opening terminal", async () => {
+			for (const entry of (await terminals.list(user)).terminals) {
+				if (entry.state === "opening") return terminals.get(entry.id);
+			}
+			return undefined;
+		});
+		await waitFor("second open approval", async () => (await terminals.view(openingEmpty)).approval !== null);
+		await terminals.decideApproval(openingEmpty, user, { decision: "reject" });
+		const openEmptyResult = await openEmptyPending;
+		expect(openEmptyResult.isError).toBe(true);
+		expect(openEmptyResult.content.map((b) => b.text).join("\n")).toBe("[error approval_rejected: approval rejected]");
+
+		// Allow pty.create so we can test pty_write and pty_resize under pty.io require-approval.
+		await setRules(db, { type: "user", id: owner.id }, [{ action: "allow", method: "pty.create" }]);
+		const terminal = await openFromTool(ctx, node);
+		await connectData(terminal.id);
+
+		const writePending = callTool(ptyWriteTool, { id: terminal.id, text: "reboot\n" }, toolCtx, { via: "session" });
+		await waitFor("write approval", async () => (await terminals.view(terminal)).approval !== null);
+		await terminals.decideApproval(terminal, user, { decision: "reject", reason: "禁止重启" });
+		const writeResult = await writePending;
+		expect(writeResult.isError).toBe(true);
+		expect(writeResult.content.map((b) => b.text).join("\n")).toBe(
+			'[error approval_rejected: reviewer(user): "禁止重启"]',
+		);
+
+		const resizePending = callTool(ptyResizeTool, { id: terminal.id, rows: 40, cols: 120 }, toolCtx, {
+			via: "session",
+		});
+		await waitFor("resize approval", async () => (await terminals.view(terminal)).approval !== null);
+		await terminals.decideApproval(terminal, user, { decision: "reject" });
+		const resizeResult = await resizePending;
+		expect(resizeResult.isError).toBe(true);
+		expect(resizeResult.content.map((b) => b.text).join("\n")).toBe("[error approval_rejected: approval rejected]");
+	});
+
+	it("returns formatted authorization_declined through callTool when privileged pty_open signature is rejected", async () => {
+		const ptyOpenTool = TOOLS.find((t) => t.name === "pty_open");
+		if (!ptyOpenTool) throw new Error("missing pty_open tool");
+		const toolCtx = ctx as unknown as ToolContext;
+
+		const privKey = generateKeyPair();
+		const privNode = await addNode(db, "node-priv", privKey.publicKey, owner.id);
+		const privCrha = await agents.connect(
+			privKey,
+			handshakeInit({ commands: [...PTY_REQUIRED_NAMES] }),
+			PTY_REQUIRED_NAMES,
+		);
+		await privCrha.peer.request("hello", { tasks: [], taskKinds: [], privilegedMode: "forward" });
+		await waitFor("privileged node link", () => cluster.isConnected(privNode.id));
+
+		const ownerKey = createSshKey();
+		await addSshSigningCredential(db, owner.id, { publicKey: ownerKey.line, name: "alice" });
+		const entry: TrustEntry = {
+			name: "alice",
+			source: "local",
+			role: "user",
+			key: { kind: "sshsig", publicKey: ownerKey.line, fingerprint: ownerKey.fingerprint },
+			kinds: ["execute"],
+			requireSpec: false,
+			requireTask: false,
+			requireUv: false,
+			maxTtlMs: 24 * 60 * 60 * 1000,
+			allow: [],
+			deny: [],
+			envAllow: [],
+		};
+		privCrha.trust({
+			kind: "ok",
+			summary: {
+				nodeId: privNode.id,
+				aliases: [],
+				clockSkewMs: 0,
+				identities: {
+					unprivileged: { uid: 998, gid: 998, user: "crha" },
+					privileged: { uid: 0, gid: 0, user: "root" },
+				},
+				trust: [entry],
+				localWindow: { kind: "closed" },
+			},
+		});
+		await waitFor("trust stored", async () => {
+			const row = await db.selectFrom("nodes").select("trust_report").where("id", "=", privNode.id).executeTakeFirst();
+			return row?.trust_report !== null && row?.trust_report !== undefined;
+		});
+
+		// Decline WITH reason.
+		const pending = callTool(
+			ptyOpenTool,
+			{ node: privNode.id, argv: ["/bin/sh"], privileged: true, idle_timeout: 60 },
+			toolCtx,
+			{ via: "session" },
+		);
+		const waiting = await waitFor("privileged signature wait", () => terminals.pendingAuthorizations()[0]);
+		terminals.rejectAuthorization(waiting, "请先走变更单");
+		const res = await pending;
+		expect(res.isError).toBe(true);
+		expect(res.content.map((b) => b.text).join("\n")).toBe(
+			'[error authorization_declined: reviewer(user): "请先走变更单"]',
+		);
+
+		// Decline WITHOUT reason.
+		const pendingEmpty = callTool(
+			ptyOpenTool,
+			{ node: privNode.id, argv: ["/bin/sh"], privileged: true, idle_timeout: 60 },
+			toolCtx,
+			{ via: "session" },
+		);
+		const waitingEmpty = await waitFor("second privileged signature wait", () => terminals.pendingAuthorizations()[0]);
+		terminals.rejectAuthorization(waitingEmpty, "");
+		const resEmpty = await pendingEmpty;
+		expect(resEmpty.isError).toBe(true);
+		expect(resEmpty.content.map((b) => b.text).join("\n")).toBe(
+			"[error authorization_declined: the owner rejected the authorization]",
+		);
+
+		// Decline WITH a user reason that happens to match the default fallback string: still quoted as user input.
+		const pendingLiteral = callTool(
+			ptyOpenTool,
+			{ node: privNode.id, argv: ["/bin/sh"], privileged: true, idle_timeout: 60 },
+			toolCtx,
+			{ via: "session" },
+		);
+		const waitingLiteral = await waitFor("third privileged signature wait", () => terminals.pendingAuthorizations()[0]);
+		terminals.rejectAuthorization(waitingLiteral, "the owner rejected the authorization");
+		const resLiteral = await pendingLiteral;
+		expect(resLiteral.isError).toBe(true);
+		expect(resLiteral.content.map((b) => b.text).join("\n")).toBe(
+			'[error authorization_declined: reviewer(user): "the owner rejected the authorization"]',
+		);
 	});
 
 	/** Sends text in data frames the noise cipher accepts (one message is at most 64 KiB). */

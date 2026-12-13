@@ -9,6 +9,7 @@
 import type { AuthorizationOption, PtyApproval, PtyViewer } from "@crh/api";
 import type { DataFrame } from "@crh/protocol";
 import type { WebSocket } from "ws";
+import { UserError } from "../util/errors.ts";
 import type { ScreenCursor, ScreenSnapshot, TerminalScreen } from "./emulator.ts";
 
 /** The terminal's state: `opening` while its approval or authorization is pending. */
@@ -68,6 +69,7 @@ export interface TerminalApproval extends PtyApproval {
 
 export interface ApprovalOutcome {
 	decision: "approved" | "rejected";
+	by?: TerminalApprovalDecision["by"];
 	reason?: string;
 }
 
@@ -197,14 +199,21 @@ export interface TerminalAccess {
 	manage: boolean;
 }
 
-/** A refusal the terminal subsystem returns; the tool and API layers turn it into their own errors. */
-export class TerminalError extends Error {
-	readonly code: string;
+/** Structured rejection metadata on a TerminalError so tools format it without re-capturing outcomes or sentinel strings. */
+export interface TerminalRejection {
+	by?: TerminalApprovalDecision["by"];
+	reason?: string;
+}
 
-	constructor(code: string, message: string) {
-		super(message);
+/** A refusal the terminal subsystem returns; a UserError so tools render its code and the API maps its status. */
+export class TerminalError extends UserError {
+	declare readonly code: string;
+	readonly rejection?: TerminalRejection;
+
+	constructor(code: string, message: string, rejection?: TerminalRejection) {
+		super(message, code);
 		this.name = "TerminalError";
-		this.code = code;
+		if (rejection !== undefined) this.rejection = rejection;
 	}
 }
 

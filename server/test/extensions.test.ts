@@ -1058,7 +1058,9 @@ describe("MCP extensions", () => {
 		);
 		const result = await pending;
 		expect(result.isError).toBe(true);
-		expect(result.content.map((block) => block.text).join("\n")).toContain("too risky");
+		expect(result.content.map((block) => block.text).join("\n")).toBe(
+			'[error approval_rejected: reviewer(user): "too risky"]',
+		);
 		expect(result.details?.approval_url).toBeUndefined();
 		// The row is terminal and keeps no arguments; the reason lives in the approval decision.
 		const finished = await getExternalCall(db, waiting.id);

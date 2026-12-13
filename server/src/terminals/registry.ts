@@ -34,6 +34,7 @@ import type { Db } from "../storage/db.ts";
 import { defaultOrgId } from "../storage/org.ts";
 import { newId } from "../util/id.ts";
 import { tailUtf8 } from "../util/text.ts";
+import { APPROVAL_REJECTED_MESSAGE, AUTHORIZATION_DECLINED_MESSAGE } from "../util/tool-result.ts";
 import {
 	alwaysAllowCandidates,
 	approvalOperation,
@@ -143,7 +144,7 @@ export interface AgentOpenInput {
 	 * The one gate of a rule request (doc/design/pty.md "Rules"): the tool layer creates the wait, runs Auto
 	 * Review on it and waits for the decision. Absent when the caller has no review to run.
 	 */
-	authorize?: (terminal: Terminal, request: RuleApprovalRequest) => Promise<"approve" | "reject">;
+	authorize?: (terminal: Terminal, request: RuleApprovalRequest) => Promise<ApprovalOutcome>;
 }
 
 /** What one `pty_watch` reports: why it ended, and the reading a `pty_read` would have returned. */
@@ -502,8 +503,15 @@ export class TerminalService implements TerminalSink {
 					attempt: terminal.authorization?.attempt ?? (terminal.privileged ? 1 : 0),
 				};
 				const outcome = await this.#ruleOutcome(terminal, request, input.authorize, input.signal);
-				if (outcome !== "approve") {
-					throw terminal.openError ?? new TerminalError("approval_rejected", "the user rejected opening the terminal");
+				if (outcome.decision !== "approved") {
+					const reason = outcome.reason?.trim() || undefined;
+					throw (
+						terminal.openError ??
+						new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
+							...(outcome.by ? { by: outcome.by } : {}),
+							...(reason ? { reason } : {}),
+						})
+					);
 				}
 			}
 			if (terminal.authorization !== null) {
@@ -1312,19 +1320,14 @@ export class TerminalService implements TerminalSink {
 	}
 
 	/** The decision of a wait, ended by the user, Auto Review or the session stopping. */
-	async waitForDecision(
-		terminal: Terminal,
-		approval: PendingApproval,
-		signal?: AbortSignal,
-	): Promise<"approve" | "reject"> {
+	async waitForDecision(terminal: Terminal, approval: PendingApproval, signal?: AbortSignal): Promise<ApprovalOutcome> {
 		const onAbort = () => {
 			this.#finishApproval(terminal, { decision: "rejected", reason: "the session stopped" });
 		};
 		if (signal?.aborted) onAbort();
 		else signal?.addEventListener("abort", onAbort, { once: true });
 		try {
-			const outcome = await approval.decided;
-			return outcome.decision === "approved" ? "approve" : "reject";
+			return await approval.decided;
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 		}
@@ -1516,8 +1519,14 @@ export class TerminalService implements TerminalSink {
 		if (!awaitingSignature(terminal)) {
 			throw new TerminalError("not_waiting", "the terminal is not waiting for an authorization");
 		}
-		const message = reason?.trim() ? reason.trim().slice(0, 1000) : "the owner declined to sign";
-		this.#failOpen(terminal, new TerminalError("authorization_declined", message));
+		const trimmed = reason?.trim().slice(0, 1000) || undefined;
+		this.#failOpen(
+			terminal,
+			new TerminalError("authorization_declined", trimmed ?? AUTHORIZATION_DECLINED_MESSAGE, {
+				by: { type: "user", id: terminal.userId },
+				...(trimmed ? { reason: trimmed } : {}),
+			}),
+		);
 	}
 
 	#finishApproval(
@@ -1531,13 +1540,14 @@ export class TerminalService implements TerminalSink {
 		const approval = terminal.approval;
 		if (!approval) return;
 		terminal.approval = null;
+		const by = outcome.by ?? { type: "system", id: "system" };
 		terminal.approvalDecision = {
 			decision: outcome.decision,
-			by: outcome.by ?? { type: "system", id: "system" },
+			by,
 			...(outcome.reason ? { reason: outcome.reason } : {}),
 			at: new Date().toISOString(),
 		};
-		approval.resolve({ decision: outcome.decision, ...(outcome.reason ? { reason: outcome.reason } : {}) });
+		approval.resolve({ decision: outcome.decision, by, ...(outcome.reason ? { reason: outcome.reason } : {}) });
 		this.#onApprovalChanged(approval.sessionId);
 	}
 
@@ -1547,7 +1557,7 @@ export class TerminalService implements TerminalSink {
 		request: RuleApprovalRequest,
 		authorize: AgentOpenInput["authorize"],
 		signal?: AbortSignal,
-	): Promise<"approve" | "reject"> {
+	): Promise<ApprovalOutcome> {
 		if (authorize) return authorize(terminal, request);
 		const approval = await this.beginRuleApproval(terminal, request, "awaiting_user");
 		return this.waitForDecision(terminal, approval, signal);

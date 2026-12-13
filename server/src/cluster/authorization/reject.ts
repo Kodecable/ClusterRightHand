@@ -3,6 +3,7 @@
  * sign, so the waiting task ends as `rejected` with `authorization_declined`, like any other
  * authorization that did not go through.
  */
+import { AUTHORIZATION_DECLINED_MESSAGE } from "../../util/tool-result.ts";
 import { parseTaskAuthorization } from "../authorization.ts";
 import type { ClusterCore } from "../core.ts";
 import type { Actor } from "../types.ts";
@@ -14,13 +15,10 @@ import { finishAuthorization } from "./common.ts";
  */
 export const AUTHORIZATION_DECLINED = "authorization_declined";
 
-/** What a task says when its owner rejected the wait without giving a reason. */
-export const AUTHORIZATION_REJECTED_MESSAGE = "the owner rejected the authorization";
-
 /** The reason stored on the task: the owner's trimmed reason, or the default when it is empty. */
 export function rejectionMessage(reason: string): string {
 	const trimmed = reason.trim();
-	return trimmed === "" ? AUTHORIZATION_REJECTED_MESSAGE : trimmed;
+	return trimmed === "" ? AUTHORIZATION_DECLINED_MESSAGE : trimmed;
 }
 
 /**

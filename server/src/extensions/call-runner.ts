@@ -18,7 +18,14 @@ import type { ImageCache } from "../library/image-cache.ts";
 import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
 import { UserError } from "../util/errors.ts";
-import { errorResult, type ToolResult, textResult } from "../util/tool-result.ts";
+import {
+	APPROVAL_REJECTED_MESSAGE,
+	errorResult,
+	formatRejectionReason,
+	reviewerRoleOf,
+	type ToolResult,
+	textResult,
+} from "../util/tool-result.ts";
 import {
 	cancelWaitingExternalCall,
 	type ExternalCallRow,
@@ -143,13 +150,15 @@ export function settledCallResult(row: ExternalCallRow): ToolResult {
 	const label = callLabel(row);
 	const details = callDetails(row);
 	switch (row.state) {
-		case "rejected":
+		case "rejected": {
+			const decision = externalCallApproval(row)?.decision;
 			return errorResult(
 				"text",
-				"rejected",
-				externalCallApproval(row)?.decision?.reason ?? "rejected by the user",
+				"approval_rejected",
+				formatRejectionReason(decision?.reason, reviewerRoleOf(decision?.by?.type), APPROVAL_REJECTED_MESSAGE),
 				details,
 			);
+		}
 		case "cancelled":
 			return errorResult("text", "cancelled", "the call was cancelled before it ran", details);
 		case "unknown":
