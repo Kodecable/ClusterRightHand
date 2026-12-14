@@ -3,7 +3,7 @@ import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /**
- * The remove action of a detail-page list row (doc/design/webui.md "List navigation, links and refresh"):
+ * The remove action of a detail-page list row:
  * an outline xs button with the X icon and the visible "Remove" label. `label`
  * names what is removed for screen readers, since every row says "Remove".
  */

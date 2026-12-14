@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 
 /**
  * One saveable block of the System settings page: a titled section, its fields and
- * one Save button that patches only this section's values (doc/design/webui.md
- * "System settings page"). Save is disabled while nothing changed.
+ * one Save button that patches only this section's values.
+ * Save is disabled while nothing changed.
  */
 export function SettingsSection({
 	title,

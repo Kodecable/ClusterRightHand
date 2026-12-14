@@ -1,6 +1,5 @@
 /**
- * What a task or a waiting approval does (`./schemas/task-action.ts`, doc/design/webui.md "Shared
- * components"). The server builds it from the stored task spec; every display surface renders this model.
+ * What a task or a waiting approval does (`./schemas/task-action.ts`, doc/design/execution.md "Task outcome"). The server builds it from the stored task spec; every display surface renders this model.
  */
 
 import type { z } from "zod";

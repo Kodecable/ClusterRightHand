@@ -76,7 +76,7 @@ func (r *localRun) inputComplete(*task) bool { return r.queue == nil || r.queue.
 
 // pushInput applies one chunk of a data-connection push, waiting for the executor to read instead of
 // buffering the file: a slow disk must not make the node hold a whole upload (doc/design/library.md
-// "Data connections").
+// "File plane").
 func (r *localRun) pushInput(a *Agent, ctx context.Context, t *task, in *protocol.TaskInput) (any, error) {
 	a.mu.Lock()
 	res := a.acceptInput(t, in)

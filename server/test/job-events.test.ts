@@ -23,7 +23,7 @@ import { openTestDb } from "./helpers/db.ts";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
- * `job.changed` on a session's event stream (doc/design/jobs.md "API"): the stream starts with the snapshot,
+ * `job.changed` on a session's event stream (doc/design/jobs.md "WebUI and API"): the stream starts with the snapshot,
  * then a job of that session that is created or settles arrives as one `job.changed` event carrying `JobView`.
  * The runtime is faked: only the stream's contract with it matters here, not an agent run.
  */

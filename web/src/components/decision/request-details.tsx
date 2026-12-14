@@ -106,7 +106,7 @@ function evaluationKey(entry: RequestEvaluation): string {
 }
 
 /**
- * The shared request details below a page's decision card (doc/design/webui.md "Shared components"): Auto
+ * The shared request details below a page's decision card (doc/design/webui.md "Cross-page UI invariants"): Auto
  * Review's full verdict, the folded rule chain evaluation (one table per task-group node), and the request
  * content as JSON. Every kind renders the same structure; only the content differs.
  */

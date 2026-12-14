@@ -9,7 +9,7 @@ import { UserError } from "../util/errors.ts";
 import { parseStoredModelRef } from "../util/model-ref.ts";
 
 /**
- * One row per user of the user's own settings (doc/design/data-model.md "User settings"): the UI and
+ * One row per user of the user's own settings (doc/design/data-model.md "Users, settings, and secrets"): the UI and
  * chat-bot language, the defaults for new sessions and the chat notification settings. A missing row is
  * the defaults, so a user has no settings until they change one.
  */

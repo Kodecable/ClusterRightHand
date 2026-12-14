@@ -2,8 +2,7 @@
  * The one mapping from server status values to the five UI tones.
  *
  * StatusText and StatusDot render a tone; every page asks this module instead
- * of inventing its own colours, so a status means the same thing everywhere
- * (doc/design/webui.md "Shared components").
+ * of inventing its own colours, so a status means the same thing everywhere.
  */
 export type StatusTone = "ok" | "warn" | "danger" | "info" | "muted";
 

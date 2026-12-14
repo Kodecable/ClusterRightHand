@@ -378,7 +378,7 @@ func TestTransferIdleTimeoutFailsTask(t *testing.T) {
 // fakeServer starts the fake crhs with the exit collector and the task.start script.
 // TestTransferDialFailureReportsExit covers a transfer whose data connection never opens: the task
 // ends locally with io_error and crhs must still be told, or it would wait for a task.exit that never
-// comes (doc/design/library.md "Data connections").
+// comes (doc/design/library.md "File plane").
 func TestTransferDialFailureReportsExit(t *testing.T) {
 	exitCh := make(chan protocol.TaskExit, 1)
 	srv, serverKey := fakeServer(t, exitCh, func(ctx context.Context, p *protocol.Peer) {

@@ -15,8 +15,8 @@ import { SettingsSection } from "./section-form";
 const MAX_LIMIT = 2_147_483_647;
 
 /**
- * The default limits new libraries copy (doc/design/webui.md "System settings page" and
- * doc/design/library.md "Limits"). Changing them does not touch an existing library.
+ * The default limits new libraries copy (doc/guide/reference/crhs-config.md "System settings" and
+ * doc/design/library.md "Metadata and objects"). Changing them does not touch an existing library.
  */
 export function LibraryDefaultsSection({ settings, defaults }: { settings: SystemSettings; defaults: SystemSettings }) {
 	const { t, i18n } = useLingui();

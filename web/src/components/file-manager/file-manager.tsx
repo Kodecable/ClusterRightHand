@@ -24,7 +24,7 @@ export interface FileManagerProps {
 }
 
 /**
- * The one file browser (doc/design/webui.md "Shared components"): the toolbar, directories before files in a
+ * The one file browser: the toolbar, directories before files in a
  * DataTable, the actions its source provides, and the upload queue behind a progress dialog. The
  * toolbar and the list are shared components, so node file management reuses them with a node
  * FileSource; the library page adds only its usage indicator.

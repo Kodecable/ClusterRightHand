@@ -367,7 +367,7 @@ export async function settleInput(
 		.where("last_submission_id", "=", submissionId)
 		.execute();
 	if (row.state === "running") await recordTreeReply(host.db, sessionId, "running", "idle");
-	// A subagent's job follows its stored run state (doc/design/jobs.md "States"); a quiet waiter re-reads it.
+	// A subagent's job follows its stored run state (doc/design/jobs.md "Job model"); a quiet waiter re-reads it.
 	host.jobs?.sessionChanged(sessionId);
 	host.noticeActivity.notify(sessionId);
 	host.sessionList.publishSession(sessionId);
@@ -414,7 +414,7 @@ export async function endSessionWork(
 	host.options?.terminals?.rejectApprovals(sessions, reason);
 	// Stopping a session stops its work: its in-flight extension calls get an MCP cancellation (and a call
 	// still waiting for approval is cancelled, since it never reached the server). A run that ends normally
-	// leaves its background calls running, like its tasks (doc/design/jobs.md "Lifecycle").
+	// leaves its background calls running, like its tasks (doc/design/jobs.md "Lifecycle and retention").
 	if (includeRunning) await host.callRunner.abortSessions(sessions, reason);
 	const waiting = ["awaiting_approval", "awaiting_authorization"] as const;
 	const live = ["dispatched", "running"] as const;

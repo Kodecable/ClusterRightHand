@@ -213,18 +213,18 @@ export type SessionEvent =
 	| { type: "compaction_start"; taskId: number; reason: CompactionReason; blocking: boolean }
 	| { type: "compaction_end"; taskId: number; reason: CompactionReason; error?: string }
 	/**
-	 * A job of this session changed projection (doc/design/jobs.md "API"). The session page's background bar
+	 * A job of this session changed projection (doc/design/jobs.md "WebUI and API"). The session page's background bar
 	 * follows it; the transcript reducer ignores it. Jobs started by a subagent belong to the child's stream.
 	 */
 	| { type: "job.changed"; job: JobView }
 	/**
-	 * The session's todo list was replaced by `todo_write` (doc/design/todo.md "API"); `todos` null means the
+	 * The session's todo list was replaced by `todo_write` (doc/design/todo.md "Storage and API"); `todos` null means the
 	 * list was cleared. The session page's background bar replaces its copy.
 	 */
 	| { type: "goal.changed"; goal: SessionGoal | null }
 	| { type: "todo.changed"; todos: TodoItem[] | null };
 
-/** One user message in `GET /api/sessions/:id/outline` (doc/design/webui.md "Turn rail"). */
+/** One user message in `GET /api/sessions/:id/outline` (doc/design/webui.md "Message view"). */
 export interface SessionOutlineTurn {
 	entryId: number;
 	/** The typed text's first 50 code points, whitespace collapsed. */

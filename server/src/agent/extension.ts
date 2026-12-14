@@ -955,7 +955,7 @@ export function clusterExtension(
 				description: tool.description,
 				parameters: Type.Unsafe<Record<string, unknown>>(modelParameters(tool.input)),
 				// Every call is idempotent: tasks get ids derived from the durable task id, so a rerun after a restart
-				// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "exec tool semantics").
+				// reattaches to the Cluster task its first run started (doc/design/agent-runtime.md "Tool categories and shared components").
 				replay: "safe",
 				// The one hard bound on a result (util/output-limits.ts): every tool is cut here, whatever it builds.
 				// A tool that pages its own output keeps a smaller page, and pty output has its own byte caps.
@@ -1075,7 +1075,7 @@ export function clusterExtension(
 				const denied = await quotaDenied(options, runtimeRef, ctx.actor.id, context);
 				if (denied) return denied;
 				// The limit check and the child's creation run under the session's job lock: two parallel subagent
-				// calls cannot both pass a count with one slot left (doc/design/jobs.md "Limit").
+				// calls cannot both pass a count with one slot left (doc/design/jobs.md "Lifecycle and retention").
 				const started = await withJobLimit(ctx, "subagent", String(api.taskId), async () => {
 					const rules = args.rules
 						? await parseRuleSetForWrite(options.db, ctx.orgId, args.rules, false)
@@ -1090,7 +1090,7 @@ export function clusterExtension(
 					});
 					await runtime.startSubagent(child.id, args.task, `subagent:${String(api.taskId)}`);
 					// The child session is the record behind the job; both derive from the same durable call key, so
-					// a replayed tool call finds both (doc/design/jobs.md "Ids"). The job is made once the run it
+					// a replayed tool call finds both (doc/design/jobs.md "Job model"). The job is made once the run it
 					// follows started, so it is not projected as a child with no input at all, and before the lock is
 					// released, so the slot is counted.
 					const job = ctx.jobs
@@ -1126,7 +1126,7 @@ export function clusterExtension(
 				}
 				// The foreground wait is on the job, not only on the child's run: a child that ended while it still
 				// owns background jobs is not finished, and its answer comes after the notice-woken turn
-				// (doc/design/jobs.md "States" and "Completion notices"). The wait collects a settled job.
+				// (doc/design/jobs.md "Job model" and "Completion notices"). The wait collects a settled job.
 				if (job && ctx.jobs) {
 					const waited = await ctx.jobs.waitJob(job, null, {
 						attention: true,

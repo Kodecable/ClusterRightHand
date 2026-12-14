@@ -19,7 +19,7 @@ import { MONO_CELL } from "@/lib/utils";
 import { useAddDiscoveredModels, useDiscoverProviderModels } from "./api";
 
 /**
- * The "List provider models" dialog of a custom provider (doc/design/agent-runtime.md "Custom providers"):
+ * The "List provider models" dialog of a custom provider (doc/design/agent-runtime.md "Model discovery"):
  * only the ids the upstream lists that the provider does not configure yet, with a search and checkboxes.
  * The server makes the upstream request with the stored key, so nothing secret reaches the browser. A save
  * adds the selected models through the provider API and hands the saved models back to the provider form.

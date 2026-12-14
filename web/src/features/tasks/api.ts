@@ -139,7 +139,7 @@ export function useCreateTask(nodeId: string) {
 }
 
 export interface CreateTaskGroupInput extends TaskRequest {
-	/** Node or node-group names, or `_all` alone; the server resolves them (doc/design/agent-runtime.md "Batch execution"). */
+	/** Node or node-group names, or `_all` alone; the server resolves them (doc/design/execution.md "Task groups"). */
 	targets: string[];
 	parallel?: number;
 	failFast?: boolean;
@@ -147,7 +147,7 @@ export interface CreateTaskGroupInput extends TaskRequest {
 	outputMode?: BatchOutputMode;
 }
 
-/** A multi-target run: one POST, then `GET /task-groups/:id/wait` (doc/design/webui.md "Task and task group pages"). */
+/** A multi-target run: one POST, then `GET /task-groups/:id/wait` (doc/design/execution.md "Task groups"). */
 export function useCreateTaskGroup() {
 	const queryClient = useQueryClient();
 	return useMutation({

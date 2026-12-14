@@ -1,5 +1,5 @@
 /**
- * Runtime schemas for one user's own settings (`../user-settings.ts`, doc/design/data-model.md "User settings").
+ * Runtime schemas for one user's own settings (`../user-settings.ts`, doc/design/data-model.md "Users, settings, and secrets").
  * The language is also the chat bot's language; the session defaults apply to sessions the WebUI starts.
  */
 import { z } from "zod";

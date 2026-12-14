@@ -93,7 +93,7 @@ function SessionToolsSlot() {
 	);
 }
 
-/** One reading column for the session page and the draft page alike (doc/design/webui.md "Session page"). */
+/** One reading column for the session page and the draft page alike. */
 function SessionPane({ openSession }: { openSession: boolean }) {
 	return (
 		<div

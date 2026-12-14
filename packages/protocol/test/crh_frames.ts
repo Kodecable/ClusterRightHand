@@ -773,7 +773,7 @@ export function buildFixture(): CrhFramesFixture {
 			},
 		},
 	);
-	// Terminals (doc/design/pty.md "Protocol additions"). The names are optional, so crhs sends them
+	// Terminals (doc/design/protocol.md "Version negotiation"). The names are optional, so crhs sends them
 	// only to a node whose hello offered them. pty.list carries only what reconciliation needs: which
 	// terminals exist and which have exited.
 	const PTY_RUNNING: PtyStatus = { ptyId: "pty-1", exited: false, exitCode: 0 };

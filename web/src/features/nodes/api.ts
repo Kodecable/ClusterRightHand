@@ -73,7 +73,7 @@ export function useNodes() {
 }
 
 /**
- * Display names by node id, the one fallback every page uses (doc/design/webui.md "Shared components"):
+ * Display names by node id, the one fallback every page uses:
  * the node's current name, else its id, so an unknown id stays visible.
  */
 export function useNodeNames(): Map<string, string> {

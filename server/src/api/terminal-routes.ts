@@ -1,5 +1,5 @@
 /**
- * The terminal API (doc/design/pty.md "API"): the list, open, get, resize, association and close
+ * The terminal API (doc/design/pty.md "crhs"): the list, open, get, resize, association and close
  * routes, plus the page's two decision endpoints (a rule approval and a signature rejection).
  *
  * Access is the terminal's own rule: its user and administrators see and control it, a session share

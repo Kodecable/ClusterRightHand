@@ -177,7 +177,7 @@ export const PREWARM_LANGS: LangKey[] = ["bash", "shellsession", "json", "yaml",
 let prewarmStarted = false;
 
 /**
- * Load the common grammars in idle time (doc/design/webui.md "Code highlighting").
+ * Load the common grammars in idle time.
  * Other languages load on first use and render as plain text until then.
  */
 export function scheduleLanguagePrewarm(): void {

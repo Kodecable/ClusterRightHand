@@ -1,5 +1,5 @@
 /**
- * The one vocabulary the background bar, the tool rows and the notice lines share (doc/design/jobs.md "WebUI"):
+ * The one vocabulary the background bar, the tool rows and the notice lines share (doc/design/jobs.md "WebUI and API"):
  * a job's kind icon, its state and wait in words, and the page its resource has. Everything that shows a job
  * reads these helpers, so the same job reads the same everywhere.
  */
@@ -22,7 +22,7 @@ export function jobResourceLink(resource: JobResource): { to: string; params: Re
 	}
 }
 
-/** A job's state, naming the wait while it waits (doc/design/jobs.md "States"). */
+/** A job's state, naming the wait while it waits (doc/design/jobs.md "Job model"). */
 export function jobStateText(i18n: I18n, job: Pick<JobView, "state" | "wait">): string {
 	if (job.state === "settled") return i18n._(msg`Finished`);
 	if (job.state === "running") return i18n._(msg`Running`);

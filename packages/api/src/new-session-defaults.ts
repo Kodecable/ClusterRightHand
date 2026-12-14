@@ -17,7 +17,7 @@ export function defaultThinkingLevel(levels: readonly ThinkingLevel[]): Thinking
 }
 
 /**
- * A new session's defaults (doc/design/webui.md "New session"): the user's default model, then the
+ * A new session's defaults (doc/design/webui.md "Message rendering"): the user's default model, then the
  * session model preset, then the first offered model. A default a provider no longer offers falls
  * through. A missing or unsupported level falls back to the chosen model's default level.
  *

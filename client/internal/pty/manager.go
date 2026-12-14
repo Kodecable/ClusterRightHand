@@ -120,7 +120,7 @@ func ValidateOpen(id string, rows, cols uint64) error {
 
 // Open starts a terminal. An empty Argv runs the identity's login shell with "-l": the account's
 // passwd shell when it is a valid login shell, otherwise bash, otherwise sh
-// (doc/design/pty.md "The terminal environment"). It starts in the environment and home directory
+// (doc/design/pty.md "Environment"). It starts in the environment and home directory
 // ordinary exec tasks of that identity get. The returned errors are *protocol.RemoteError values
 // with the codes pty.open answers with.
 func (m *Manager) Open(req OpenRequest) (*Terminal, error) {
@@ -690,7 +690,7 @@ func terminalShell(env *execenv.Environment) string {
 
 // terminalEnv is the environment a terminal starts with: the identity variables of an exec task,
 // the identity's login shell as SHELL even for explicit argv, the system locale without LC_ALL, and
-// COLORTERM (doc/design/pty.md "The terminal environment"). crosspty adds TERM=xterm-256color when
+// COLORTERM (doc/design/pty.md "Environment"). crosspty adds TERM=xterm-256color when
 // the environment does not carry it; LINES and COLUMNS are never set.
 func terminalEnv(env *execenv.Environment) []string {
 	locale := make([]string, 0, len(env.TerminalLocale)+1)

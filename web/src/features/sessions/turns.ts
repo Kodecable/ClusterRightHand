@@ -78,7 +78,7 @@ export function buildTranscriptTurns(items: readonly TranscriptItem[], sessionAc
 	const groups: { user: UserItem | undefined; body: TranscriptItem[] }[] = [];
 	for (const item of items) {
 		// A notice starts the turn it woke, so it neither lands after the previous turn's final answer nor
-		// unfolds that turn. It is not a user message: the group has no user row (doc/design/jobs.md "Display").
+		// unfolds that turn. It is not a user message: the group has no user row (doc/design/webui.md "Message rendering").
 		if ((item.kind === "user" || item.kind === "notice") && !item.continuesTurn) {
 			groups.push({ user: item.kind === "user" ? item : undefined, body: item.kind === "notice" ? [item] : [] });
 			continue;

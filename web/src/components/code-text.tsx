@@ -21,8 +21,7 @@ export interface CodeTextProps {
 
 /**
  * Long monospace output: the shared code frame with a scrollable `<pre>` that collapses after
- * `maxLines`, a copy action in the header, and a footer with Show all / Show less
- * (doc/design/webui.md "Shared components").
+ * `maxLines`, a copy action in the header, and a footer with Show all / Show less.
  */
 export function CodeText({ text, maxLines = 24, className, preClassName, copy = true, label }: CodeTextProps) {
 	const { t } = useLingui();

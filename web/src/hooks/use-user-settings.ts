@@ -5,7 +5,7 @@ import { http } from "@/lib/api/client";
 import { useLocale } from "@/lib/i18n";
 
 /**
- * The signed-in user's own settings (doc/design/webui.md "Settings dialog"). They are shared by the shell's
+ * The signed-in user's own settings (doc/design/data-model.md "Users, settings, and secrets"). They are shared by the shell's
  * language sync, the settings dialog, the chat account section and the new-session defaults, so they live in
  * the shared hooks layer rather than in one feature.
  */

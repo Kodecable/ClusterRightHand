@@ -152,7 +152,7 @@ export const ModelProviderResponseSchema = z.object({ provider: ModelProviderVie
 
 /**
  * The model ids a custom provider lists that are not configured on it yet
- * (doc/design/agent-runtime.md "Custom providers").
+ * (doc/design/agent-runtime.md "Model discovery").
  */
 export const ModelDiscoveryResponseSchema = z
 	.object({

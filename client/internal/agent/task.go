@@ -130,7 +130,7 @@ type task struct {
 	suppressOutput bool
 	// transferDone says the task's data connection finished, so task.exit may be sent. A
 	// file.push/file.pull task waits for it, because crhs must have the bytes before the exit
-	// that commits them (doc/design/library.md "Data connections").
+	// that commits them (doc/design/library.md "File plane").
 	transferDone bool
 	// transferSend sends one chunk of a file.pull task's content on the data connection; it is
 	// set before the task starts. closeTransfer closes the data connection.
@@ -316,7 +316,7 @@ func (a *Agent) start(ctx context.Context, ts *protocol.TaskStart) (any, error) 
 		return nil, &protocol.RemoteError{Code: protocol.CodeAlreadyAccepted, Message: "task " + ts.TaskID + " was already accepted"}
 	}
 	// One transfer per node: a second one is refused with busy before it is accepted. crhs
-	// schedules transfers, so this is a backstop (doc/design/library.md "Data connections").
+	// schedules transfers, so this is a backstop (doc/design/library.md "File plane").
 	claimed := isTransferKind(ts.Spec.Kind)
 	if claimed && !a.claimTransfer() {
 		return nil, &protocol.RemoteError{Code: protocol.CodeBusy, Message: "this node is already running a transfer"}

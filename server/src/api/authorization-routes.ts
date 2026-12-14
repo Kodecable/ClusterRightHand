@@ -230,7 +230,7 @@ export function authorizationRoutes(db: Db, options: AuthorizationRoutesOptions 
 	});
 
 	/**
-	 * Stored authorizations (doc/design/webui.md "Authorizations"): administrators page through the whole
+	 * Stored authorizations (doc/design/privilege.md "Trust cache"): administrators page through the whole
 	 * organization's, other users through the ones they issued. Keyset paginated
 	 * (doc/design/webui.md "API conventions").
 	 */

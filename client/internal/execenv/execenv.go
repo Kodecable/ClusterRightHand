@@ -4,7 +4,7 @@
 // `crha privileged run`, the native helper) and used for every task and terminal.
 //
 // For terminals it also resolves the identity's login shell and the system default locale, which
-// exec tasks do not use (doc/design/pty.md "The terminal environment").
+// exec tasks do not use (doc/design/pty.md "Environment").
 // See doc/design/execution.md "The exec environment".
 package execenv
 
@@ -28,11 +28,11 @@ const DefaultShellsFile = "/etc/shells"
 
 // DefaultPasswdFile is the passwd database consulted for a terminal's login shell. os/user cannot
 // provide the shell (the pure-Go implementation that a cgo-less crha uses reads passwd only for the
-// other fields), so the file is parsed directly (doc/design/pty.md "The terminal environment").
+// other fields), so the file is parsed directly (doc/design/pty.md "Environment").
 const DefaultPasswdFile = "/etc/passwd"
 
 // The system default locale files, in the order pam_env reads them. The first one that yields a
-// LANG supplies a terminal's initial locale (doc/design/pty.md "The terminal environment").
+// LANG supplies a terminal's initial locale (doc/design/pty.md "Environment").
 const (
 	DefaultLocaleConf = "/etc/locale.conf"
 	DefaultLocaleFile = "/etc/default/locale"
@@ -78,11 +78,11 @@ type Environment struct {
 	// LoginShell is the shell a terminal of this identity runs when argv is empty, and the value
 	// of SHELL in every terminal: the identity's login shell when it is a valid login shell,
 	// otherwise Bash, otherwise Shell. Exec tasks keep using Shell
-	// (doc/design/pty.md "The terminal environment").
+	// (doc/design/pty.md "Environment").
 	LoginShell string
 	// TerminalLocale is the initial locale of a terminal: LANG and the LC_*/LANGUAGE lines of the
 	// system default locale file, or LANG=C.UTF-8. It never contains LC_ALL, which would override
-	// a locale the login shell's profile sets (doc/design/pty.md "The terminal environment").
+	// a locale the login shell's profile sets (doc/design/pty.md "Environment").
 	TerminalLocale []string
 }
 
@@ -116,8 +116,7 @@ type Options struct {
 // privileged_unsupported.
 //
 // It also resolves the terminal-only defaults, LoginShell and TerminalLocale, so every terminal of
-// the process gets the same login shell and initial locale (doc/design/pty.md "The terminal
-// environment"). Exec tasks do not use them.
+// the process gets the same login shell and initial locale (doc/design/pty.md "Environment"). Exec tasks do not use them.
 func Resolve(opts Options) (*Environment, error) {
 	getenv := opts.Getenv
 	if getenv == nil {
@@ -206,8 +205,7 @@ func Resolve(opts Options) (*Environment, error) {
 	return env, nil
 }
 
-// resolveLoginShell applies the terminal default-shell rule (doc/design/pty.md "The terminal
-// environment"): the account's passwd shell when it is a valid login shell, then the discovered
+// resolveLoginShell applies the terminal default-shell rule (doc/design/pty.md "Environment"): the account's passwd shell when it is a valid login shell, then the discovered
 // bash, then the shell exec tasks use. CRHA_TASK_SHELL is the exec tasks' sh and takes no part.
 func resolveLoginShell(shellsFile, passwdFile, account, bash, sh string) string {
 	if candidate := passwdShell(passwdFile, account); validLoginShell(shellsFile, candidate) {
@@ -221,7 +219,7 @@ func resolveLoginShell(shellsFile, passwdFile, account, bash, sh string) string 
 
 // passwdShell returns the login shell of user from a passwd file, or "" when the file is missing or
 // has no entry for the account. The passwd entry is parsed directly because os/user's pure-Go
-// implementation does not expose the shell (doc/design/pty.md "The terminal environment").
+// implementation does not expose the shell (doc/design/pty.md "Environment").
 func passwdShell(file, account string) string {
 	if file == "" || account == "" {
 		return ""
@@ -307,7 +305,7 @@ func ResolveLocale(opts LocaleOptions) []string {
 }
 
 // parseLocaleFile reads simple KEY=VALUE and KEY="VALUE" lines. Comments, blank lines, unknown keys,
-// LC_ALL and empty values are ignored (doc/design/pty.md "The terminal environment").
+// LC_ALL and empty values are ignored (doc/design/pty.md "Environment").
 func parseLocaleFile(path string) map[string]string {
 	data, err := os.ReadFile(path)
 	if err != nil {

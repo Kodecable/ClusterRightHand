@@ -9,8 +9,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
 )
 
-// localWindow is the local approval window of the node (doc/design/privilege.md "Local
-// approval"). While it is open, an authorization signed by a crhs trust entry runs without
+// localWindow is the local approval window of the node (doc/design/privilege.md "Local approval window"). While it is open, an authorization signed by a crhs trust entry runs without
 // that entry's own limits: the node has temporarily handed the privileged identity to crhs.
 // The window lives in memory only, so a privileged-mode restart closes it.
 type localWindow struct {

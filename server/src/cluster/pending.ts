@@ -132,7 +132,7 @@ async function passkeysFor(
 }
 
 /**
- * What a short reusable authorization for these waiting tasks covers (doc/design/webui.md "Shared components"):
+ * What a short reusable authorization for these waiting tasks covers (doc/design/privilege.md "Waiting for signatures"):
  * their nodes and the one method they use, so an empty prefix of that method covers every one of them.
  * file.write covers file.read, so reads and writes together take file.write. Tasks that also run commands,
  * or a spec that cannot be read, leave no scope: one prefix limit carries one method.

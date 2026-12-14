@@ -19,7 +19,7 @@ import { openTestDb } from "./helpers/db.ts";
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
- * The job API (doc/design/jobs.md "API"): visibility for the session's owner, its share viewers and
+ * The job API (doc/design/jobs.md "WebUI and API"): visibility for the session's owner, its share viewers and
  * administrators; owner-only cancel; active filtering and keyset pagination; `ApprovalRequest.job`; and the
  * projection-change listener behind `job.changed`.
  */

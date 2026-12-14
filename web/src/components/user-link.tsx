@@ -1,7 +1,7 @@
 import { InternalLink } from "./internal-link";
 
 /**
- * A link to a user's page (doc/design/webui.md "List navigation, links and refresh", "Links"): actors and owners are
+ * A link to a user's page (doc/design/webui.md "Links"): actors and owners are
  * linked whether or not the viewer may open the page; the destination answers
  * with its no-access message.
  */

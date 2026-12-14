@@ -140,7 +140,7 @@ function CompactionRow({ text }: { text: string }) {
 }
 
 /**
- * A `crh.notice` entry as one centered, muted line outside any bubble (doc/design/jobs.md "Display"): a
+ * A `crh.notice` entry as one centered, muted line outside any bubble (doc/design/webui.md "Message rendering"): a
  * finished job per line, with its action, outcome, wake note and a link to its page, or the request wake that
  * started the run. It carries no message actions, because it is not a message the user sent.
  */
@@ -330,7 +330,7 @@ export function TranscriptRow({
 	streams: TranscriptStreams;
 	/** Whether the session is running or awaiting: an unreturned call stops waiting once it is idle. */
 	sessionActive: boolean;
-	/** Briefly marked after a search hit jumped to this entry (doc/design/webui.md "Jumping to a message"). */
+	/** Briefly marked after a search hit jumped to this entry (doc/design/webui.md "Message view"). */
 	highlighted?: boolean;
 	/**
 	 * Whether this text is its turn's final answer; the turn decides, so an earlier message that

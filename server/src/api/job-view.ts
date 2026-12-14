@@ -1,12 +1,12 @@
 /**
- * The API's job view (doc/design/jobs.md "API"): one stored job row as `JobView`, with its action, outcome and
+ * The API's job view (doc/design/jobs.md "WebUI and API"): one stored job row as `JobView`, with its action, outcome and
  * resource parsed from their columns. Shared by the job routes and the session event stream, so both send the
  * same shape. The job layer never builds this: it does not import the API layer.
  */
 import type { JobView, TaskAction, TaskOutcome } from "@crh/api";
 import type { JobRow } from "../jobs/types.ts";
 
-/** One job change as the session event stream sends it (doc/design/jobs.md "API"). */
+/** One job change as the session event stream sends it (doc/design/jobs.md "WebUI and API"). */
 export function jobChangedEvent(job: JobRow): { type: "job.changed"; job: JobView } {
 	return { type: "job.changed", job: jobViewOf(job) };
 }

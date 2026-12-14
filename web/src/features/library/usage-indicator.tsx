@@ -12,7 +12,7 @@ function ratio(used: number, limit: number): number {
 }
 
 /**
- * The library's compact usage readout in the file toolbar (doc/design/webui.md "Library page"): the share
+ * The library's compact usage readout in the file toolbar: the share
  * of the total size limit used and a bar for the tighter of the two limits, with the exact numbers in a tooltip. The
  * bar turns to the warning colour near a limit.
  */

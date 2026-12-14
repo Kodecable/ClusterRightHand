@@ -38,20 +38,21 @@ up a single database:
 ## Model configuration
 
 Administrators configure model providers in the database (environment variables never silently alter
-provider config; API keys are encrypted with the master key and never returned):
+provider config; API keys are encrypted with the master key and never returned). Built-in providers
+inherit pi-ai's model catalog, context windows, and thinking support using API keys (no per-user
+subscription OAuth). Cost is not tracked, compaction uses the session's own model, and network fetch
+errors are enriched with host and phase context where the provider adapter accepts a custom fetch.
 
-- **Built-in providers** inherit pi-ai's model catalog, context windows, and thinking support, using
-  API keys (no per-user subscription OAuth).
-- **Custom providers** target any Chat Completions or Responses endpoint with administrator-listed
-  models, optional plain-text routing headers, and optional provider session-ID fields/headers for
-  upstream prompt caching and affinity. Changing a provider's base URL requires re-entering or
-  clearing its stored API key so credentials cannot be redirected silently.
+### Custom providers
+
+Custom providers target any Chat Completions or Responses endpoint with administrator-listed models,
+optional plain-text routing headers, and optional provider session-ID fields/headers for upstream
+prompt caching and affinity. Changing a provider's base URL requires re-entering or clearing its
+stored API key so credentials cannot be redirected silently.
 
 To prevent unrelated prompts from poisoning a conversation's upstream prompt cache, each stream uses
 its own stable provider session ID: the main conversation keeps durable's ID, while compaction, Auto
-Review, and title generation derive distinct deterministic UUIDv5 IDs. Network fetch errors are
-enriched with host and phase context where the provider adapter accepts a custom fetch. Cost is not
-tracked, and compaction uses the session's own model.
+Review, and title generation derive distinct deterministic UUIDv5 IDs.
 
 ### Model discovery
 
@@ -314,13 +315,15 @@ completion:
 
 - **Enforcement:** a call may dip a level below zero; the next tool call pauses and asks the direct
   parent (or owner for a root) to grant more tokens or end the run (`quota.granted`/`quota.denied`).
-- **Three separate measures:**
-  - **Budget used:** output tokens across the session tree (independent of context length and cache
-    hits; drives quota checks).
-  - **Usage:** total input + output tokens across the tree (display only).
-  - **Context fill:** latest main-call input size of this session only (excludes compaction, review,
-    and title calls).
-  - Unreported provider usage is estimated from request/response size.
+
+### Token measures
+
+- **Budget used:** output tokens across the session tree (independent of context length and cache
+  hits; drives quota checks).
+- **Usage:** total input + output tokens across the tree (display only).
+- **Context fill:** latest main-call input size of this session only (excludes compaction, review,
+  and title calls).
+- Unreported provider usage is estimated from request/response size.
 
 ## Session statistics
 

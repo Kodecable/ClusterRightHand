@@ -26,8 +26,8 @@ const TONE_CLASSES: Record<StatusTone, { badge: string; dot: string; text: strin
 };
 
 /**
- * A status as plain inline text: the tone colours the label and nothing else
- * (doc/design/webui.md "Shared components"). It inherits the surrounding font size and sits in
+ * A status as plain inline text: the tone colours the label and nothing else.
+ * It inherits the surrounding font size and sits in
  * the normal flow, so a table cell stays a normal value instead of a pill.
  */
 export function StatusText({

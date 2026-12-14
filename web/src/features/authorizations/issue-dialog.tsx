@@ -48,7 +48,7 @@ function signingPasskeys(credentials: readonly SigningCredentialView[] | undefin
 }
 
 /**
- * Issue authorization (doc/design/webui.md "Authorizations"): a reusable authorization for nodes or node
+ * Issue authorization (doc/design/privilege.md "Trust cache"): a reusable authorization for nodes or node
  * groups, limited to a method and target prefix or to any command, until a deadline. It is signed with one of
  * the user's Passkeys over a payload crhs drafts, or with `crhu grant`, whose printed line is pasted back.
  * Nothing is stored until a signed authorization is submitted.

@@ -19,7 +19,7 @@ import { SigningKeysSection } from "./signing-keys-section";
 import { TerminalsSection } from "./terminals-section";
 
 /**
- * System settings (administrators only, doc/design/webui.md "System settings page"): the
+ * System settings (administrators only, doc/guide/reference/crhs-config.md "System settings"): the
  * low-frequency runtime settings and crhs's authorization signing keys. Each
  * section saves only its own values and applies without a restart.
  */

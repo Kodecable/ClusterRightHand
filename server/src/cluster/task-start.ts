@@ -157,7 +157,7 @@ export async function sendTaskStart(
 			} catch (err) {
 				// crhs frees a node's transfer slot when the task ends, which can be before the node let
 				// its previous transfer go; the refusal means nothing ran, so waiting for the node to
-				// finish is retryable (doc/design/library.md "Data connections").
+				// finish is retryable (doc/design/library.md "File plane").
 				if (
 					err instanceof RemoteError &&
 					err.code === "busy" &&

@@ -110,7 +110,7 @@ function AlwaysAllowForm({
 }
 
 /**
- * The one pending rule approval (doc/design/webui.md "Shared components"): the server-built compact request
+ * The one pending rule approval (doc/design/webui.md "Cross-page UI invariants"): the server-built compact request
  * in the shared card layout, then the Approve, Always allow and Reject tabs. Auto Review's verdict sits in
  * the card; the rule chain and payload details belong to the page's RequestDetails, never to the panel.
  */

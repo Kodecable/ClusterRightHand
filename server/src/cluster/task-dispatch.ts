@@ -297,7 +297,7 @@ export async function dispatch(
 	const transfer = isTransferKind(spec.kind);
 	if (transfer) {
 		try {
-			// crhs schedules transfers (doc/design/library.md "Data connections"): wait for a slot,
+			// crhs schedules transfers (doc/design/library.md "File plane"): wait for a slot,
 			// or fail at once when both the running and the queued capacity are full.
 			await core.transferScheduler.acquire(id, fresh.id);
 		} catch (err) {
@@ -404,7 +404,7 @@ export function isSendingKind(kind: string): kind is "file.push" | "node.upgrade
 }
 
 /**
- * Ends a transfer that found the queue full with `busy` (doc/design/library.md "Data connections"):
+ * Ends a transfer that found the queue full with `busy` (doc/design/library.md "File plane"):
  * it waited for no approval and nothing ran.
  */
 async function failTransferBusy(core: ClusterCore, id: string): Promise<void> {

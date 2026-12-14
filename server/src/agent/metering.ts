@@ -179,7 +179,7 @@ function isAbort(error: unknown, signal: AbortSignal | null | undefined): boolea
 
 /**
  * Wraps a fetch so a connection or body-stream failure names the host, the phase and the underlying cause
- * (doc/design/agent-runtime.md "Provider network errors"). A successful response's body is forwarded chunk by
+ * (doc/design/agent-runtime.md "Model configuration"). A successful response's body is forwarded chunk by
  * chunk; an HTTP error response is returned untouched because the provider SDK builds its error from the status.
  */
 function networkFetch(fetchFn: typeof fetch, failure: NetworkFailure): typeof fetch {

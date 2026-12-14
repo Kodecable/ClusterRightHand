@@ -123,7 +123,7 @@ type Facts struct {
 	// SelfUpgrade says whether crhs may upgrade the node, and why not
 	// (doc/design/distribution.md "Who can self-upgrade").
 	SelfUpgrade *SelfUpgrade
-	// UpgradeLogPath is the upgrade log crhs reads with file.read (doc/design/distribution.md "Upgrade log").
+	// UpgradeLogPath is the upgrade log crhs reads with file.read (doc/design/distribution.md "Upgrade log and rollback").
 	UpgradeLogPath *string
 }
 

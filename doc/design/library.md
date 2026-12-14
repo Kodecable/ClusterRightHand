@@ -46,7 +46,8 @@ the source of truth:
   streaming `put`, `get(offset?)`, `delete`, and `list`; each row records its backend.
 - Per-library limits (file count, single-file size, total size; defaults in
   [System settings](../guide/reference/crhs-config.md#system-settings)) are enforced pre-upload (when
-  known) and atomically on commit. Deletions are always permitted even when over limit.
+  known) and atomically on commit. A limit of `0` allows nothing, changing defaults affects only new
+  libraries, and deletions are always permitted even when over limit.
 
 ## File plane
 

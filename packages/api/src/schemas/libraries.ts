@@ -1,4 +1,4 @@
-/** Schemas for the library limits that the system settings copy (doc/design/library.md "Limits"). */
+/** Schemas for the library limits that the system settings copy (doc/design/library.md "Metadata and objects"). */
 import { z } from "zod";
 import { BinaryBodySchema } from "./common.ts";
 

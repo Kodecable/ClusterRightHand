@@ -41,7 +41,7 @@ export interface UserSettingsRoutesOptions {
 }
 
 /**
- * One user's own settings (doc/design/data-model.md "User settings"). The language is also the chat bot's
+ * One user's own settings (doc/design/data-model.md "Users, settings, and secrets"). The language is also the chat bot's
  * language; the session defaults apply to sessions the WebUI starts. A rejected field is reported as
  * `<field>: <problem>`, like a schema failure.
  */

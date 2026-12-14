@@ -33,7 +33,7 @@ export const PROTOCOL_MAJOR = 1;
  * kinds through `hello.taskKinds`, and new methods, match types, roles and capabilities are open names.
  * Major 1 is the protocol of v0.4.0-rc.1, the first release under the compatibility rules
  * (doc/design/compatibility.md "Protocol"). Minor 1 adds the terminal names as optional names
- * (doc/design/pty.md "Protocol additions"), and minor 2 adds `metrics.collect`
+ * (doc/design/protocol.md "Version negotiation"), and minor 2 adds `metrics.collect`
  * (doc/design/metrics.md "crha nodes").
  */
 export const PROTOCOL_MINOR = 2;
@@ -140,7 +140,7 @@ export interface Facts {
 	shells?: Shells;
 	/** Whether crhs may upgrade this node, and why not (doc/design/distribution.md "Who can self-upgrade"). */
 	selfUpgrade?: SelfUpgrade;
-	/** The upgrade log, read with an ordinary file.read (doc/design/distribution.md "Upgrade log"). */
+	/** The upgrade log, read with an ordinary file.read (doc/design/distribution.md "Upgrade log and rollback"). */
 	upgradeLogPath?: string;
 }
 
@@ -559,7 +559,7 @@ export const emptyCodec = tuple([]);
 export type Empty = Infer<typeof emptyCodec>;
 
 // ---------------------------------------------------------------------------
-// Terminal bodies (doc/design/pty.md "Protocol additions")
+// Terminal bodies (doc/design/protocol.md "Commands")
 // ---------------------------------------------------------------------------
 
 /**

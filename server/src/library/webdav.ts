@@ -1,5 +1,5 @@
 /**
- * The WebDAV library backend (doc/design/library.md "Backends"): objects in one collection hierarchy,
+ * The WebDAV library backend (doc/design/library.md "Metadata and objects"): objects in one collection hierarchy,
  * reached with PUT, GET, DELETE and PROPFIND. No dependency; the requests are plain fetch calls.
  */
 import { createHash } from "node:crypto";
@@ -68,7 +68,7 @@ class WebdavLibraryBackend implements LibraryBackend {
 		}
 	}
 
-	/** Creates a key's shard collection; empty shards are left in place (doc/design/library.md "Backends"). */
+	/** Creates a key's shard collection; empty shards are left in place (doc/design/library.md "Metadata and objects"). */
 	async #ensureShard(collection: URL, key: string): Promise<void> {
 		await this.#mkcol(new URL(`${objectShard(key)}/`, collection));
 	}
@@ -104,7 +104,7 @@ class WebdavLibraryBackend implements LibraryBackend {
 
 	/**
 	 * A read from `start` asks for a range; a server that ignores it answers 200 with the whole object,
-	 * whose leading bytes are then skipped (doc/design/library.md "Backends").
+	 * whose leading bytes are then skipped (doc/design/library.md "Metadata and objects").
 	 */
 	async *#get(key: string, start: number, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
 		const response = await this.#fetch(this.#objectUrl(key), {
@@ -136,7 +136,7 @@ class WebdavLibraryBackend implements LibraryBackend {
 		yield* this.#listSharded(this.#base, OBJECT_KEY_RE);
 	}
 
-	/** Lists each two-hex-character shard's objects with Depth: 1 (doc/design/library.md "Backends"). */
+	/** Lists each two-hex-character shard's objects with Depth: 1 (doc/design/library.md "Metadata and objects"). */
 	async *#listSharded(collection: URL, keyPattern: RegExp): AsyncIterable<LibraryObject> {
 		for (const shard of await this.#shards(collection)) {
 			for (const entry of await this.#propfind(shard)) {

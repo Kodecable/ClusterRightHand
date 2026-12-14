@@ -205,7 +205,7 @@ export async function deliverJobNotices(host: RuntimeHost, sessionId: string): P
 async function deliverJobNoticesLocked(host: RuntimeHost, sessionId: string): Promise<void> {
 	const jobs = host.jobs;
 	if (!jobs || host.closing()) return;
-	// A stop or a deletion in flight must not be woken by a settle it is cancelling (doc/design/jobs.md "Lifecycle").
+	// A stop or a deletion in flight must not be woken by a settle it is cancelling (doc/design/jobs.md "Lifecycle and retention").
 	if (host.sessionFlags.isStopping(sessionId)) return;
 	host.noticeActivity.begin(sessionId);
 	try {
@@ -228,7 +228,7 @@ async function deliverJobNoticesLocked(host: RuntimeHost, sessionId: string): Pr
 		if (!(await reserveNoticeWake(host, sessionId, max))) {
 			// The cap refuses the wake, so nothing will wake an idle subagent child for its pending notice: project
 			// the `subagent` jobs watching it now, so their parents settle instead of waiting for another change
-			// (doc/design/jobs.md "States").
+			// (doc/design/jobs.md "Job model").
 			host.jobs?.sessionChanged(sessionId);
 			return;
 		}
@@ -302,7 +302,7 @@ function noticeWakeMax(host: RuntimeHost): number {
 /**
  * Whether a completion-notice wake for the session may still run: the read-only form of the check
  * `reserveNoticeWake` makes. The subagent adapter reads it to tell a pending notice that will wake the child
- * from one the cap leaves undeliverable (doc/design/jobs.md "States").
+ * from one the cap leaves undeliverable (doc/design/jobs.md "Job model").
  */
 export async function noticeWakeAvailable(host: RuntimeHost, sessionId: string): Promise<boolean> {
 	const max = noticeWakeMax(host);
@@ -356,7 +356,7 @@ export async function resetNoticeWakes(host: RuntimeHost, sessionId: string): Pr
 }
 
 /**
- * Waits until a session is quiet (doc/design/scheduling.md "Finish"): its own run is idle, it owns no unsettled
+ * Waits until a session is quiet (doc/design/scheduling.md "Triggering and submission"): its own run is idle, it owns no unsettled
  * job, and no completion notice or held wake can still start a turn. Event-driven: job settles and notice
  * deliveries notify the waiters.
  */

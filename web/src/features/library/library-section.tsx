@@ -14,7 +14,7 @@ import { useLibrary } from "./api";
 import { LibraryLimitsDialog } from "./limits-dialog";
 
 /**
- * A user's or user group's library (doc/design/webui.md "User and user group pages"): the usage, the
+ * A user's or user group's library (doc/design/library.md "Libraries"): the usage, the
  * three limits, an administrator's **Edit limits** dialog and a link to the library page.
  */
 export function LibrarySection({ reference, testId = "library-section" }: { reference: string; testId?: string }) {

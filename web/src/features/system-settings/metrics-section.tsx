@@ -10,11 +10,11 @@ import { useSaveSystemSettings } from "./api";
 import { applyServerFieldErrors, durationMs } from "./form";
 import { SettingsSection } from "./section-form";
 
-/** The intervals the server accepts (doc/design/metrics.md "Settings"). */
+/** The intervals the server accepts (doc/design/metrics.md "Collection"). */
 const INTERVALS = ["15", "20", "30", "60"] as const;
 
 /**
- * Host metrics collection (doc/design/metrics.md "Settings"): the switch, the sample interval and the
+ * Host metrics collection (doc/design/metrics.md "Storage"): the switch, the sample interval and the
  * retention of the four storage levels. The server checks the minimum per level and their order; a
  * rejected value is shown on its own field.
  */

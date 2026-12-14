@@ -229,7 +229,7 @@ async function runServer(
 	const transferRoot = join(dataDir, "staging");
 	await cleanupStaging(transferRoot);
 	// The models.dev catalogue is cached under the data directory and refreshed at most once a day
-	// (doc/design/agent-runtime.md "Custom providers").
+	// (doc/design/agent-runtime.md "Model discovery").
 	const modelCatalogue = new ModelCatalogue({
 		stateDir: dataDir,
 		download: config.models.catalogDownload,
@@ -238,7 +238,7 @@ async function runServer(
 	// verified each time (doc/design/distribution.md "Fetching the release"). Other versions are stale.
 	const crhaReleases = new CrhaReleases({ dataDir, config: config.crhaRelease, version: CRH_VERSION });
 	await crhaReleases.removeOtherVersions();
-	// The one library object store (doc/design/library.md "Backends"); objects live under the data directory
+	// The one library object store (doc/design/library.md "Metadata and objects"); objects live under the data directory
 	// with the staging area.
 	const libraryBackend = createLibraryBackend(config.library, join(dataDir, "library"));
 	// The image cache is a local, disposable directory (doc/design/library.md "Image cache"); its limits are

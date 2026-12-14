@@ -14,7 +14,7 @@ import { useUpdateLibraryLimits } from "./api";
 const MAX_LIMIT = 2_147_483_647;
 
 /**
- * An administrator's **Edit limits** dialog (doc/design/webui.md "User and user group pages"). A limit
+ * An administrator's **Edit limits** dialog (doc/design/library.md "Metadata and objects"). A limit
  * of 0 allows nothing; lowering a limit below the current usage leaves the library as it is, and no
  * write fits until files are deleted.
  */

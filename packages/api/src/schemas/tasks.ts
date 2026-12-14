@@ -167,7 +167,7 @@ export const TaskListResponseSchema = z.object({ tasks: z.array(TaskViewSchema) 
 export const TaskPageResponseSchema = cursorPageSchema(TaskViewSchema).meta({ id: "TaskPageResponse" });
 export const TaskCancelledResponseSchema = z.object({ cancelled: z.boolean() });
 
-/** `GET /api/tasks` filters (doc/design/webui.md "Task and task group pages"); query values are strings. */
+/** `GET /api/tasks` filters; query values are strings. */
 export const TaskListQuerySchema = z.object({
 	cursor: z.string().optional().describe("The `nextCursor` of the previous page."),
 	limit: z.string().optional().describe("Page size, 1 to 200; 50 by default."),

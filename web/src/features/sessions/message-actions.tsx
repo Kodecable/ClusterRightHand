@@ -24,7 +24,7 @@ export function MessageActions({ children, className }: { children?: React.React
 
 /**
  * When a message was sent (a user message) or finished (a final answer), in the action row, in the short
- * absolute form of a message stream (doc/design/webui.md "Status, time and task results"). Nothing is
+ * absolute form of a message stream. Nothing is
  * shown for a message without a time.
  */
 export function MessageTime({ at, className }: { at: number | undefined; className?: string }) {

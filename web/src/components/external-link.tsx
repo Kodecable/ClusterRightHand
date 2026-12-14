@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cn, externalLinkClass } from "@/lib/utils";
 
 /**
- * A link to another site (doc/design/webui.md "List navigation, links and refresh"): brand-coloured, with
+ * A link to another site: brand-coloured, with
  * the same faint underline that becomes solid on hover, and a small arrow after the text. It always opens in
  * a new tab, without an opener reference.
  */

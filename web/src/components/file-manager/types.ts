@@ -1,6 +1,6 @@
 /**
- * The contract between the shared FileManager and whoever supplies files
- * (doc/design/webui.md "Shared components"). The component knows nothing of libraries or nodes: a
+ * The contract between the shared FileManager and whoever supplies files.
+ * The component knows nothing of libraries or nodes: a
  * source lists and stats, and may additionally download, upload, delete, rename and preview. A
  * missing operation hides its action.
  */

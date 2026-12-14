@@ -36,7 +36,7 @@ export type FileListEntryView = JsonFileListEntry;
  */
 export type TaskResultView = JsonTaskResult;
 
-/** The task page's list filters (doc/design/webui.md "Task and task group pages"). */
+/** The task page's list filters. */
 export interface TaskListQuery extends CursorQuery {
 	state?: TaskState;
 	actorType?: string;
@@ -50,7 +50,7 @@ export interface TaskListQuery extends CursorQuery {
 /** One task, as the task and approval pages show it. */
 export type TaskView = z.infer<typeof TaskViewSchema>;
 
-/** One batch: one task per target node (doc/design/agent-runtime.md "Batch execution"). */
+/** One batch: one task per target node (doc/design/execution.md "Task groups"). */
 export type TaskGroupView = z.infer<typeof TaskGroupViewSchema>;
 
 /** Body of `POST /nodes/:id/tasks` and `POST /task-groups`: `kind` plus the kind's fields. */

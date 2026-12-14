@@ -139,7 +139,7 @@ export const privilegedField = z
 		"Run with elevated privileges according to the node's privileged mode (forward, native, ignore or " +
 			"reject); SSH nodes ignore it and run as the SSH user",
 	);
-/** The batch parameters; a single task ignores them (doc/design/agent-runtime.md "Batch execution"). */
+/** The batch parameters; a single task ignores them (doc/design/agent-runtime.md "Tool categories and shared components"). */
 export const batchFields = {
 	parallel: z.number().int().min(1).max(100).optional().describe("Batch only: nodes run at once (default 10)"),
 	fail_fast: z.boolean().optional().describe("Batch only: start no more nodes after one fails"),

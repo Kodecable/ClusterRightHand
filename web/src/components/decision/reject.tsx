@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 /**
- * The one Reject tab of a rule approval and a signature wait (doc/design/webui.md "Shared components"):
+ * The one Reject tab of a rule approval and a signature wait (doc/design/webui.md "Cross-page UI invariants"):
  * an optional reason and the destructive decision. The caller runs the
  * matching endpoint; this form owns only the text.
  */

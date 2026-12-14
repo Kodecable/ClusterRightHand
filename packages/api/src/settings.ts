@@ -55,7 +55,7 @@ export type SystemSettingsPty = z.infer<typeof SystemSettingsPtySchema>;
 /** The per-level retention of host metric buckets (doc/design/metrics.md "Storage"). */
 export type SystemSettingsMetricsRetention = z.infer<typeof SystemSettingsMetricsRetentionSchema>;
 
-/** Host metrics collection (doc/design/metrics.md "Settings"). */
+/** Host metrics collection (doc/design/metrics.md "Storage"). */
 export type SystemSettingsMetrics = z.infer<typeof SystemSettingsMetricsSchema>;
 
 /** Session generation repetition detection. */

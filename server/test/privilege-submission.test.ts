@@ -1729,7 +1729,7 @@ describe("user authorizations", () => {
 	});
 
 	/**
-	 * The 5-minute tabs' contract, across trust configurations (doc/design/webui.md "Shared components"): where
+	 * The 5-minute tabs' contract, across trust configurations (doc/design/privilege.md "Waiting for signatures"): where
 	 * the waiting page offers a reusable scope, a 5-minute empty-prefix authorization signed for it runs every
 	 * waiting task; where it does not, such an authorization leaves at least one of them waiting (a group's
 	 * other members may still run on it, which is right: it is valid there). The offer is decided apart from the

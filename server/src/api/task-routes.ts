@@ -187,7 +187,7 @@ export function taskRoutes(db: Db, cluster: Cluster, taskGroups: TaskGroups) {
 		return c.json({ task }, 201);
 	});
 
-	// Batch execution: one task per target node; see doc/design/agent-runtime.md "Batch execution".
+	// Batch execution: one task per target node; see doc/design/execution.md "Task groups".
 	app.openapi(createGroupRoute, async (c) => {
 		const user = c.get("user");
 		const body = c.req.valid("json");
@@ -269,7 +269,7 @@ export function taskRoutes(db: Db, cluster: Cluster, taskGroups: TaskGroups) {
 		const { id: nodeId } = c.req.valid("param");
 		const user = c.get("user");
 		if (!(await nodeAccess(db, user, nodeId))) throw new NotFoundError("no such node");
-		// The node's recent-tasks section shows the newest 10 (doc/design/webui.md "Task and task group pages"); "View
+		// The node's recent-tasks section shows the newest 10; "View
 		// all tasks" continues on the tasks page with `?node=`. The node only narrows the list;
 		// visibility still depends on the task's relation to the user.
 		let query = db

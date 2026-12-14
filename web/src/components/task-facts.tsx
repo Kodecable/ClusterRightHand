@@ -67,7 +67,7 @@ function AuthorizationOptions({ record }: { record: TaskAuthorizationView }) {
 /*
  * The shared fact rows: the id with its copy button, the kind with the privileged mark, an optional
  * purpose and the timestamps. A task's and a task group's facts are built from the same rows, so the two
- * pages read alike (doc/design/webui.md "Task and task group pages").
+ * pages read alike.
  */
 
 function idFact(label: React.ReactNode, id: string, copyLabel: string): KeyValueItem {

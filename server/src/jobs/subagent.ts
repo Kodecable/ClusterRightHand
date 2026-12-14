@@ -1,5 +1,5 @@
 /**
- * The `subagent` job adapter: a child session's run (doc/design/jobs.md "Adapters"). The child can outlive its run
+ * The `subagent` job adapter: a child session's run (doc/design/jobs.md "Job model"). The child can outlive its run
  * with background jobs of its own, so it is settled only when its stored state is idle **and** every job it owns
  * has settled. Everything the adapter needs from the agent runtime arrives through `SubagentJobRuntime`; the job
  * layer imports no pi-durable or agent types.
@@ -28,7 +28,7 @@ export function subagentJobSource(db: Db, runtime: () => SubagentJobRuntime | un
 			}
 			if (run.state === "running") return { state: "running", wait: null, outcome: null };
 			// Its run ended, but a child that started background work is not finished: its jobs' notices wake
-			// it and its answer comes after them (doc/design/jobs.md "States").
+			// it and its answer comes after them (doc/design/jobs.md "Job model").
 			const owned = await db
 				.selectFrom("jobs")
 				.select(["id", "state"])
@@ -36,7 +36,7 @@ export function subagentJobSource(db: Db, runtime: () => SubagentJobRuntime | un
 				.where("actor_id", "=", job.resource_id)
 				.where("id", "!=", job.id)
 				// A settled job whose notice is still pending will wake the child: its answer comes after that
-				// turn, so the child is not finished yet (doc/design/jobs.md "States").
+				// turn, so the child is not finished yet (doc/design/jobs.md "Job model").
 				.where((eb) => eb.or([eb("state", "!=", "settled"), eb("notice", "=", "pending")]))
 				.execute();
 			if (owned.some((row) => row.state !== "settled")) return { state: "running", wait: null, outcome: null };

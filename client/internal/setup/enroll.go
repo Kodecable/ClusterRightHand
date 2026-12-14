@@ -1,5 +1,5 @@
 // Package setup implements `crha enroll`: the questions, the host layout, the generated units and the
-// enrollment handshake shared with `crha register` (doc/design/distribution.md "crha enroll").
+// enrollment handshake shared with `crha register` (doc/design/distribution.md "Setup and managed files").
 package setup
 
 import (
@@ -186,7 +186,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	}
 
 	// The node as this version sets it up, worked out from the files already there with the same plan as
-	// an upgrade (doc/design/distribution.md "Switching a node set up before"): the answers become edits
+	// an upgrade (doc/design/distribution.md "Shared setup and upgrade plan"): the answers become edits
 	// of the existing files, or the content of new ones.
 	mode := answers.Mode
 	v := opts.Version

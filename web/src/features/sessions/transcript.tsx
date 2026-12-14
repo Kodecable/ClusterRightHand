@@ -17,7 +17,7 @@ const END_THRESHOLD = 80;
 const SETTLE_MS = 2_000;
 const ANCHOR_MS = 400;
 const LOAD_DEBOUNCE_MS = 120;
-/** How long a jumped-to entry keeps its highlight before it fades (doc/design/webui.md "Jumping to a message"). */
+/** How long a jumped-to entry keeps its highlight before it fades. */
 const HIGHLIGHT_MS = 2_000;
 
 /** A request to bring one entry into view: a search/link hit centers it, a turn-rail jump starts at the top. */
@@ -517,7 +517,7 @@ export function Transcript({
 	const previousFirst = prevFirstId.current;
 	const shift = previousFirst !== null && firstId !== "" && firstId !== previousFirst;
 
-	// Jump-to-message (doc/design/webui.md "Jumping to a message"): the target rows exist once the entry is
+	// Jump-to-message (doc/design/webui.md "Message view"): the target rows exist once the entry is
 	// loaded. Center the first of them (a rail jump aligns it at the top), stop following the end, then fade
 	// the highlight. The token makes a second request for the same entry scroll again.
 	const focusToken = useRef(0);
@@ -615,7 +615,7 @@ export function Transcript({
 		};
 	}, []);
 
-	// The rail is only mounted on a wide transcript (doc/design/webui.md "Turn rail"). The element's own width
+	// The rail is only mounted on a wide transcript (doc/design/webui.md "Message view"). The element's own width
 	// is the one that matters; an unmeasurable or layout-less environment falls back to the window width.
 	useEffect(() => {
 		const element = wrapperRef.current;

@@ -1,5 +1,5 @@
 /**
- * Runtime schemas for the approvals page (`../approvals.ts`, doc/design/webui.md "Approvals page").
+ * Runtime schemas for the approvals page (`../approvals.ts`, doc/design/access-control.md "Approvals").
  */
 import { z } from "zod";
 import { ApprovalRequestSchema } from "./approval-request.ts";

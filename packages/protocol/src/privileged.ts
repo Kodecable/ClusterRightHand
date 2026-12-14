@@ -313,7 +313,7 @@ export const windowOpenCodec = tuple([["durationMs", uint]]);
 export type WindowOpen = Infer<typeof windowOpenCodec>;
 
 /**
- * The optional crh-priv terminal names (doc/design/pty.md "Protocol additions"): a privileged
+ * The optional crh-priv terminal names (doc/design/protocol.md "crh-priv"): a privileged
  * terminal runs in the privileged mode, which relays its bytes to the unprivileged mode. Like every
  * optional crh-priv name they are negotiated by intersection; the forward and native roles both
  * offer them (a helper built before privileged terminals lacks them).

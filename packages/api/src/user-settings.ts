@@ -1,5 +1,5 @@
 /**
- * One user's own settings (doc/design/data-model.md "User settings"): the UI and chat-bot language, the
+ * One user's own settings (doc/design/data-model.md "Users, settings, and secrets"): the UI and chat-bot language, the
  * defaults for new sessions and the chat notification settings.
  */
 

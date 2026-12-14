@@ -112,7 +112,7 @@ const newSessionRoute = createRoute({
 	component: lazyRouteComponent(sessionPageChunk, "NewSessionPage"),
 });
 
-/** The session page's search: `entry` is the transcript entry a search hit opened (doc/design/webui.md "Jumping to a message"). */
+/** The session page's search: `entry` is the transcript entry a search hit opened (doc/design/webui.md "Message view"). */
 export interface SessionSearch {
 	entry?: number;
 }
@@ -313,7 +313,7 @@ const signingCredentialsRoute = createRoute({
 
 // --- admin ----------------------------------------------------------------
 
-// Everyone's list for administrators, one's own for other users (doc/design/webui.md "Authorizations").
+// Everyone's list for administrators, one's own for other users (doc/design/privilege.md "Trust cache").
 const authorizationsRoute = createRoute({
 	getParentRoute: () => authenticatedRoute,
 	path: "/authorizations",

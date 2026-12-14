@@ -16,7 +16,7 @@ export interface CodeFrameProps extends Omit<ComponentProps<"section">, "title">
 }
 
 /**
- * The one frame around a code block (doc/design/webui.md "Shared components"): a bordered rounded
+ * The one frame around a code block: a bordered rounded
  * frame with an optional header bar (title, optional meta and actions), a transparent scrollable
  * body and an optional footer bar. The header and footer use the solid muted surface; the body
  * follows the surrounding page, card or dialog surface

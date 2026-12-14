@@ -30,7 +30,7 @@ export interface JobsOptions {
 	taskGroups: TaskGroups;
 	/** Records a cancelled call, like an aborted tool call does (doc/design/extensions.md "External calls"). */
 	audit?: Audit;
-	/** The exec renderers, from the tools layer (doc/design/jobs.md "Adapters"). */
+	/** The exec renderers, from the tools layer (doc/design/jobs.md "Job model"). */
 	execRenderers: ExecJobRenderers;
 	/** The crhs-owned extension calls the `call` adapter follows and cancels. */
 	callRunner: CallRunner;
@@ -44,7 +44,7 @@ export class Jobs {
 	/** Serializes a job's projection writes, so two quick record changes cannot land out of order. */
 	readonly #queue = new KeyedQueue("job projection queue");
 	/**
-	 * Serializes a scope's job-limit check with the job creation it guards (doc/design/jobs.md "Limit"), so two
+	 * Serializes a scope's job-limit check with the job creation it guards (doc/design/jobs.md "Lifecycle and retention"), so two
 	 * parallel tool calls cannot both read the count below the limit and both start a job.
 	 */
 	readonly #limitQueue = new KeyedQueue("job limit queue");
@@ -92,7 +92,7 @@ export class Jobs {
 	}
 
 	/**
-	 * Subscribes to projection changes (doc/design/jobs.md "API"): the session event route forwards them as
+	 * Subscribes to projection changes (doc/design/jobs.md "WebUI and API"): the session event route forwards them as
 	 * `job.changed` events. The job layer stays free of the API layer: the listener receives the row.
 	 */
 	onChanged(listener: (job: JobRow) => void): () => void {
@@ -172,7 +172,7 @@ export class Jobs {
 
 	/**
 	 * Reads a session's pending notices for placement in a tool result or a wake, marking them delivered. A
-	 * notice collected between the read and the write is left out (doc/design/jobs.md "State").
+	 * notice collected between the read and the write is left out (doc/design/jobs.md "Completion notices").
 	 */
 	async takePendingNotices(sessionId: string): Promise<JobRow[]> {
 		const pending = await this.pendingNotices(sessionId);
@@ -206,7 +206,7 @@ export class Jobs {
 			.execute();
 	}
 
-	/** The session's unsettled jobs (doc/design/jobs.md "Limit" and "Scheduled runs"). */
+	/** The session's unsettled jobs (doc/design/jobs.md "Lifecycle and retention"). */
 	async unsettledCount(sessionId: string): Promise<number> {
 		const row = await this.#db
 			.selectFrom("jobs")
@@ -217,7 +217,7 @@ export class Jobs {
 		return Number(row?.count ?? 0);
 	}
 
-	/** An API token's unsettled jobs; an MCP caller has no session (doc/design/jobs.md "Limit"). */
+	/** An API token's unsettled jobs; an MCP caller has no session (doc/design/jobs.md "Lifecycle and retention"). */
 	async unsettledTokenCount(tokenId: string): Promise<number> {
 		const row = await this.#db
 			.selectFrom("jobs")
@@ -365,7 +365,7 @@ export class Jobs {
 		return this.#queue.run(job.id, async () => {
 			const current = await this.get(job.id);
 			if (!current) return undefined;
-			// A settled job never reopens: its outcome, result and notice are final (doc/design/jobs.md "States").
+			// A settled job never reopens: its outcome, result and notice are final (doc/design/jobs.md "Job model").
 			if (current.state === "settled" || current.settled_at !== null) return current;
 			const source = this.#sources.get(current.kind);
 			if (!source) return current;
@@ -420,7 +420,7 @@ export class Jobs {
 	 * One adapter wait is not always enough: a subagent's run can end while its child still owns background jobs
 	 * (or a notice that will wake it), so the job stays running after its record's own wait returned. The wait then
 	 * blocks on the child's and the owner's job changes until the job settles or the deadline passes, instead of
-	 * returning "still running" immediately (doc/design/jobs.md "States").
+	 * returning "still running" immediately (doc/design/jobs.md "Job model").
 	 */
 	async waitJob(job: JobRow, seconds: number | null, options: JobWaitOptions): Promise<JobRow | undefined> {
 		let current = await this.project(job);
@@ -554,7 +554,7 @@ export class Jobs {
 		return query.orderBy("created_at", "desc").orderBy("id", "desc").execute();
 	}
 
-	/** Stores the rendered result of a call, then projects its job (doc/design/jobs.md "Results"). */
+	/** Stores the rendered result of a call, then projects its job (doc/design/jobs.md "Background extension calls"). */
 	async callResult(callKey: string, result: ToolResult): Promise<void> {
 		const row = await this.get(jobId("call", callKey));
 		if (!row) return;
@@ -665,7 +665,7 @@ export class Jobs {
 
 	/**
 	 * A job that settled may be what kept its subagent owner unsettled: project the `subagent` jobs watching that
-	 * child (doc/design/jobs.md "States"). In the background, so a settled job's own write is not delayed by it.
+	 * child (doc/design/jobs.md "Job model"). In the background, so a settled job's own write is not delayed by it.
 	 * The completion notice is delivered now, and awaited: a session waiting to become final must not look
 	 * settled before its wake was submitted.
 	 */

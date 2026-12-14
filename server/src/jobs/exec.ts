@@ -1,5 +1,5 @@
 /**
- * The `exec` job adapter: a Cluster task or task group (doc/design/jobs.md "Adapters"). It reads the views the
+ * The `exec` job adapter: a Cluster task or task group (doc/design/jobs.md "Job model"). It reads the views the
  * Cluster API exposes, waits with the Cluster's own waits (through approval and signature in an agent session,
  * as `task_wait` did), cancels through the task's cancel path and renders through the exec renderers the tools
  * layer supplies, so `job_wait` returns exactly what `exec` returned.
@@ -112,7 +112,7 @@ function projectTask(task: TaskView): JobProjection {
 	}
 	if (task.state === "awaiting_approval") {
 		// A row without a handler is the instant before dispatch, and a request Auto Review is still judging is
-		// not a wait either (doc/design/jobs.md "States").
+		// not a wait either (doc/design/jobs.md "Job model").
 		if (task.handlerType === null || isPendingReview(task.approval?.review)) {
 			return { state: "running", wait: null, outcome: null };
 		}

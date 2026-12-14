@@ -19,7 +19,7 @@ func isTransferKind(kind protocol.TaskSpecKind) bool {
 }
 
 // claimTransfer takes the node's single transfer slot. It reports false when a transfer already runs;
-// the caller refuses the task with busy (doc/design/library.md "Data connections").
+// the caller refuses the task with busy (doc/design/library.md "File plane").
 func (a *Agent) claimTransfer() bool {
 	a.transferMu.Lock()
 	defer a.transferMu.Unlock()
@@ -210,7 +210,7 @@ func (a *Agent) pushTransfer(t *task, conn DataConn, ctx context.Context, reset 
 			chunk := &protocol.TaskInput{TaskID: t.id, Offset: protocol.Uint(offset), Data: frame.Bytes}
 			offset += uint64(len(frame.Bytes))
 			// pushInput waits for the consumer instead of letting the whole file pile up in memory
-			// when the disk is slower than the network (doc/design/library.md "Data connections").
+			// when the disk is slower than the network (doc/design/library.md "File plane").
 			if _, err := t.run.pushInput(a, ctx, t, chunk); err != nil {
 				a.failTransfer(t, protocol.CodeInputMismatch, err.Error())
 				return

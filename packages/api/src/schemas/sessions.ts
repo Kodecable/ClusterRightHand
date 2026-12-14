@@ -32,7 +32,7 @@ export const SessionWaitingKindSchema = z.enum(["quota", "approval", "authorizat
 export const SessionListScopeSchema = z.enum(["mine", "shared", "visible", "all"]);
 
 /**
- * The tree's background jobs, counted for the sidebar indicator (doc/design/jobs.md "States" and
+ * The tree's background jobs, counted for the sidebar indicator (doc/design/jobs.md "Job model" and
  * doc/design/webui.md "Sidebar list"). A job belongs to the tree of the root its `session_id` hangs
  * under, including a job a subagent started.
  */
@@ -100,7 +100,7 @@ export const SessionListItemSchema = z
 		state: SessionRunStateSchema.describe("The whole tree's state: any child awaiting wins, then running, else idle."),
 		waitingKind: SessionWaitingKindSchema.nullable().describe("The highest-priority wait while `state` is awaiting."),
 		jobs: SessionJobCountsSchema.describe(
-			'The whole tree\'s unsettled jobs; background work can wait for the user while `state` is idle (doc/design/jobs.md "States").',
+			'The whole tree\'s unsettled jobs; background work can wait for the user while `state` is idle (doc/design/jobs.md "Job model").',
 		),
 		unread: z.boolean().describe("The tree produced output after the owner last opened it; false for a shared viewer."),
 		updatedAt: z.string(),
@@ -289,7 +289,7 @@ export const SessionEntriesResponseSchema = z
 	})
 	.meta({ id: "SessionEntriesResponse" });
 
-/** One user message of `GET /api/sessions/{id}/outline` (doc/design/webui.md "Turn rail"). */
+/** One user message of `GET /api/sessions/{id}/outline` (doc/design/webui.md "Message view"). */
 export const SessionOutlineTurnSchema = z
 	.object({
 		entryId: z.number().describe("The user message's entry id; the history cursor's unit."),

@@ -225,7 +225,7 @@ func TestExecPrivilegedEnv(t *testing.T) {
 
 // TestTaskEnvIgnoresTerminalDefaults checks that the terminal-only resolution on the environment
 // (the identity's login shell and the system locale) does not change what an exec task gets
-// (doc/design/execution.md "The exec environment", doc/design/pty.md "The terminal environment").
+// (doc/design/execution.md "The exec environment", doc/design/pty.md "Environment").
 func TestTaskEnvIgnoresTerminalDefaults(t *testing.T) {
 	environment := testEnvironment()
 	environment.LoginShell = "/bin/zsh"

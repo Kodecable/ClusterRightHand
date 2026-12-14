@@ -162,7 +162,7 @@ export function formatTokens(value: number, locale: string): string {
 
 /**
  * A duration in seconds/milliseconds as "1y 35d", "3d 04h", "5h 07m" or "3m 09s", the one shape every surface
- * uses (doc/design/webui.md "Shared components"): a task's max TTL, a measured clock offset, an ETA and a
+ * uses: a task's max TTL, a measured clock offset, an ETA and a
  * turn's duration all read it. A day is 24 hours and a year is 365 days, with no calendar and no time zone,
  * and at most two units are shown; only h/m/s keep the two-digit padding as the second unit.
  */

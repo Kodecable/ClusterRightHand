@@ -49,7 +49,7 @@ const sameModel = (a: ModelRef | undefined, b: ModelRef): boolean =>
 	a !== undefined && a.provider === b.provider && a.modelId === b.modelId;
 
 /**
- * The blank draft page (doc/design/webui.md "New session"): no transcript and no session yet, just the centred
+ * The blank draft page (doc/design/webui.md "Message rendering"): no transcript and no session yet, just the centred
  * prompt and the composer. Its footer is the session footer fed from local state; the first send creates the
  * session and submits the message in one request, then replaces the route with the new session's page.
  */

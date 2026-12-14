@@ -16,7 +16,7 @@ export const jobKeys = {
 
 /**
  * One job (`GET /jobs/:id`). A tool row whose job has not settled follows it every few seconds, replacing the
- * per-kind task, group and session polling (doc/design/jobs.md "WebUI"); a settled job is read once more and
+ * per-kind task, group and session polling (doc/design/jobs.md "WebUI and API"); a settled job is read once more and
  * stops. A job retention removed answers 404 and also stops.
  */
 export function useJob(id: string | undefined, enabled = true, pollMs = JOB_POLL_MS) {

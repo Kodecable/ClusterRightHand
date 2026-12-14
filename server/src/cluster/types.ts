@@ -131,7 +131,7 @@ export interface ClusterOptions {
 	transferRoot?: string;
 	/** How long a data connection may stay silent before its transfer fails (DATA_IDLE_TIMEOUT_MS). */
 	dataIdleTimeoutMs?: number;
-	/** The one library object backend (doc/design/library.md "Backends"); needed for library transfers. */
+	/** The one library object backend (doc/design/library.md "Metadata and objects"); needed for library transfers. */
 	libraryBackend?: LibraryBackend;
 	/** The transfer slots; tests lower them to exercise the queue (defaults for production). */
 	transferLimits?: Partial<{

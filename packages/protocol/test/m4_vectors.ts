@@ -1007,7 +1007,7 @@ function privVectors(authorization: HexVector): HexVector[] {
 			output: { kind: "full", spillBytes: 51_200, spillLines: 2_000 },
 		},
 	});
-	// The optional terminal names (doc/design/pty.md "Protocol additions"): a privileged terminal's
+	// The optional terminal names (doc/design/protocol.md "crh-priv"): a privileged terminal's
 	// bodies on crh-priv. Only pty.input and pty.output are crh-priv's own; the other four reuse
 	// the CRH bodies, whose scrollback the privileged side ignores.
 	const ptyId = "pty-priv-1";

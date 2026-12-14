@@ -113,7 +113,7 @@ import {
 const log = getServerLogger("agent");
 
 /**
- * The agent runtime behind our own interface (doc/design/agent-runtime.md "The AgentRuntime interface"). In server/src, pi packages
+ * The agent runtime behind our own interface (doc/design/agent-runtime.md "Why pi-durable"). In server/src, pi packages
  * are used only inside this directory and the storage adapters in server/src/storage/; the WebUI receives crh's
  * own types from `@crh/api`, converted in session-events.ts, and test/pi-boundary.test.ts keeps every other src
  * import out. One Harness over one Storage holds every session as a conversation.
@@ -285,7 +285,7 @@ export class AgentRuntime {
 		runtime.#runtimeRef = ref;
 		ref.current = runtime;
 		// The subagent adapter needs the runtime's waits, stop and answer; everything else about a child is read
-		// from its row (doc/design/jobs.md "Adapters").
+		// from its row (doc/design/jobs.md "Job model").
 		jobs.attachSubagent({
 			project: (childId) => subagentJobState(runtime.#host, childId),
 			wait: async (childId, waitOptions) => {
@@ -479,7 +479,7 @@ export class AgentRuntime {
 		return this.#options.jobs;
 	}
 
-	/** The todo change bus, so the session event stream forwards `todo.changed` (doc/design/todo.md "API"). */
+	/** The todo change bus, so the session event stream forwards `todo.changed` (doc/design/todo.md "Storage and API"). */
 	get todoLists(): TodoLists {
 		return this.#options.todoLists as TodoLists;
 	}
@@ -648,7 +648,7 @@ export class AgentRuntime {
 
 	/**
 	 * Waits until the session is idle and owns no unsettled job, and no completion notice can still start a
-	 * turn: a scheduled run is final only then (doc/design/scheduling.md "Finish").
+	 * turn: a scheduled run is final only then (doc/design/scheduling.md "Triggering and submission").
 	 */
 	async waitForSessionQuiet(sessionId: string, signal?: AbortSignal): Promise<void> {
 		await waitForSessionQuiet(this.#host, sessionId, signal);

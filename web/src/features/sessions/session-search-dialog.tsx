@@ -81,7 +81,7 @@ type SearchRow =
  * `GET /api/sessions/search` query per keyword set, grouped result rows and a
  * flat listbox for Up/Down/Enter navigation. A session header opens the root
  * session; a hit opens the entry's session with `?entry=<id>`, which the
- * session page scrolls to and highlights (doc/design/webui.md "Jumping to a message").
+ * session page scrolls to and highlights (doc/design/webui.md "Message view").
  *
  * Mounted once in the authenticated shell. The list's search button and
  * Ctrl/⌘+K open it through the module store, so any page can reach it.

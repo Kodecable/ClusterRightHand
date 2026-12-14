@@ -1,5 +1,5 @@
 /**
- * The job API (doc/design/jobs.md "API"): a session's jobs, one job, and cancelling one. Visibility follows
+ * The job API (doc/design/jobs.md "WebUI and API"): a session's jobs, one job, and cancelling one. Visibility follows
  * ownership as the session routes check it: the session's owner, its share viewers and administrators may read,
  * and only the owner may cancel.
  */

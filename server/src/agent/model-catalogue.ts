@@ -1,5 +1,5 @@
 // The models.dev model catalogue cache and the upstream model listing behind the custom-provider
-// "List provider models" dialog (doc/design/agent-runtime.md "Custom providers").
+// "List provider models" dialog (doc/design/agent-runtime.md "Model discovery").
 
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -21,7 +21,7 @@ export const CATALOGUE_REFRESH_MS = 24 * 60 * 60 * 1000;
 export const CATALOGUE_TIMEOUT_MS = 10_000;
 /** Listing a provider's models gives up after this long. */
 export const DISCOVERY_TIMEOUT_MS = 15_000;
-/** Conservative values for a model the catalogue does not know (doc/design/agent-runtime.md "Custom providers"). */
+/** Conservative values for a model the catalogue does not know (doc/design/agent-runtime.md "Model discovery"). */
 export const DEFAULT_CONTEXT_WINDOW = 32_768;
 export const DEFAULT_MAX_TOKENS = 4_096;
 
@@ -150,7 +150,7 @@ function sharedEfforts(matches: readonly CatalogueEntry[]): ThinkingLevel[] {
 	return first.efforts.filter((level) => rest.every((match) => match.efforts.includes(level)));
 }
 
-/** The catalogue entries for a model id, applying the lookup order of doc/design/agent-runtime.md "Custom providers". */
+/** The catalogue entries for a model id, applying the lookup order of doc/design/agent-runtime.md "Model discovery". */
 function findMatches(entries: readonly CatalogueEntry[], baseUrl: string, id: string): CatalogueEntry[] {
 	const host = hostOf(baseUrl);
 	const onHost = (modelId: string): CatalogueEntry[] =>
@@ -173,7 +173,7 @@ function byName(left: CatalogueEntry, right: CatalogueEntry): number {
 }
 
 /**
- * Fills one model from the catalogue (doc/design/agent-runtime.md "Custom providers"): the minimum context and
+ * Fills one model from the catalogue (doc/design/agent-runtime.md "Model discovery"): the minimum context and
  * output of every match, image input and reasoning only when every match agrees, and the efforts every match
  * maps. Unknown models get the conservative defaults.
  */
@@ -238,8 +238,8 @@ function offlineEntries(): CatalogueEntry[] {
 }
 
 /**
- * The models.dev catalogue cache and the provider `/models` listing (doc/design/agent-runtime.md "Custom
- * providers"). The download is throttled to once a day, single-flight, and only replaces the stored file after
+ * The models.dev catalogue cache and the provider `/models` listing (doc/design/agent-runtime.md "Model
+ * discovery"). The download is throttled to once a day, single-flight, and only replaces the stored file after
  * it parses and has a usable shape; a failed download keeps the last good file, and with no file at all the
  * pi-ai bundled catalogue is used.
  */
@@ -303,7 +303,7 @@ export class ModelCatalogue {
 		return this.#offline;
 	}
 
-	/** The model ids a provider lists on `GET {baseUrl}/models`, without duplicates (doc/design/agent-runtime.md "Custom providers"). */
+	/** The model ids a provider lists on `GET {baseUrl}/models`, without duplicates (doc/design/agent-runtime.md "Model discovery"). */
 	async discover(
 		baseUrl: string,
 		apiKey: string | undefined,
@@ -368,7 +368,7 @@ export class ModelCatalogue {
 		return models;
 	}
 
-	/** Fills the given ids from the current catalogue (doc/design/agent-runtime.md "Custom providers"). */
+	/** Fills the given ids from the current catalogue (doc/design/agent-runtime.md "Model discovery"). */
 	async fill(ids: readonly string[], baseUrl: string): Promise<CustomModel[]> {
 		const entries = await this.load();
 		return ids.map((id) => fillCatalogueModel(entries, baseUrl, id));

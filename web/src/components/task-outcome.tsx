@@ -13,7 +13,7 @@ export function taskOutcomeTone(outcome: TaskOutcome): StatusTone {
 	return "danger";
 }
 
-/** The one localized line of a task's or task group's outcome (doc/design/webui.md "Task and task group pages"). */
+/** The one localized line of a task's or task group's outcome (doc/design/execution.md "Task outcome"). */
 export function taskOutcomeText(i18n: I18n, outcome: TaskOutcome): string {
 	switch (outcome.kind) {
 		case "succeeded":

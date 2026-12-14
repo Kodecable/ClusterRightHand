@@ -363,7 +363,7 @@ func TestPTYListAfterHello(t *testing.T) {
 	}
 }
 
-// TestPTYOutputContinuesFromOffset covers doc/design/pty.md "Two continuous byte streams": a new
+// TestPTYOutputContinuesFromOffset covers doc/design/pty.md "crha": a new
 // data connection continues the output exactly where crhs says it stopped, with no repeat and no
 // gap, even when the cut falls inside an escape sequence or a multi-byte UTF-8 character.
 func TestPTYOutputContinuesFromOffset(t *testing.T) {
@@ -400,7 +400,7 @@ func TestPTYOutputContinuesFromOffset(t *testing.T) {
 	}
 }
 
-// TestPTYOutputLostAborts covers doc/design/pty.md "Two continuous byte streams": when the ring has
+// TestPTYOutputLostAborts covers doc/design/pty.md "crha": when the ring has
 // overwritten bytes crhs never received, the stream cannot continue and crha answers stream_lost
 // instead of replaying.
 func TestPTYOutputLostAborts(t *testing.T) {
@@ -427,7 +427,7 @@ func TestPTYOutputLostAborts(t *testing.T) {
 	<-done
 }
 
-// TestPTYOutputBeyondEndAborts covers doc/design/pty.md "Two continuous byte streams": crhs cannot
+// TestPTYOutputBeyondEndAborts covers doc/design/pty.md "crha": crhs cannot
 // have received more output than crha produced, so a handshake offset past the ring's end is as lost
 // as one before its start. crha answers stream_lost and replays nothing.
 func TestPTYOutputBeyondEndAborts(t *testing.T) {
@@ -464,7 +464,7 @@ func TestPTYOutputBeyondEndAborts(t *testing.T) {
 	<-done
 }
 
-// TestPTYInputReceivedReported covers doc/design/pty.md "Two continuous byte streams": every data
+// TestPTYInputReceivedReported covers doc/design/pty.md "crha": every data
 // connection reports how many input bytes crha has written to the process, so crhs resends only the
 // rest.
 func TestPTYInputReceivedReported(t *testing.T) {

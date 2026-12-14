@@ -103,7 +103,7 @@ const SESSION_CURSOR: CursorSpec = {
 const HISTORY_CURSOR: CursorSpec = { columns: [], idType: "number" };
 /** History pages default to 100 entries (doc/design/webui.md "Session event stream and history"). */
 const DEFAULT_HISTORY = 100;
-/** Outline page size: user messages, 50 characters each (doc/design/webui.md "Turn rail"). */
+/** Outline page size: user messages, 50 characters each. */
 const DEFAULT_OUTLINE = 200;
 /** The scopes of the session list and of its stream. */
 export const SESSION_SCOPES: ReadonlySet<string> = new Set(["mine", "shared", "visible", "all"]);

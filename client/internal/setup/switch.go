@@ -11,7 +11,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/tomledit"
 )
 
-// Switching an existing node (doc/design/distribution.md "Switching a node set up before"): when the
+// Switching an existing node (doc/design/distribution.md "Shared setup and upgrade plan"): when the
 // answers differ from crha.toml, replace the trust entries of privileged.toml, or register a new node,
 // enroll edits the files in place through tomledit, as the self-upgrade's migrations do, so whatever it
 // does not change stays as it was. Each edit comes with the line enroll reports when it changes the file.

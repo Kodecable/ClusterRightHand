@@ -1,6 +1,6 @@
 /**
  * Library files: listing, stat, upload and its atomic commit, delete and metadata-only moves
- * (doc/design/library.md "Metadata and objects" and "Limits"). Usage changes in the same transaction
+ * (doc/design/library.md "Metadata and objects"). Usage changes in the same transaction
  * as the file rows; the commit is one conditional update, so two racing uploads cannot both pass a
  * limit.
  */
@@ -178,7 +178,7 @@ export function beginLibraryUpload(db: Db, backend: LibraryBackend, options: Lib
 				try {
 					const result = await db.transaction().execute(async (trx) => {
 						// Take the library row lock before reading `existing`, so the byte delta and the
-						// object key being replaced are read under it (doc/design/library.md "Limits").
+						// object key being replaced are read under it (doc/design/library.md "Metadata and objects").
 						await trx
 							.updateTable("libraries")
 							.set({ used_files: sql<number>`used_files` })
@@ -334,7 +334,7 @@ async function pathConflict(trx: Db, libraryId: string, path: string, except?: s
 	return file === undefined ? undefined : `a file already exists at ${file.path}`;
 }
 
-/** Deletes a file's row and usage, then its object; deletes are always allowed (doc/design/library.md "Limits"). */
+/** Deletes a file's row and usage, then its object; deletes are always allowed (doc/design/library.md "Metadata and objects"). */
 export async function deleteLibraryFile(
 	db: Db,
 	backend: LibraryBackend,

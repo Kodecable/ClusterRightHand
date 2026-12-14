@@ -14,7 +14,7 @@ const (
 	CodeAlreadyAccepted    = "already_accepted"
 	CodeLocalNotTrusted    = "local_not_trusted"
 	// CodeBusy refuses a transfer because this node already runs one (doc/design/library.md
-	// "Data connections"). crhs schedules transfers, so it is a backstop.
+	// "File plane"). crhs schedules transfers, so it is a backstop.
 	CodeBusy = "busy"
 
 	// Privileged mode availability.

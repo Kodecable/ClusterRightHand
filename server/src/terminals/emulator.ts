@@ -144,7 +144,7 @@ export class TerminalScreen {
 			scrollback: 1000,
 			allowProposedApi: true,
 			// The terminal's own size is the only size; a viewer adopts it and never changes it by
-			// attaching (doc/design/pty.md "Size").
+			// attaching (doc/design/pty.md "The terminal object").
 			convertEol: false,
 		});
 		this.#terminal.onBell(() => {

@@ -219,7 +219,7 @@ export function externalCallAnnotations(row: ExternalCallRow): ExtensionToolAnno
 
 /**
  * The call's structured action, the same one its approval shows: an API request names the method and route,
- * anything else the extension and tool (doc/design/webui.md "Shared components").
+ * anything else the extension and tool (doc/design/execution.md "Task outcome").
  */
 export function externalCallTaskAction(extension: string, tool: string, arguments_: unknown): TaskAction {
 	if (extension === "crhs-api" && tool === "api_request") {

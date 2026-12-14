@@ -358,7 +358,7 @@ export async function entriesPage(
 	};
 }
 
-/** How many code points of a user message the outline keeps (doc/design/webui.md "Turn rail"). */
+/** How many code points of a user message the outline keeps. */
 const OUTLINE_TEXT_POINTS = 50;
 /** The most entries, shown or not, one outline request reads, so a long run of tool output stays one bounded read. */
 export const OUTLINE_SCAN_BUDGET = 2000;
@@ -387,7 +387,7 @@ export function outlineTurn(entry: PiEntryRecord): SessionOutlineTurn | undefine
 }
 
 /**
- * A page of a session's outline for `GET /sessions/:id/outline` (doc/design/webui.md "Turn rail"): its user
+ * A page of a session's outline for `GET /sessions/:id/outline` (doc/design/webui.md "Message view"): its user
  * messages immediately before `before`, oldest first, each cut to 50 code points. One request reads at most
  * `budget` entries; a page that stopped there may hold fewer than `limit` turns, and its cursor is the oldest entry
  * it read. The cursor has the history cursor's format, so the WebUI can start the outline where its loaded history

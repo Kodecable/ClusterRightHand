@@ -1,5 +1,5 @@
 /**
- * The one structured action of a task (doc/design/webui.md "Shared components"): built from the task spec
+ * The one structured action of a task (doc/design/execution.md "Task outcome"): built from the task spec
  * once on the server and carried by the task view and by its approval request, so a task titled "/etc/x"
  * in the Tasks list cannot read "Write file /etc/x" in approvals. `summarize` derives the model-facing and
  * log text from the same action.

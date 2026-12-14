@@ -5,7 +5,7 @@ import { Spinner } from "@/components/spinner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /**
- * The one image preview dialog (doc/design/webui.md "Shared components"): the caller names the file and
+ * The one image preview dialog: the caller names the file and
  * loads its bytes, the dialog shows a spinner, then the image. Closing aborts the load and an image that
  * arrives after that is dropped and its object URL revoked.
  */

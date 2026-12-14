@@ -15,8 +15,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/units"
 )
 
-// The plan of a node's fixed set (doc/design/distribution.md "Switching a node set up before" and "On
-// the node"): crha enroll and the self-upgrade both read every file of the set as it is, work out each
+// The plan of a node's fixed set (doc/design/distribution.md "Shared setup and upgrade plan" and "On the node"): crha enroll and the self-upgrade both read every file of the set as it is, work out each
 // one as this version sets it up, check the result with this version's strict parsers, back the set up
 // and write what changed. They differ only in what they ask of the files: enroll edits the
 // configuration to its answers (or writes it new), an upgrade runs its migrations and brings a new

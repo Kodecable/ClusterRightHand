@@ -1,7 +1,7 @@
 import { Trans } from "@lingui/react/macro";
 
 /**
- * The one "Privileged" mark (doc/design/webui.md "Shared components"): a warning-coloured pill beside a
+ * The one "Privileged" mark: a warning-coloured pill beside a
  * task's, task group's or decision's title and in its facts. It is deliberately smaller than the title
  * it marks.
  */

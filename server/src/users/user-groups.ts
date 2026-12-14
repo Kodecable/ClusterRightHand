@@ -85,7 +85,7 @@ function normalizeUserGroupName(name: string): string {
 }
 
 export interface CreateUserGroupOptions {
-	/** The new library's limits; the defaults when omitted (doc/design/library.md "Limits"). */
+	/** The new library's limits; the defaults when omitted (doc/design/library.md "Metadata and objects"). */
 	library?: LibraryLimits;
 }
 

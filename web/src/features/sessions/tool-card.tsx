@@ -70,7 +70,7 @@ export function ToolCard({
 	// A task result's outcome decides the colour even when the call reports `isError`: a cancelled task is
 	// muted, and `isError` only names the model-facing error of a call with no task outcome.
 	const resultOutcome = result === undefined ? undefined : toolResultOutcome(result);
-	// A job-backed call follows its job (doc/design/jobs.md "WebUI"): the background state and its settle, not
+	// A job-backed call follows its job (doc/design/jobs.md "WebUI and API"): the background state and its settle, not
 	// the task, task group or session it names. A call without a job keeps the per-kind polling below.
 	const jobId = detailId(item.details, "job_id");
 	const job = useJob(jobId, true, jobPollMs);

@@ -1,5 +1,5 @@
 /**
- * Runtime schemas for jobs (doc/design/jobs.md "Job model" and "API"): the model's handle on work a tool call
+ * Runtime schemas for jobs (doc/design/jobs.md "Job model" and "WebUI and API"): the model's handle on work a tool call
  * started, and the wire shape the WebUI's background bar, its tool rows and the session event stream read.
  * A job is a projection of a task, task group, external call or subagent session; the resource reference is
  * the page a row links to.
@@ -15,7 +15,7 @@ export const JobKindSchema = z.enum(["exec", "call", "subagent"]).meta({
 	description: "The kind of work a job follows: an exec task, an external call or a subagent.",
 });
 
-/** The one state vocabulary every kind projects to (doc/design/jobs.md "States"). */
+/** The one state vocabulary every kind projects to (doc/design/jobs.md "Job model"). */
 export const JobStateSchema = z
 	.enum(["waiting", "running", "settled"])
 	.meta({ id: "JobState", description: "Waiting for approval, signature, quota or a decision; running; or settled." });
@@ -38,7 +38,7 @@ export const JobResourceSchema = z
 	});
 
 /**
- * One job as the API serves it (doc/design/jobs.md "API"): the id the model waits with, the projected state,
+ * One job as the API serves it (doc/design/jobs.md "WebUI and API"): the id the model waits with, the projected state,
  * the structured action approvals also show, the record it projects and its times. It carries no output.
  */
 export const JobViewSchema = z

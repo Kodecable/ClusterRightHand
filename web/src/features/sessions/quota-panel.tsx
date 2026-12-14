@@ -14,7 +14,7 @@ import { parseGrantInput, type QuotaError } from "@/lib/quota";
 export type QuotaAnswer = { decision: "approve"; tokens: number } | { decision: "deny"; reason?: string };
 
 /**
- * A root whose token quota is used up (doc/design/webui.md "Shared components"): the same decision card as
+ * A root whose token quota is used up (doc/design/webui.md "Cross-page UI invariants"): the same decision card as
  * every other wait, with the session's title as meta and the budget as its detail, then Add tokens and
  * Stop. Only the owner sees this, in the session's docked decision panel.
  */

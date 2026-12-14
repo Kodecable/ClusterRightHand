@@ -29,7 +29,7 @@ export interface FilePickerDialogProps {
 }
 
 /**
- * The FileManager in selection mode (doc/design/webui.md "Shared components"): choose one or several
+ * The FileManager in selection mode: choose one or several
  * files from any source. Directories only navigate; a picker never uploads, renames or deletes.
  */
 export function FilePickerDialog({

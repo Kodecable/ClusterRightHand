@@ -27,7 +27,7 @@ function libraryLabel(library: LibraryView, i18n: ReturnType<typeof useLingui>["
 }
 
 /**
- * One library at `/library/$library?path=…` (doc/design/webui.md "Library page"): the shared file
+ * One library at `/library/$library?path=…` (doc/guide/webui.md "Libraries"): the shared file
  * manager over the library, one control for the user's own and their user groups' libraries (any user
  * or user group for an administrator), and the usage against the limits in the toolbar.
  */

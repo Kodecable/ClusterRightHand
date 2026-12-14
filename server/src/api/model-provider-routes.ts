@@ -101,7 +101,7 @@ const addDiscoveredModelsRoute = defineRoute({
 export interface ModelProviderRoutesOptions {
 	models: ModelConfig;
 	masterKey: MasterKey;
-	/** The models.dev catalogue cache and the provider `/models` listing (doc/design/agent-runtime.md "Custom providers"). */
+	/** The models.dev catalogue cache and the provider `/models` listing (doc/design/agent-runtime.md "Model discovery"). */
 	catalogue: ModelCatalogue;
 	/** The session model preset's model; new sessions fall back to it after a user default. */
 	sessionModel?: () => ModelRef | null;

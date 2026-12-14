@@ -49,7 +49,7 @@ export function todoBlock(todos: readonly TodoItem[] | null): string | undefined
 }
 
 /**
- * The session list changes travel as events (doc/design/todo.md "API"). The tool layer stays free of the API
+ * The session list changes travel as events (doc/design/todo.md "Storage and API"). The tool layer stays free of the API
  * layer: listeners receive the session id and the normalized list.
  */
 export class TodoLists {

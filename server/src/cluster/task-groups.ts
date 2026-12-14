@@ -96,7 +96,7 @@ export interface ResolvedTargets {
 
 /**
  * Resolves node and node-group names (case-insensitive), UUIDs or `_all` to a task group's targets and nodes
- * (doc/design/agent-runtime.md "Batch execution"). An explicit node the user cannot access is an error; a node group or
+ * (doc/design/execution.md "Task groups"). An explicit node the user cannot access is an error; a node group or
  * `_all` simply expands to the current members the user can access.
  */
 export async function resolveTargets(db: Db, user: SessionUser, targets: string[]): Promise<ResolvedTargets> {
@@ -161,7 +161,7 @@ interface Deferred {
 }
 
 /**
- * Runs one task per node with bounded parallelism; see doc/design/agent-runtime.md "Batch execution". With a rule chain
+ * Runs one task per node with bounded parallelism; see doc/design/execution.md "Task groups". With a rule chain
  * the nodes are judged first; if any needs approval the whole group waits for one decision.
  */
 export class TaskGroups {

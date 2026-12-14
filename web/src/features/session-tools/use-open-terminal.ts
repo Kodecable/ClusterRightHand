@@ -11,7 +11,7 @@ import { terminalTab } from "./state";
 
 /**
  * Opens a terminal as a dock tab (doc/design/webui.md "Session tools"), and — on a real session — associates
- * it with that session so the agent can use it (doc/design/pty.md "Access"). The association is the server's
+ * it with that session so the agent can use it (doc/design/pty.md "crhs"). The association is the server's
  * `PUT /api/ptys/:id/sessions/:sessionId`; it is only attempted when the session and the terminal both belong
  * to the signed-in user, which is exactly the condition the server enforces, so a shared session or another
  * user's terminal never produces a rejected request. A failed association does not block the tab: the user is

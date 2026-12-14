@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { useSessionOutline } from "./api";
 import { buildTurnRailItems, outlineTurnsFromPages, type RailUserItem, type TurnRailItem } from "./turn-rail-items";
 
-/** The rail only appears on a transcript at least this wide (doc/design/webui.md "Turn rail"). */
+/** The rail only appears on a transcript at least this wide. */
 export const TURN_RAIL_MIN_WIDTH = 960;
 const MIN_ITEMS = 2;
 const LOAD_MORE_TOP = 40;
@@ -23,7 +23,7 @@ function previewText(item: TurnRailItem): string {
 }
 
 /**
- * The turn rail (doc/design/webui.md "Turn rail"): one mark per user message, oldest at the top, over the
+ * The turn rail (doc/design/webui.md "Message view"): one mark per user message, oldest at the top, over the
  * transcript's right edge. Marks of turns the transcript has not loaded yet come from `GET
  * /api/sessions/:id/outline`, paged on demand from the history cursor; loaded turns come from the transcript
  * itself. A mark jumps through the same history-loading flow as a search hit, with `align: "start"`.

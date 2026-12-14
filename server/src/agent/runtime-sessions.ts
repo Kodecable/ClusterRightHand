@@ -698,7 +698,7 @@ export async function configure(
 	return (await getSession(host, sessionId)) as SessionView;
 }
 
-/** Where a stop came from, recorded as `session.stop`'s source (doc/design/access-control.md "Recorded events"). */
+/** Where a stop came from, recorded as `session.stop`'s source (doc/design/access-control.md "Audit"). */
 export type SessionStopSource = "web" | "channel_command" | "channel_draft_stop" | "internal";
 
 export interface SessionStopOptions {

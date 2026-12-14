@@ -778,7 +778,7 @@ export class Scheduler {
 	}
 
 	/**
-	 * Watches one run until it is final (doc/design/scheduling.md "Finish"): its submission ends, its session is
+	 * Watches one run until it is final (doc/design/scheduling.md "Triggering and submission"): its submission ends, its session is
 	 * idle, and it owns no unsettled job, so background work and the turns its notices wake are part of the run
 	 * and the report follows them. Never polls.
 	 */

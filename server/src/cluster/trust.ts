@@ -331,7 +331,7 @@ export interface TrustChange {
 
 /**
  * Stores a report. `node.trust_changed` is written only when the status or the digest actually
- * changed; the audit carries both digests and the new status (doc/design/access-control.md "Recorded events").
+ * changed; the audit carries both digests and the new status (doc/design/access-control.md "Audit").
  */
 export async function recordTrustReport(
 	db: Db,

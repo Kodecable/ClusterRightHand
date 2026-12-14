@@ -394,7 +394,7 @@ func parseSize(s string) (int64, error) {
 func (c *Config) IdentityKeyPath() string { return filepath.Join(c.StateDir, "identity.key") }
 
 // NodeIDPath returns the path of the node id the last enrollment returned
-// (doc/design/distribution.md "crha enroll").
+// (doc/design/distribution.md "Setup and managed files").
 func (c *Config) NodeIDPath() string { return filepath.Join(c.StateDir, "node_id") }
 
 // ServerKeyPath returns the path of the pinned server public key.

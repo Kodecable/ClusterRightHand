@@ -30,11 +30,11 @@ Missing fields are omitted rather than recorded as zero.
 
 ## Collection
 
-`crhs` polls each node once per `metrics.interval` (divides 1 minute, default 60 s) at a deterministic
-per-node offset in the first half of each slot so polling spreads evenly. Samples are timestamped at the
-slot start on `crhs`'s clock (missed slots become gaps, never `up = 0`), while rates divide by `crhs`'s
-monotonic elapsed time. A non-stored baseline sample runs at startup and on `crha` connect so the first
-stored sample already yields rates and deltas.
+`crhs` polls each node once per `metrics.interval` (divides 1 minute: `15`, `20`, `30`, or `60` s;
+default `60` s) at a deterministic per-node offset in the first half of each slot so polling spreads
+evenly. Samples are timestamped at the slot start on `crhs`'s clock (missed slots become gaps, never
+`up = 0`), while rates divide by `crhs`'s monotonic elapsed time. A non-stored baseline sample runs
+at startup and on `crha` connect so the first stored sample already yields rates and deltas.
 
 ### Availability
 
@@ -85,8 +85,10 @@ serialize so a sweep never deletes a series being written.
 | 3 | 1 hour | 30 days | `metrics.retention.l3` |
 | 4 | 1 day | 365 days | `metrics.retention.l4` |
 
-`cpu.core.<n>` is stored at level 1 only; levels 2–4 keep `cpu.total`. Runtime settings live under
-**System settings → Metrics** ([crhs configuration reference](../guide/reference/crhs-config.md#system-settings)).
+`cpu.core.<n>` is stored at level 1 only; levels 2–4 keep `cpu.total`. Each level's retention must be
+at least 10 buckets of that level and at least as long as the preceding level so coarser views never
+cover a shorter window. Runtime settings live under **System settings → Metrics**
+([crhs configuration reference](../guide/reference/crhs-config.md#system-settings)).
 
 ### Size
 

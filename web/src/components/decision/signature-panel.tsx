@@ -161,7 +161,7 @@ function windowOptionsOf(pending: PendingAuthorization | undefined): LocalWindow
 }
 
 /**
- * A pending signature wait (doc/design/webui.md "Shared components"): the same compact ApprovalRequest and
+ * A pending signature wait (doc/design/webui.md "Cross-page UI invariants"): the same compact ApprovalRequest and
  * card layout as an approval, then the options the server planned — a trusted Passkey, `crhu sign`, the
  * `ssh-keygen` recipe, a local approval window — and always Reject. When the request's nodes accept a
  * reusable prefix, the Passkey and crhu tabs each have a 5-minute twin that signs an empty prefix of the

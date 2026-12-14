@@ -1,5 +1,5 @@
 /**
- * Completion-notice deliveries in flight per session (wakes.ts, doc/design/jobs.md "Scheduled runs"): a
+ * Completion-notice deliveries in flight per session (wakes.ts, doc/design/jobs.md "Lifecycle and retention"): a
  * scheduled run is final only when its session is idle and no notice delivery or queued wake can still start a
  * turn. Deliveries bump a per-session sequence so a waiter that read the sequence before checking cannot miss
  * one, and nothing polls.

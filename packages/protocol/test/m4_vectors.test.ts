@@ -362,7 +362,7 @@ describe("test/interop/m4_vectors.json", () => {
 		expect([...PRIV_PTY_COMMANDS]).toEqual(["pty.open", "pty.input", "pty.resize", "pty.close"]);
 		expect([...PRIV_PTY_EVENTS]).toEqual(["pty.output", "pty.exited"]);
 		// Only pty.input and pty.output are crh-priv's own bodies; the other terminal names reuse
-		// the CRH codecs (doc/design/pty.md "Protocol additions").
+		// the CRH codecs (doc/design/protocol.md "crh-priv").
 		const requests: [string, Codec<unknown>][] = [
 			["priv.pty.open", ptyOpenCodec as Codec<unknown>],
 			["priv.pty.input", privPtyInputCodec as Codec<unknown>],

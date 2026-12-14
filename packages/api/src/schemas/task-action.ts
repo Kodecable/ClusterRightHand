@@ -1,6 +1,6 @@
 /**
  * What a task or a waiting approval does, as data rather than prose (`../task-action.ts`,
- * doc/design/webui.md "Shared components"). One server function builds it from the task spec, and every
+ * doc/design/execution.md "Task outcome"). One server function builds it from the task spec, and every
  * surface renders this model instead of parsing the spec itself.
  */
 import { z } from "zod";

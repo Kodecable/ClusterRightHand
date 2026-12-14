@@ -22,8 +22,8 @@ export interface UploadFailure {
 }
 
 /**
- * One file's upload, supplied by the source: report progress and honor the signal
- * (doc/design/webui.md "Shared components"). The queue owns the sequencing; the source owns the transport
+ * One file's upload, supplied by the source: report progress and honor the signal.
+ * The queue owns the sequencing; the source owns the transport
  * (an XHR, so upload progress exists).
  */
 export type UploadFile = (file: File, onProgress: (loaded: number) => void, signal: AbortSignal) => Promise<void>;

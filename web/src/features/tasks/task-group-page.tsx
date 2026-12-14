@@ -20,7 +20,7 @@ import { TaskGroupResult, TaskGroupSkippedNotice } from "./task-group-result";
 
 /**
  * One task group from a link, e.g. a group that waits for the owner's signature
- * (doc/design/webui.md "Task and task group pages"). Its command is the page title, its state sits
+ * (doc/guide/webui.md "Task groups"). Its command is the page title, its state sits
  * under it, then the per-node results.
  */
 export function TaskGroupPage() {

@@ -97,7 +97,7 @@ export const SystemSettingsMetricsRetentionSchema = z
 	})
 	.meta({ id: "SystemSettingsMetricsRetention" });
 
-/** Host metrics collection (doc/design/metrics.md "Settings" and "Limits"). */
+/** Host metrics collection (doc/design/metrics.md "Storage" and "Limits"). */
 export const SystemSettingsMetricsSchema = z
 	.object({
 		enabled: z.boolean().describe("Whether crhs samples the host metrics of its nodes."),

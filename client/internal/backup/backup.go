@@ -1,5 +1,5 @@
 // Package backup keeps the files crha replaces when it upgrades or re-enrolls a node, so they can be put
-// back (doc/design/distribution.md "Backups"). One backup is one directory below Dir with a manifest:
+// back (doc/design/distribution.md "Backups and atomic writes"). One backup is one directory below Dir with a manifest:
 // a self-upgrade's is task-<task id>, an enrollment's is enroll-<time>. A backup holds only the fixed set
 // of files crha manages; the node's identity key and the privileged mode's state are never part of one.
 package backup

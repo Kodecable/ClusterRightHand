@@ -27,7 +27,7 @@ export interface WebauthnConfig {
 	origins: string[];
 }
 
-/** The library object store (doc/design/library.md "Backends") configured in crhs.toml's `[library]`. */
+/** The library object store (doc/design/library.md "Metadata and objects") configured in crhs.toml's `[library]`. */
 export type LibraryConfig =
 	| { backend: "local" }
 	| { backend: "webdav"; url: string; username: string; password: string };
@@ -44,7 +44,7 @@ export interface AuthConfig {
 
 /** Model catalogue settings, which must be known before the WebUI can list a custom provider's models. */
 export interface ModelsConfig {
-	/** Whether crhs may download https://models.dev/api.json into its data directory (doc/design/agent-runtime.md "Custom providers"). */
+	/** Whether crhs may download https://models.dev/api.json into its data directory (doc/design/agent-runtime.md "Model discovery"). */
 	catalogDownload: boolean;
 }
 
@@ -74,9 +74,9 @@ export interface Config {
 	listen: ListenConfig;
 	database: DatabaseConfig;
 	masterKeyFile: string;
-	/** Where library objects are stored (doc/design/library.md "Backends"). */
+	/** Where library objects are stored (doc/design/library.md "Metadata and objects"). */
 	library: LibraryConfig;
-	/** Model catalogue settings (doc/design/agent-runtime.md "Custom providers"). */
+	/** Model catalogue settings (doc/design/agent-runtime.md "Model discovery"). */
 	models: ModelsConfig;
 	/** The crha release source (doc/design/distribution.md "Fetching the release"). */
 	crhaRelease: CrhaReleaseConfig;
@@ -330,7 +330,7 @@ export function validateAuth(captcha: unknown, argon2Concurrency: unknown, argon
 	};
 }
 
-/** `[models]`: whether the models.dev catalogue may be downloaded (doc/design/agent-runtime.md "Custom providers"). */
+/** `[models]`: whether the models.dev catalogue may be downloaded (doc/design/agent-runtime.md "Model discovery"). */
 function parseModelsConfig(raw: Record<string, unknown>): ModelsConfig {
 	rejectUnknown(raw, "models.", ["catalog_download"]);
 	if (raw.catalog_download !== undefined && typeof raw.catalog_download !== "boolean") {

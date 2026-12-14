@@ -3,7 +3,7 @@ import type { TextBlock, ThinkingBlock } from "./session-events";
 import type { SessionState } from "./session-reducer";
 
 /**
- * The per-row text stores of one session view (doc/design/webui.md "Streaming output").
+ * The per-row text stores of one session view (doc/design/webui.md "Message rendering").
  *
  * The transcript structure (which rows exist) is React state, but the text of
  * the message being generated is not: it lives here and only the row that

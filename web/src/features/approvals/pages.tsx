@@ -184,7 +184,7 @@ function SourceCell({ row }: { row: DecisionRow }) {
 }
 
 /**
- * The Approvals page (doc/design/webui.md "Approvals page"): one table of everything waiting for this
+ * The Approvals page (doc/guide/webui.md "Approvals"): one table of everything waiting for this
  * user — task, task-group and terminal approvals, tasks, task groups and privileged terminals waiting
  * for the user's signature, and roots whose token quota is used up. Rows read the server's compact approval request when
  * one is present; a row opens the matching detail page, where the decision itself is made. The sidebar

@@ -156,7 +156,7 @@ export async function claimCrhs(
 	if (!claimed) return null;
 	// crhs-signed authorizations are audited like user ones, but only once their task.start will be sent: a
 	// cancelled task must not leave an authorization.issued event for a payload the node never received
-	// (doc/design/access-control.md "Recorded events").
+	// (doc/design/access-control.md "Audit").
 	if (stored) {
 		core.auditLater({
 			actor: { type: "system", id: "cluster", onBehalfOfUserId: row.on_behalf_of_user_id },

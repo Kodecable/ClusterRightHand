@@ -34,7 +34,7 @@ export function requestSourceText(i18n: I18n, source: RequestSourceValue): strin
 }
 
 /**
- * Who a request came from (doc/design/webui.md "Shared components"): only the source's type and name, in one
+ * Who a request came from: only the source's type and name, in one
  * component every surface shares. A session title links to the session, a user to their page; an API token
  * and the audit-only actors stay plain text.
  */

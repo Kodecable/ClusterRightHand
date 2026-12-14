@@ -1,5 +1,5 @@
 /**
- * The WebUI's terminal attachment (doc/design/pty.md "Viewers"): `GET /api/ptys/:id/attach` is a
+ * The WebUI's terminal attachment (doc/design/pty.md "crhs"): `GET /api/ptys/:id/attach` is a
  * WebSocket on the HTTP listener, authenticated by the same session cookie as the API. Binary frames
  * are terminal bytes in both directions; JSON text frames are the snapshot, the state changes a
  * viewer applies, and the viewer's own resize request.

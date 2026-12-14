@@ -328,7 +328,7 @@ export class ChannelManager {
 			});
 		});
 		// A placed completion notice sends its line where the session's text goes: one line per finished job,
-		// without marking the session read (doc/design/jobs.md "Display", doc/design/channels.md "Notifications").
+		// without marking the session read (doc/design/jobs.md "Completion notices", doc/design/channels.md "Notifications").
 		if (typeof this.#options.runtime.onJobNotices === "function") {
 			this.#options.runtime.onJobNotices((sessionId, notices) => {
 				void this.#sendJobNotices(sessionId, notices).catch((err: unknown) => {
@@ -1500,7 +1500,7 @@ export class ChannelManager {
 
 	/**
 	 * Sends one completion-notice line per finished job where the session's text goes, rendered from the
-	 * server-built `JobNotice` (doc/design/jobs.md "Display"). It uses the ordinary text route, so a scheduled
+	 * server-built `JobNotice` (doc/design/channels.md "Notifications"). It uses the ordinary text route, so a scheduled
 	 * run's session sends nothing, and it never marks the session read.
 	 */
 	async #sendJobNotices(sessionId: string, notices: readonly import("@crh/api").JobNotice[]): Promise<void> {

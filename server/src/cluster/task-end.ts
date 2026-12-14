@@ -541,7 +541,7 @@ async function keepCancelledResult(
 	);
 }
 
-/** What each `unknown` reason says the agent should know about the task (doc/design/agent-runtime.md "exec tool semantics"). */
+/** What each `unknown` reason says the agent should know about the task (doc/design/agent-runtime.md "Tool categories and shared components"). */
 export const UNKNOWN_MESSAGES: Record<string, string> = {
 	dispatch_unconfirmed:
 		"the connection broke before the node confirmed it received the task; it may or may not have run",

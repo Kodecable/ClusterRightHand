@@ -1,5 +1,5 @@
 /**
- * The one title of a task or task group (doc/design/webui.md "Task and task group pages"): the action the
+ * The one title of a task or task group (doc/design/execution.md "Task outcome"): the action the
  * server built (the command, the file operation with its path, …), or the kind when a row has no readable
  * action. Every place that names a task or task group — page headers, the shell title, table cells and
  * links — uses this, so they never disagree.

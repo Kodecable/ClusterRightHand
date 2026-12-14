@@ -326,7 +326,7 @@ export function execTaskResult(
 	}
 	const waiting = waitingLine(task, nodeName, ctx, jobId);
 	if (waiting !== undefined) {
-		// A long-running task still returns the output it has produced so far (doc/design/agent-runtime.md "exec tool semantics").
+		// A long-running task still returns the output it has produced so far (doc/design/agent-runtime.md "Tool categories and shared components").
 		const { text } = taskSourceText(task);
 		const note = [waiting, noticeLine(task, privilege)].filter((line): line is string => line !== undefined).join("\n");
 		return textResult([{ output: text, note }], { details });
@@ -419,7 +419,7 @@ function groupTextResult(
 // ---- exec status (JSON) ----
 
 /**
- * The compact status of one node (doc/design/agent-runtime.md "Batch execution"): the classified outcome and where
+ * The compact status of one node (doc/design/agent-runtime.md "Tool categories and shared components"): the classified outcome and where
  * the full output is. The job id, the task id and the raw flags it repeats stay out of the model's text; the note
  * that explains the output is written once for the whole result, not once per node.
  */
@@ -446,7 +446,7 @@ function statusNode(task: TaskView, nodeName: string): Record<string, unknown> {
 }
 
 /**
- * A JSON result whose `nodes` array puts one node per line (doc/design/agent-runtime.md "Batch execution"): a
+ * A JSON result whose `nodes` array puts one node per line (doc/design/agent-runtime.md "Tool categories and shared components"): a
  * batch of hundreds of nodes stays readable, and a hard cut at the result bound lands between nodes.
  */
 function perNodeJsonResult(

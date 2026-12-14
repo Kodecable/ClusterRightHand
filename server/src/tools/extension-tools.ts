@@ -321,7 +321,7 @@ async function finishOrphanedCallQuietly(
 	}
 }
 
-/** Ends a waiting replay that cannot run, keeping the text the caller receives in its job (doc/design/jobs.md "Results"). */
+/** Ends a waiting replay that cannot run, keeping the text the caller receives in its job (doc/design/jobs.md "Background extension calls"). */
 async function finishOrphanedWithResult(
 	ctx: ToolContext,
 	existing: ExternalCallRow | undefined,
@@ -488,7 +488,7 @@ export async function runExtensionTool(
 ): Promise<ToolResult> {
 	if (!ctx.extensions) throw new UserError("extensions are not configured", "unavailable");
 	// An MCP request has no durable call, so it gets a fresh key and a retried request is a new call and job
-	// (doc/design/jobs.md "Ids").
+	// (doc/design/jobs.md "Job model").
 	const callKey = ctx.callKey ?? newId();
 	const limited = await jobLimitResult(ctx, "call", callKey);
 	if (limited) return limited;
@@ -624,7 +624,7 @@ export async function runExtensionTool(
 			ctx.callKey !== undefined &&
 			(await ctx.willReview?.(ctx.chain)) === true;
 		// The count and the creation of the row and its job are one step under the session's job lock, so two
-		// parallel calls cannot both start when only one slot is left (doc/design/jobs.md "Limit").
+		// parallel calls cannot both start when only one slot is left (doc/design/jobs.md "Lifecycle and retention").
 		const started = await withJobLimit(ctx, "call", callKey, async () => {
 			const created = await createExternalCall(ctx.db, {
 				callKey,

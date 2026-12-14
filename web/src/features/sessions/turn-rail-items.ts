@@ -1,6 +1,6 @@
 import type { SessionOutlinePage, SessionOutlineTurn } from "@crh/api";
 
-/** The number of code points an outline preview keeps (doc/design/webui.md "Turn rail"). */
+/** The number of code points an outline preview keeps. */
 export const OUTLINE_TEXT_CODE_POINTS = 50;
 
 export interface OutlineText {
@@ -53,7 +53,7 @@ export function outlineTurnsFromPages(pages: readonly SessionOutlinePage[] | und
 }
 
 /**
- * The rail's items (doc/design/webui.md "Turn rail"): the outline turns the transcript has not loaded yet,
+ * The rail's items (doc/design/webui.md "Message view"): the outline turns the transcript has not loaded yet,
  * oldest first, then the loaded user items in transcript order. Outline turns are always older than every
  * loaded item, so the two lists simply concatenate; only duplicate entry ids are dropped.
  */

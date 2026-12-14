@@ -1,5 +1,5 @@
 /**
- * The library object store (doc/design/library.md "Backends"): put, get, delete and list, all
+ * The library object store (doc/design/library.md "Metadata and objects"): put, get, delete and list, all
  * streaming. One backend serves every library; `local` stores objects as files under crhs's data
  * directory, `webdav` in a collection. Object keys are random and never derived from a path.
  */
@@ -27,7 +27,7 @@ export interface LibraryBackend {
 	put(key: string, source: Readable): Promise<{ size: number; sha256: string }>;
 	/**
 	 * Streams an object, from byte `start` (default 0) to its end: objects never change, so a read may
-	 * begin anywhere (doc/design/library.md "Backends").
+	 * begin anywhere (doc/design/library.md "Metadata and objects").
 	 */
 	get(key: string, start?: number, signal?: AbortSignal): Readable;
 	/** Deletes an object; a missing object is not an error. */
@@ -43,7 +43,7 @@ export function newObjectKey(): string {
 
 /**
  * The one-level shard of an object key: its first two hex characters. A backend maps a key to
- * `<shard>/<key>`, spreading the store over at most 256 shards (doc/design/library.md "Backends").
+ * `<shard>/<key>`, spreading the store over at most 256 shards (doc/design/library.md "Metadata and objects").
  */
 export function objectShard(key: string): string {
 	return key.slice(0, 2);

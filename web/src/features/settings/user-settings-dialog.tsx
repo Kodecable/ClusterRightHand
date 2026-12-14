@@ -20,7 +20,7 @@ import {
 } from "@/lib/thinking-level";
 
 /**
- * The signed-in user's settings (doc/design/webui.md "Settings dialog"): the language, the defaults for new
+ * The signed-in user's settings (doc/design/data-model.md "Users, settings, and secrets"): the language, the defaults for new
  * sessions and the chat account settings. A change is saved immediately; the dialog has no Save button.
  */
 export function UserSettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {

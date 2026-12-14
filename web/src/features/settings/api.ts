@@ -69,7 +69,7 @@ export function useDeleteModelProvider() {
 
 /**
  * The models a saved custom provider lists but does not configure yet; crhs makes the upstream request with
- * the stored key, which never reaches the browser (doc/design/agent-runtime.md "Custom providers").
+ * the stored key, which never reaches the browser (doc/design/agent-runtime.md "Model discovery").
  */
 export function useDiscoverProviderModels(providerId: string | undefined) {
 	return useQuery({

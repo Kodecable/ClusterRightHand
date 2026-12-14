@@ -20,7 +20,7 @@ import type {
 	SystemSettingsLibrarySchema,
 } from "./schemas/libraries.ts";
 
-/** The three limits of a library; 0 allows nothing (doc/design/library.md "Limits"). */
+/** The three limits of a library; 0 allows nothing (doc/design/library.md "Metadata and objects"). */
 export type LibraryLimits = z.infer<typeof LibraryLimitsSchema>;
 
 /** Current usage, maintained with the file rows. */
@@ -50,5 +50,5 @@ export type SkillSuggestionsResponse = z.infer<typeof SkillSuggestionsResponseSc
 /** `PATCH /api/libraries/:ref/limits`; omitted fields keep their value. */
 export type LibraryLimitsPatch = z.infer<typeof LibraryLimitsPatchSchema>;
 
-/** The default limits new libraries copy (doc/design/library.md "Limits"). */
+/** The default limits new libraries copy (doc/design/library.md "Metadata and objects"). */
 export type SystemSettingsLibrary = z.infer<typeof SystemSettingsLibrarySchema>;

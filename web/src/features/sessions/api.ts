@@ -304,7 +304,7 @@ export function useSessionHistoryPage(id: string | undefined, before: string | n
 }
 
 /**
- * The turn rail's outline pages (doc/design/webui.md "Turn rail"): the user messages strictly before `start`,
+ * The turn rail's outline pages (doc/design/webui.md "Message view"): the user messages strictly before `start`,
  * newest chunk first, each page's `cursor` starting the next older one. `start` is the transcript's
  * `historyCursor` captured when the rail first opens; a null start means all history is loaded and the query
  * never runs. History before a cursor never changes, so a page stays fresh forever.

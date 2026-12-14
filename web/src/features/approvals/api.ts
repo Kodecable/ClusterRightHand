@@ -34,7 +34,7 @@ const POLL_MS = 10_000;
 const REVIEW_POLL_MS = 3_000;
 
 /**
- * The approvals the badge and the approvals page count (doc/design/webui.md "Approvals page").
+ * The approvals the badge and the approvals page count.
  * Refetched every 10 s; every decision mutation invalidates it immediately.
  */
 export function useApprovals() {

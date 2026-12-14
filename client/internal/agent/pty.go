@@ -163,7 +163,7 @@ func (a *Agent) startRelayedPTY(ctx context.Context, ch privChannel, req protoco
 	rctx, cancel := context.WithTimeout(ctx, a.forwardTimeout())
 	defer cancel()
 	// pty.open travels as crhs sent it: the scrollback is the unprivileged mode's, and the
-	// privileged side ignores it (doc/design/pty.md "Protocol additions").
+	// privileged side ignores it (doc/design/protocol.md "crh-priv").
 	err := ch.Request(rctx, wire.CmdPTYOpen, req, nil)
 	if err != nil {
 		a.unregisterRelayPTY(req.PTYID)

@@ -440,8 +440,7 @@ func passwdLine(home, shell string) string {
 }
 
 // TestLoginShellSelection is the default shell rule of a terminal: the passwd shell when it is a
-// valid login shell, otherwise bash, otherwise the discovered sh (doc/design/pty.md "The terminal
-// environment").
+// valid login shell, otherwise bash, otherwise the discovered sh (doc/design/pty.md "Environment").
 func TestLoginShellSelection(t *testing.T) {
 	dir := t.TempDir()
 	zsh := fakeShell(t, dir, "zsh", "exit 0")

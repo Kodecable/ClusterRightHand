@@ -292,7 +292,7 @@ export function hasTaskOutput(task: TaskView): boolean {
 
 /**
  * The full task result used by the approval pages, batch runs, the run panel
- * and the session's tool cards (doc/design/webui.md "Shared components"). The task page
+ * and the session's tool cards. The task page
  * composes the same parts itself so nothing is shown twice.
  */
 export function TaskResult({ task, className }: { task: TaskView; className?: string }) {

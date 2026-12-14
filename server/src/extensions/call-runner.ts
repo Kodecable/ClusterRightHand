@@ -11,7 +11,7 @@
  * model-facing result, which it hands to the job layer through `CallJobSink` so `job_wait` can return it.
  *
  * The tools and jobs layers are not imported at runtime here: the result conversion and the job sink arrive with
- * each start (doc/design/jobs.md "Adapters").
+ * each start (doc/design/jobs.md "Job model").
  */
 import type { Audit, AuditActor } from "../audit/audit.ts";
 import type { ImageCache } from "../library/image-cache.ts";
@@ -120,7 +120,7 @@ export function withCallDetails(result: ToolResult, row: ExternalCallRow): ToolR
 
 /**
  * The note of a call still waiting for approval, with the link the WebUI opens and the job id to follow; a call
- * Auto Review is still judging reads as running (doc/design/jobs.md "States").
+ * Auto Review is still judging reads as running (doc/design/jobs.md "Job model").
  */
 export function callWaitingResult(
 	row: ExternalCallRow,
@@ -424,7 +424,7 @@ class RunningCallImpl implements RunningCall {
 		return { row: current, result, ...(error === undefined ? {} : { error }) };
 	}
 
-	/** Keeps the model-facing result in the job while the job is kept (doc/design/jobs.md "Results"). */
+	/** Keeps the model-facing result in the job while the job is kept (doc/design/jobs.md "Background extension calls"). */
 	async #storeResult(result: ToolResult): Promise<void> {
 		try {
 			await this.#input.jobs?.callResult(this.callKey, result);
@@ -539,7 +539,7 @@ export class CallRunner {
 		return stopped;
 	}
 
-	/** Stops every in-flight call of a session tree (stopping a session, doc/design/jobs.md "Lifecycle"). */
+	/** Stops every in-flight call of a session tree (stopping a session, doc/design/jobs.md "Lifecycle and retention"). */
 	async abortSessions(sessions: readonly string[], reason: string): Promise<void> {
 		const ids = new Set(sessions);
 		await Promise.all(

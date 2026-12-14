@@ -15,7 +15,7 @@ export interface UploadProgressDialogProps {
 }
 
 /**
- * An upload queue's progress as a dialog (doc/design/webui.md "Shared components"): the overall byte progress,
+ * An upload queue's progress as a dialog: the overall byte progress,
  * the files uploaded, the total size, the current speed and the remaining time, and every failed
  * file with its error. Cancel stops the file in flight and the files after it; the dialog cannot be
  * dismissed while the queue runs, so the only way out is that Cancel.

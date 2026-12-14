@@ -117,7 +117,7 @@ function RemoveGrantDialog({
 
 /**
  * The admin-only "Node access" section of a user or user group page
- * (doc/design/webui.md "User and user group pages"): one table row per grant the grantee holds, with the
+ * (doc/design/access-control.md "Ownership, access grants and sharing"): one table row per grant the grantee holds, with the
  * target link, the creation time and a confirmed remove. The section action
  * grants another node or node group to the same grantee. The grant list
  * endpoint is administrator-only, so non-administrators do not see the section.

@@ -290,7 +290,7 @@ function actionDetail(action: TaskAction, labels: CardText): string {
 	}
 }
 
-/** The outcome in one word, localized: the notice line's second value (doc/design/jobs.md "Display"). */
+/** The outcome in one word, localized: the notice line's second value (doc/design/channels.md "Notifications"). */
 function outcomeText(outcome: TaskOutcome, locale: "en" | "zh-CN"): string {
 	const en: Record<string, string> = {
 		succeeded: "Done",
@@ -534,7 +534,7 @@ export interface BotMessages {
 	reportError: (problem: string) => string;
 	/**
 	 * One completion-notice line, rendered from the server-built `JobNotice` model
-	 * (doc/design/jobs.md "Display"): the action, the outcome and, when it started the run, that the agent woke.
+	 * (doc/design/channels.md "Notifications"): the action, the outcome and, when it started the run, that the agent woke.
 	 */
 	jobNotice: (notice: JobNotice) => string;
 	sessionBody: (title: string, text: string) => string;

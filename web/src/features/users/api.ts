@@ -57,7 +57,7 @@ export function useDirectory() {
 }
 
 /**
- * Display names by user id, the one fallback every page uses (doc/design/webui.md "Shared components"):
+ * Display names by user id, the one fallback every page uses:
  * the display name, else the username, else the id.
  */
 export function useUserNames(): Map<string, string> {

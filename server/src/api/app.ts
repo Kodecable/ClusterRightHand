@@ -421,7 +421,7 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 					streams,
 					drain,
 					...(options.channels ? { presence: options.channels.presence } : {}),
-					// A job's projection change travels on its session's stream as `job.changed` (doc/design/jobs.md "API").
+					// A job's projection change travels on its session's stream as `job.changed` (doc/design/jobs.md "WebUI and API").
 					...(jobs ? { jobs } : {}),
 					// The todo list is session state; `todo_write` publishes each replacement as `todo.changed`.
 					todoLists: runtime.todoLists,

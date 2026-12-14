@@ -1,5 +1,5 @@
 /**
- * The exec source's waits and renderers (doc/design/jobs.md "Adapters"). `job_wait` must wait and return what
+ * The exec source's waits and renderers (doc/design/jobs.md "Job model"). `job_wait` must wait and return what
  * `task_wait` did, so the job layer is handed the existing waits and task renderers here instead of importing
  * server/src/tools at runtime.
  */

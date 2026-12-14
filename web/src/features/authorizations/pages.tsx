@@ -23,7 +23,7 @@ import { IssueAuthorizationDialog } from "./issue-dialog";
 
 /** The command a payload authorizes, as one line. */
 
-/** The issuer: a user links to their page (doc/design/webui.md "List navigation, links and refresh"); crhs itself signs the rest. */
+/** The issuer: a user links to their page; crhs itself signs the rest. */
 function AuthorizationIssuer({ entry }: { entry: Pick<AuthorizationSummary, "issuerUserId" | "issuerUsername"> }) {
 	if (entry.issuerUserId === null) return <span className="truncate">crhs</span>;
 	return <UserLink id={entry.issuerUserId} name={entry.issuerUsername} className="truncate" />;
@@ -107,7 +107,7 @@ function PayloadDialog({
 }
 
 /**
- * Authorizations (doc/design/webui.md "Authorizations"): every authorization of the organization for
+ * Authorizations (doc/design/privilege.md "Trust cache"): every authorization of the organization for
  * administrators, the ones a user issued for everyone else, and Issue authorization for a reusable one.
  * An authorization is valid until its deadline or until it is used up; it is withdrawn by deleting
  * the node's trust entry or rotating its key, not from here.

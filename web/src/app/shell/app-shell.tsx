@@ -41,7 +41,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 	// A detail page may title the shell with the object's own summary (a task's
 	// command) instead of the navigation item; see `usePageTitle`.
 	const [pageTitle, setPageTitle] = useState<string>();
-	// The server's language wins once the settings load (doc/design/webui.md "Settings dialog").
+	// The server's language wins once the settings load (doc/design/webui.md "Shell, theme and language").
 	useServerLocaleSync();
 	// The shell follows the visual viewport when the soft keyboard only shrinks that.
 	useVisualViewportHeight();

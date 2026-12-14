@@ -1,5 +1,5 @@
 /**
- * The one identifying text of a task action (doc/design/webui.md "Shared components"): the command, the file
+ * The one identifying text of a task action (doc/design/execution.md "Task outcome"): the command, the file
  * operation with its path and line range, the API method and path, or the extension tool. Task titles, list
  * cells, page headers and every decision surface use the same function, so a task cannot read
  * "/etc/x" on one page and "Write file /etc/x" on another.

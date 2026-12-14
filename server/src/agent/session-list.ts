@@ -42,7 +42,7 @@ export interface SessionItemRow {
 	schedule_id: string | null;
 	state: SessionState;
 	waiting_kind: WaitingKind | null;
-	/** Unsettled jobs of the whole tree (doc/design/jobs.md "States"). */
+	/** Unsettled jobs of the whole tree (doc/design/jobs.md "Job model"). */
 	jobs_active: number;
 	/** Unsettled jobs of the whole tree whose wait is the user's (an approval or a signature). */
 	jobs_awaiting_user: number;
@@ -100,7 +100,7 @@ end`;
 
 /**
  * A count over the jobs whose session belongs to the outer row's tree, computed in the same place as
- * `TREE_STATE` (doc/design/jobs.md "States"): a job a subagent started counts for the root, so the sidebar
+ * `TREE_STATE` (doc/design/jobs.md "Job model"): a job a subagent started counts for the root, so the sidebar
  * can show background work while no session runs. One index lookup per count (`jobs_session_state_idx` and
  * `sessions_root_state_idx`), no per-row query.
  */
@@ -114,7 +114,7 @@ function treeJobCount(condition: RawBuilder<unknown>): RawBuilder<number> {
 	)`;
 }
 
-/** The tree's unsettled jobs: waiting or running (doc/design/jobs.md "States"). */
+/** The tree's unsettled jobs: waiting or running (doc/design/jobs.md "Job model"). */
 export const TREE_ACTIVE_JOBS = treeJobCount(sql`jobs.state != 'settled'`);
 
 /** The tree's jobs whose wait is the user's: an approval or a signature. */

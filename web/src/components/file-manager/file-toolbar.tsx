@@ -21,7 +21,7 @@ export interface FileToolbarProps {
 }
 
 /**
- * The file browser's top row (doc/design/webui.md "Shared components"): a home icon for the source's root and
+ * The file browser's top row: a home icon for the source's root and
  * the path's breadcrumb on the left, the caller's actions on the right. The library and node file
  * pages share it with the FileList.
  */

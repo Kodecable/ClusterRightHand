@@ -28,7 +28,7 @@ export interface RearmCallOptions {
 	/**
 	 * How a call's raw result becomes the cluster tools' output form (the tools layer supplies it). Injected
 	 * rather than imported, because the job layer never imports the tools at runtime (doc/design/jobs.md
-	 * "Adapters").
+	 * "Job model").
 	 */
 	convert: CallResultConverter;
 	/** The process's call runner; a re-armed call starts in it. */

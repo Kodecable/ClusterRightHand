@@ -40,7 +40,7 @@ export function idTimestamp(id: string): number {
 }
 
 /**
- * A job's model-facing id (doc/design/jobs.md "Ids"): the kind, so the model knows what it waits for, and the
+ * A job's model-facing id (doc/design/jobs.md "Job model"): the kind, so the model knows what it waits for, and the
  * first 16 hex digits of the id derived from the call key, so a replayed tool call finds the same job.
  */
 export function jobId(kind: string, callKey: string): string {

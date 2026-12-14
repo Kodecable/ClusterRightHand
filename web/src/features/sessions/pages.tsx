@@ -25,7 +25,7 @@ import { Transcript, type TranscriptFocusRequest } from "./transcript";
 import { transcript } from "./transcript-items";
 import { useSessionEvents } from "./use-session-events";
 
-/** How many older history pages a jump-to-message may load before giving up (doc/design/webui.md "Jumping to a message"). */
+/** How many older history pages a jump-to-message may load before giving up (doc/design/webui.md "Message view"). */
 const MAX_JUMP_PAGES = 20;
 
 /** The live tool calls whose details say they wait for an approval or a signature. */
@@ -64,7 +64,7 @@ export function SessionPage() {
 	const [wantsOlder, setWantsOlder] = useState(false);
 	const history = useSessionHistoryPage(sessionId, events.state.historyCursor, wantsOlder);
 	const items = useMemo(() => transcript(events.state), [events.state]);
-	// Jump-to-message (doc/design/webui.md "Jumping to a message"): `entry` is the id a search hit pointed at,
+	// Jump-to-message (doc/design/webui.md "Message view"): `entry` is the id a search hit pointed at,
 	// or the mark of a turn-rail jump. A rail jump skips the URL and the page budget: its entry is known to
 	// exist, so it only gives up when the history cursor says the start is reached.
 	const [jump, setJump] = useState<{ entryId: number; source: "link" | "rail" } | undefined>(undefined);

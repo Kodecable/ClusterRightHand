@@ -1,5 +1,5 @@
 /**
- * The `call` job adapter: one external_calls row (doc/design/jobs.md "Adapters" and "Background extension calls").
+ * The `call` job adapter: one external_calls row (doc/design/jobs.md "Job model" and "Background extension calls").
  * The MCP request itself runs in the crhs-owned call runner, not in the tool invocation; this adapter follows the
  * approval and then the runner's in-flight call, cancels through it, and renders the result the runner kept in
  * `jobs.result` while the job is kept.
@@ -83,7 +83,7 @@ export function callJobSource(db: Db, callRunner: CallRunner, audit?: Audit): Jo
 			if (job.resource_type !== "external_call") return false;
 			const row = await getExternalCall(db, job.resource_id);
 			if (row?.state === "awaiting_approval") {
-				// A call that never reached the extension is simply cancelled (doc/design/jobs.md "Lifecycle").
+				// A call that never reached the extension is simply cancelled (doc/design/jobs.md "Lifecycle and retention").
 				const cancelled = await cancelWaitingExternalCall(db, row.id);
 				if (cancelled) {
 					void audit?.record({

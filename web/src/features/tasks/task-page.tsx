@@ -29,7 +29,7 @@ import { isTerminal } from "@/lib/task-output";
 import { taskTitle } from "@/lib/task-title";
 import { useCancelTask, useTask } from "./api";
 
-/** One task: header, one facts block, the approval or signature decision, then the result (doc/design/webui.md "Task and task group pages"). */
+/** One task: header, one facts block, the approval or signature decision, then the result (doc/guide/webui.md "Tasks"). */
 export function TaskPage() {
 	const { t, i18n } = useLingui();
 	const params = useParams({ strict: false }) as { taskId?: string };

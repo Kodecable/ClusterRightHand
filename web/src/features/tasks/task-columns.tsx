@@ -17,7 +17,7 @@ export interface TaskColumnOptions {
 
 /**
  * The task table columns shared by the tasks page, a node's recent tasks and a user's recent tasks
- * (doc/design/webui.md "Task and task group pages"): the same cells in the same order, plus the node
+ * — the same cells in the same order, plus the node
  * column on the global list. The row itself links to the task on every list.
  */
 export function useTaskColumns({ nodeNames }: TaskColumnOptions): DataTableColumn<TaskView>[] {

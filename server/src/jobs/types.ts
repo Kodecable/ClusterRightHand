@@ -1,5 +1,5 @@
 /**
- * The job layer's shared model (doc/design/jobs.md "Job model" and "Adapters"): one vocabulary for work a tool
+ * The job layer's shared model (doc/design/jobs.md "Job model"): one vocabulary for work a tool
  * call started, whatever record is behind it. The layer calls only the `JobSource` interface; the adapters
  * read their own records and never write `jobs`.
  */
@@ -23,7 +23,7 @@ export interface JobProjection {
 	wait: JobWait | null;
 }
 
-/** What a wait may use besides its deadline (doc/design/jobs.md "Adapters"). */
+/** What a wait may use besides its deadline (doc/design/jobs.md "Job model"). */
 export interface JobWaitOptions {
 	/**
 	 * End a wait on something this agent must decide, such as a subagent request. Only the `subagent` adapter
@@ -39,7 +39,7 @@ export interface JobWaitOptions {
 	ctx?: ToolContext;
 }
 
-/** The one interface every kind implements, in the layer that owns its record (doc/design/jobs.md "Adapters"). */
+/** The one interface every kind implements, in the layer that owns its record (doc/design/jobs.md "Job model"). */
 export interface JobSource {
 	kind: JobRow["kind"];
 	/** The projected state of the record behind the job; undefined once the record is gone. */
@@ -55,7 +55,7 @@ export interface JobSource {
 /**
  * The exec waits and renderers, supplied by the tools layer: the job layer reuses `execTaskResult`, the group
  * renderer and the wait that sits through approval in agent sessions without importing server/src/tools at
- * runtime (doc/design/jobs.md "Adapters").
+ * runtime (doc/design/jobs.md "Job model").
  */
 export interface ExecJobRenderers {
 	task(
@@ -96,7 +96,7 @@ export interface SubagentJobRun {
 }
 
 /**
- * What the subagent adapter needs from the agent runtime (doc/design/jobs.md "Adapters"). The job layer never
+ * What the subagent adapter needs from the agent runtime (doc/design/jobs.md "Job model"). The job layer never
  * imports pi-durable or the agent layer: the runtime implements this interface and passes it in.
  */
 export interface SubagentJobRuntime {
@@ -113,7 +113,7 @@ export interface SubagentJobRuntime {
 	noticeBusy(childId: string): boolean;
 	/**
 	 * Whether a completion-notice wake for the child can still run under `jobs.max_consecutive_wakes`. A pending
-	 * notice only keeps the child unsettled while its wake can be delivered (doc/design/jobs.md "States").
+	 * notice only keeps the child unsettled while its wake can be delivered (doc/design/jobs.md "Job model").
 	 */
 	noticeWakeAvailable(childId: string): Promise<boolean>;
 	/** The answer of the child's latest run, when it ended with one. */

@@ -138,7 +138,7 @@ export class ClusterCore {
 	readonly dataIdleTimeoutMs: number;
 	/** The library object backend, used by library transfer locations. */
 	readonly libraryBackend: LibraryBackend | undefined;
-	/** The per-node and global transfer slots (doc/design/library.md "Data connections"). */
+	/** The per-node and global transfer slots (doc/design/library.md "File plane"). */
 	readonly transferScheduler: TransferScheduler;
 	/** The terminal subsystem's event sink, installed once at startup (doc/design/pty.md). */
 	terminals: TerminalSink | undefined;

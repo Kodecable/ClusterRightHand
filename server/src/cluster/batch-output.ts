@@ -32,7 +32,7 @@ export interface OutputSnapshot {
 }
 
 /**
- * Validates a caller's per-node output budget (doc/design/agent-runtime.md "Batch execution"): 1..2000 lines and
+ * Validates a caller's per-node output budget (doc/design/execution.md "Batch output"): 1..2000 lines and
  * 1..50KiB, which is also the whole group's budget. Undefined keeps the default for the mode.
  */
 export function checkedOutputLimits(

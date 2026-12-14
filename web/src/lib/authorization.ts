@@ -77,7 +77,7 @@ export function shellArgument(value: string): string {
 export type ReusableCommand = { method: AuthorizationMethod; prefix: string } | null;
 
 /**
- * The `crhu grant` command for a reusable authorization (doc/design/webui.md "Authorizations"): crhu builds and
+ * The `crhu grant` command for a reusable authorization (doc/design/privilege.md "Signing methods"): crhu builds and
  * signs the payload itself, so the command carries everything the payload says. An empty prefix is passed as
  * `--prefix ''`, which crhu takes as every target of the method.
  */

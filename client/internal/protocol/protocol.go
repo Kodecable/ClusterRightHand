@@ -24,7 +24,7 @@ const (
 	// field, new task kinds through hello's task kinds, and methods, match kinds, roles and
 	// capabilities are open names. Major 1 is the protocol of v0.4.0-rc.1, the first release under
 	// the compatibility rules (doc/design/compatibility.md "Protocol"). Minor 1 adds the terminal
-	// names as optional names (doc/design/pty.md "Protocol additions"), and minor 2 adds
+	// names as optional names (doc/design/protocol.md "Version negotiation"), and minor 2 adds
 	// metrics.collect (doc/design/metrics.md "crha nodes").
 	ProtocolMajor = 1
 	ProtocolMinor = 2
@@ -69,7 +69,7 @@ const (
 	CmdTaskCancel = "task.cancel"
 	CmdTaskQuery  = "task.query"
 	// CmdPTYOpen, CmdPTYResize and CmdPTYClose are optional: crhs offers them while a node offers
-	// only those it implements (doc/design/pty.md "Protocol additions").
+	// only those it implements (doc/design/protocol.md "Version negotiation").
 	CmdPTYOpen   = "pty.open"
 	CmdPTYResize = "pty.resize"
 	CmdPTYClose  = "pty.close"
@@ -86,7 +86,7 @@ const (
 	EventNodeStatus  = "node.status"
 	EventOutputAck   = "task.output.ack"
 	EventTaskExitAck = "task.exit.ack"
-	// EventPTYExited and EventPTYList are optional terminal events (doc/design/pty.md "Protocol additions").
+	// EventPTYExited and EventPTYList are optional terminal events (doc/design/protocol.md "Version negotiation").
 	EventPTYExited = "pty.exited"
 	EventPTYList   = "pty.list"
 )

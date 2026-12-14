@@ -171,7 +171,7 @@ export interface RuntimeHost {
 	readonly taskGroups: TaskGroups;
 	/** The job service, so session-state changes project the subagent jobs watching them. */
 	readonly jobs: Jobs | undefined;
-	/** The crhs-owned extension calls a stopped session must abort (doc/design/jobs.md "Lifecycle"). */
+	/** The crhs-owned extension calls a stopped session must abort (doc/design/jobs.md "Lifecycle and retention"). */
 	readonly callRunner: CallRunner;
 	readonly imageCache: ImageCache | undefined;
 	readonly context: Context;
@@ -201,7 +201,7 @@ export interface RuntimeHost {
 	 * "Message delivery").
 	 */
 	readonly submitQueue: KeyedQueue;
-	/** Completion-notice deliveries in flight, so a scheduled run waits for them (doc/design/jobs.md "Scheduled runs"). */
+	/** Completion-notice deliveries in flight, so a scheduled run waits for them (doc/design/jobs.md "Lifecycle and retention"). */
 	readonly noticeActivity: NoticeActivity;
 	/** Stops and title generations in flight (memory only). */
 	readonly sessionFlags: SessionFlags;

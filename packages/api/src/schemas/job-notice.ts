@@ -1,6 +1,6 @@
 /**
  * Runtime schema for the one compact, locale-free job description every display surface renders
- * (doc/design/jobs.md "Completion notices" and "Display"): the WebUI's notice line and the chat channels'
+ * (doc/design/jobs.md "Completion notices"): the WebUI's notice line and the chat channels'
  * line read this model instead of the entry's model-facing text.
  */
 import { z } from "zod";

@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 /**
  * Stopping a session's turn is audited once, in the runtime, with where it came from
- * (doc/design/access-control.md "Recorded events"): the WebUI, `/stop` and a stopped progress draft all
+ * (doc/design/access-control.md "Audit"): the WebUI, `/stop` and a stopped progress draft all
  * take the same path.
  */
 

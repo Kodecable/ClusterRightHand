@@ -68,7 +68,7 @@ export interface RuntimeSettings {
 		watchTimeoutMaxMs: number;
 		scrollbackBytes: number;
 	};
-	/** Host metrics collection and per-level bucket retention (doc/design/metrics.md "Settings"). */
+	/** Host metrics collection and per-level bucket retention (doc/design/metrics.md "Storage"). */
 	metrics: {
 		enabled: boolean;
 		intervalMs: number;
@@ -167,7 +167,7 @@ export const DEFAULT_SYSTEM_SETTINGS_PTY: SystemSettingsPty = {
 	scrollbackBytes: 1024 * 1024,
 };
 
-/** The sample intervals metrics may use, in seconds (doc/design/metrics.md "Settings"). */
+/** The sample intervals metrics may use, in seconds (doc/design/metrics.md "Collection"). */
 export const METRICS_INTERVALS = [15, 20, 30, 60] as const;
 
 /** The metrics defaults: collection on, once a minute, and the retention of doc/design/metrics.md "Storage". */
@@ -522,7 +522,7 @@ export function parseSettingValue(key: SettingKey, value: unknown): unknown {
 	}
 }
 
-/** A metrics sample interval: one of the values that divide a minute (doc/design/metrics.md "Settings"). */
+/** A metrics sample interval: one of the values that divide a minute (doc/design/metrics.md "Collection"). */
 function parseMetricsInterval(value: unknown): number {
 	if (typeof value !== "number" || !(METRICS_INTERVALS as readonly number[]).includes(value)) {
 		throw new Error(`metrics.interval must be one of ${METRICS_INTERVALS.join(", ")} seconds`);
@@ -532,7 +532,7 @@ function parseMetricsInterval(value: unknown): number {
 
 /**
  * A metric level's retention: a duration of at least ten buckets of that level, so every read has data to
- * choose from (doc/design/metrics.md "Settings").
+ * choose from (doc/design/metrics.md "Storage").
  */
 function parseMetricRetentionMs(value: unknown, level: MetricLevel): number {
 	const name = `metrics.retention.l${level}`;
@@ -562,7 +562,7 @@ function durationText(ms: number): string {
 }
 
 /**
- * The ordering rule of doc/design/metrics.md "Settings": each level's retention is at least as long as the
+ * The ordering rule of doc/design/metrics.md "Storage": each level's retention is at least as long as the
  * level before it, so a read never chooses a coarser level whose window is shorter. Reports every offending
  * level by its API field path.
  */

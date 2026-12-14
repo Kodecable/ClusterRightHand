@@ -32,7 +32,7 @@ import { useModelPresets, useModels, useSaveModelPreset } from "./api";
 
 const NONE = "__session__";
 
-/** The model page's three model presets (doc/design/webui.md "Models page"). */
+/** The model page's three model presets (doc/design/agent-runtime.md "Model presets"). */
 export function ModelPresetsSection() {
 	const { t } = useLingui();
 	const presets = useModelPresets();

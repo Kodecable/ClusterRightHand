@@ -262,7 +262,7 @@ export interface ExternalCallsTable extends ApprovalColumns {
 
 /** The kind of work a job tracks (doc/design/jobs.md "Scope"). */
 export type JobKind = "exec" | "call" | "subagent";
-/** The one state vocabulary every job kind projects to (doc/design/jobs.md "States"). */
+/** The one state vocabulary every job kind projects to (doc/design/jobs.md "Job model"). */
 export type JobState = "waiting" | "running" | "settled";
 /** What a waiting job waits for; `decision` is a subagent request its parent's agent must decide. */
 export type JobWait = "approval" | "signature" | "quota" | "decision";
@@ -714,7 +714,7 @@ export interface SessionsTable {
 	state: SessionState;
 	/**
 	 * JSON `TodoItem[]` of the root session's current list, written by `todo_write` (doc/design/todo.md
-	 * "Storage"); null when the session never had one or the list was cleared.
+	 * "Storage and API"); null when the session never had one or the list was cleared.
 	 */
 	todos: string | null;
 	/** JSON `TodoItem[]` frozen when a compaction was planned; appended to its summary on every request. */
@@ -825,7 +825,7 @@ export interface ChannelThreadsTable {
 	updated_at: string;
 }
 
-/** One user's preferences (doc/design/data-model.md "User settings"). */
+/** One user's preferences (doc/design/data-model.md "Users, settings, and secrets"). */
 export interface UserSettingsTable {
 	user_id: string;
 	/** The UI and chat-bot language; null uses the browser's choice. */

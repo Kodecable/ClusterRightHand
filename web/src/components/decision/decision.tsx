@@ -12,7 +12,7 @@ import { DECISION_RISK_LABELS } from "./content";
 const RISK_TONES = { low: "muted", medium: "warn", high: "danger" } as const;
 
 /**
- * The one decision card (doc/design/webui.md "Shared components"): the title and its privileged mark, the
+ * The one decision card (doc/design/webui.md "Cross-page UI invariants"): the title and its privileged mark, the
  * grey meta line, Auto Review's risk badge and reason, and the monochrome detail line, then a divider and
  * the panel's own tabs. It mirrors the chat card's line order, so an approval reads the same in the WebUI
  * and in a channel. Every slot is optional; the truncated lines carry their full text in `title`.

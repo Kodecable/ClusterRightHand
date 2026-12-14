@@ -7,7 +7,7 @@ import { useNodeTasks } from "@/features/nodes/api";
 import { useTaskColumns } from "@/features/tasks/task-columns";
 import { taskTitle } from "@/lib/task-title";
 
-/** The node's recent tasks (doc/design/webui.md "Task and task group pages"): newest first; a row opens its task. */
+/** The node's recent tasks: newest first; a row opens its task. */
 export function NodeTaskList({ nodeId }: { nodeId: string }) {
 	const { t, i18n } = useLingui();
 	const tasks = useNodeTasks(nodeId);

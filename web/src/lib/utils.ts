@@ -19,7 +19,7 @@ export const externalLinkClass =
 	"text-primary underline decoration-primary/30 underline-offset-2 transition-colors hover:decoration-primary";
 
 /**
- * A monospace table cell or detail value (doc/design/webui.md "Shared components"): `text-xs` keeps
+ * A monospace table cell or detail value: `text-xs` keeps
  * ids, commands and hashes compact, and `leading-5` gives them the same 20px
  * line box as `text-sm`, so a row's mono value centers on the same line as its
  * text neighbours instead of sitting higher.

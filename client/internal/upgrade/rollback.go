@@ -52,7 +52,7 @@ func isOutcome(step string) bool {
 	return step == OutcomeActivated || step == OutcomeRolledBack || step == OutcomeFailed
 }
 
-// PlanRollback finds the upgrade to undo (doc/design/distribution.md "Upgrade log"). An interrupted
+// PlanRollback finds the upgrade to undo (doc/design/distribution.md "Upgrade log and rollback"). An interrupted
 // upgrade (interruptedUpgrade) comes first. Otherwise it is the latest activated upgrade whose target is
 // the version the units run now, from a lower release. Matching the running version means an upgrade
 // that was already rolled back, by the installer or by hand, is never undone twice, and repeating the

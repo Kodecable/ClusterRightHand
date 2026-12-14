@@ -21,7 +21,7 @@ export interface SessionEvents {
 	applyHistory: (entries: readonly EntryRecord[], historyCursor: string | null) => void;
 	/**
 	 * Bumped when a job of this session may have changed: a `job.changed` event, or a
-	 * `snapshot` because a reconnect may have missed some (doc/design/jobs.md "API"). The
+	 * `snapshot` because a reconnect may have missed some (doc/design/jobs.md "WebUI and API"). The
 	 * background bar refreshes its live levels on every bump.
 	 */
 	jobsRevision: number;

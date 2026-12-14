@@ -30,7 +30,7 @@ import {
 /**
  * Below this much table width the list keeps only the name and the actions: the path already says where a
  * file is. Measured on the list's own box, not the window, because a docked panel or a resizable column
- * narrows the table without the viewport changing (doc/design/webui.md "Shared components").
+ * narrows the table without the viewport changing.
  */
 const COMPACT_WIDTH = 600;
 
@@ -50,7 +50,7 @@ export interface FileListProps {
 }
 
 /**
- * The shared file list (doc/design/webui.md "Shared components"): directories before files in a DataTable, the
+ * The shared file list: directories before files in a DataTable, the
  * actions its source provides, and the preview, move and delete dialogs. The library and node file
  * pages reuse it with their own FileSource; the toolbar and uploads sit outside it.
  */

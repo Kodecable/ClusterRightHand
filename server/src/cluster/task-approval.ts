@@ -106,7 +106,7 @@ export async function decide(
 			audit: false,
 		});
 		if (!rejected) return false;
-		// The rejection is audited as an approval, not as a task.finished (doc/design/access-control.md "Recorded events").
+		// The rejection is audited as an approval, not as a task.finished (doc/design/access-control.md "Audit").
 		core.background("task approval audit failed", auditApproval(core, row, decision));
 		return { kind: "rejected" };
 	});

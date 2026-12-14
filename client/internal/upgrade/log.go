@@ -24,7 +24,7 @@ const (
 	OutcomeFailed     = "failed"
 )
 
-// Entry is one line of the upgrade log (doc/design/distribution.md "Upgrade log").
+// Entry is one line of the upgrade log (doc/design/distribution.md "Upgrade log and rollback").
 type Entry struct {
 	TS        string `json:"ts"`
 	UpgradeID string `json:"upgrade_id"`

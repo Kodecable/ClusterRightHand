@@ -251,7 +251,7 @@ export async function runSsh(
 	// would report.
 	const outputFields = () => ({ ...outputColumns(live.output.snapshot()), output_lines: lines.lines });
 	// An SSH transfer streams directly from or to the stored location on the pooled connection; there
-	// is no data connection (doc/design/library.md "SSH nodes"). A broken descriptor fails the task
+	// is no data connection (doc/design/library.md "File plane"). A broken descriptor fails the task
 	// through the catch below.
 	try {
 		const transferRecord = parseTransferRecord((await core.row(id))?.transfer ?? null);

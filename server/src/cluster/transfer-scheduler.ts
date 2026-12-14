@@ -1,5 +1,5 @@
 /**
- * The file plane's transfer slots (doc/design/library.md "Data connections"): per crha node one
+ * The file plane's transfer slots (doc/design/library.md "File plane"): per crha node one
  * running and four queued, per crhs sixteen running and 256 queued. A task that finds the queue full
  * fails at once with `busy` instead of waiting. Queueing lives here because "queued" means not yet
  * dispatched; when a slot frees, the oldest waiter that fits is promoted.

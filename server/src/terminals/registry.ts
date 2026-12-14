@@ -646,7 +646,7 @@ export class TerminalService implements TerminalSink {
 
 	/**
 	 * Feeds the headless emulator's answers to terminal queries into the terminal's input stream,
-	 * exactly as a viewer's input does (doc/design/pty.md "crhs", "Two continuous byte streams"):
+	 * exactly as a viewer's input does (doc/design/pty.md "crhs", "crha"):
 	 * the same input numbering and the same 64 KiB resend buffer, so a reconnected data connection
 	 * continues them. The emulator is crhs's single responder; browsers forward only user input.
 	 */
@@ -914,7 +914,7 @@ export class TerminalService implements TerminalSink {
 
 	// ---- sizing, input and output ----
 
-	/** Changes the terminal's one size; attaching never resizes it (doc/design/pty.md "Size"). */
+	/** Changes the terminal's one size; attaching never resizes it (doc/design/pty.md "The terminal object"). */
 	async resize(terminal: Terminal, rows: number, cols: number): Promise<void> {
 		if (terminal.closing) throw new TerminalError("closed", "the terminal was closed");
 		if (rows < 1 || cols < 1 || rows > 1000 || cols > 1000) {
