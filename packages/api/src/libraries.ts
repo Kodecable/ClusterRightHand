@@ -20,6 +20,12 @@ import type {
 	SystemSettingsLibrarySchema,
 } from "./schemas/libraries.ts";
 
+/** The largest file count a library limit may be, matching the 32-bit integer column. */
+export const MAX_LIBRARY_FILES = 2_147_483_647;
+
+/** The largest byte limit a library may have, matching JS safe integers over 64-bit storage. */
+export const MAX_LIBRARY_BYTES = Number.MAX_SAFE_INTEGER;
+
 /** The three limits of a library; 0 allows nothing (doc/design/library.md "Metadata and objects"). */
 export type LibraryLimits = z.infer<typeof LibraryLimitsSchema>;
 

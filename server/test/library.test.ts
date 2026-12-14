@@ -180,6 +180,36 @@ describe("library API", () => {
 		expect(((await limits.json()) as { error: string }).error).toMatch(/^files: /);
 	});
 
+	it("accepts 64-bit byte limits up to MAX_SAFE_INTEGER while keeping file count 32-bit", async () => {
+		const largeBytes = 10 * 1024 ** 3;
+		const ok = await call(app, `${lib("user:alice")}/limits`, {
+			method: "PATCH",
+			cookie: admin,
+			body: { fileBytes: largeBytes, totalBytes: Number.MAX_SAFE_INTEGER },
+		});
+		expect(ok.status).toBe(200);
+		expect(
+			((await ok.json()) as { library: { limits: { fileBytes: number; totalBytes: number } } }).library.limits,
+		).toMatchObject({
+			fileBytes: largeBytes,
+			totalBytes: Number.MAX_SAFE_INTEGER,
+		});
+
+		const tooManyFiles = await call(app, `${lib("user:alice")}/limits`, {
+			method: "PATCH",
+			cookie: admin,
+			body: { files: 2_147_483_648 },
+		});
+		expect(tooManyFiles.status).toBe(400);
+
+		const unsafeBytes = await call(app, `${lib("user:alice")}/limits`, {
+			method: "PATCH",
+			cookie: admin,
+			body: { totalBytes: Number.MAX_SAFE_INTEGER + 1 },
+		});
+		expect(unsafeBytes.status).toBe(400);
+	});
+
 	it("uploads, lists by prefix, stats, downloads, renames and deletes", async () => {
 		const data = Buffer.from("hello world\n");
 		const uploaded = await upload(alice, "user:alice", "docs/notes/a.txt", data);

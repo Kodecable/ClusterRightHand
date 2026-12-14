@@ -1,4 +1,4 @@
-import type { LibraryView } from "@crh/api";
+import { type LibraryView, MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES } from "@crh/api";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
@@ -11,8 +11,6 @@ import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/api/client";
 import { useUpdateLibraryLimits } from "./api";
 
-const MAX_LIMIT = 2_147_483_647;
-
 /**
  * An administrator's **Edit limits** dialog (doc/design/library.md "Metadata and objects"). A limit
  * of 0 allows nothing; lowering a limit below the current usage leaves the library as it is, and no
@@ -24,13 +22,17 @@ export function LibraryLimitsDialog({ library, onClose }: { library: LibraryView
 	const [error, setError] = useState<string>();
 	const schema = useMemo(() => {
 		const sizeMessage = t`Enter a size such as 32M or 1048576.`;
-		const size = z
-			.number(sizeMessage)
-			.int(sizeMessage)
-			.min(0, sizeMessage)
-			.max(MAX_LIMIT, t`Enter a size of at most ${MAX_LIMIT} bytes.`);
+		const maxByteMessage = (() => {
+			const MAX_LIMIT = MAX_LIBRARY_BYTES;
+			return t`Enter a size of at most ${MAX_LIMIT} bytes.`;
+		})();
+		const maxFileMessage = (() => {
+			const MAX_LIMIT = MAX_LIBRARY_FILES;
+			return t`Enter a whole number between 0 and ${MAX_LIMIT}.`;
+		})();
+		const size = z.number(sizeMessage).int(sizeMessage).min(0, sizeMessage).max(MAX_LIBRARY_BYTES, maxByteMessage);
 		return z.object({
-			files: z.number(t`Enter a whole number between 0 and ${MAX_LIMIT}.`).int().min(0).max(MAX_LIMIT),
+			files: z.number(maxFileMessage).int().min(0).max(MAX_LIBRARY_FILES),
 			fileBytes: size,
 			totalBytes: size,
 		});

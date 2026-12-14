@@ -1,4 +1,4 @@
-import type { SystemSettings } from "@crh/api";
+import { MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES, type SystemSettings } from "@crh/api";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
@@ -12,8 +12,6 @@ import { useSaveSystemSettings } from "./api";
 import { applyServerFieldErrors } from "./form";
 import { SettingsSection } from "./section-form";
 
-const MAX_LIMIT = 2_147_483_647;
-
 /**
  * The default limits new libraries copy (doc/guide/reference/crhs-config.md "System settings" and
  * doc/design/library.md "Metadata and objects"). Changing them does not touch an existing library.
@@ -23,13 +21,17 @@ export function LibraryDefaultsSection({ settings, defaults }: { settings: Syste
 	const save = useSaveSystemSettings();
 	const [error, setError] = useState<unknown>();
 	const schema = useMemo(() => {
-		const limit = z.number(t`Enter a whole number between 0 and ${MAX_LIMIT}.`).int().min(0).max(MAX_LIMIT);
+		const maxFileMessage = (() => {
+			const MAX_LIMIT = MAX_LIBRARY_FILES;
+			return t`Enter a whole number between 0 and ${MAX_LIMIT}.`;
+		})();
+		const limit = z.number(maxFileMessage).int().min(0).max(MAX_LIBRARY_FILES);
 		const sizeMessage = t`Enter a size such as 32M or 1048576.`;
-		const size = z
-			.number(sizeMessage)
-			.int(sizeMessage)
-			.min(0, sizeMessage)
-			.max(MAX_LIMIT, t`Enter a size of at most ${MAX_LIMIT} bytes.`);
+		const maxByteMessage = (() => {
+			const MAX_LIMIT = MAX_LIBRARY_BYTES;
+			return t`Enter a size of at most ${MAX_LIMIT} bytes.`;
+		})();
+		const size = z.number(sizeMessage).int(sizeMessage).min(0, sizeMessage).max(MAX_LIBRARY_BYTES, maxByteMessage);
 		return z.object({
 			userFiles: limit,
 			userFileBytes: size,

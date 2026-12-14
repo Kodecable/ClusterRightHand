@@ -7,7 +7,7 @@
 
 import { once } from "node:events";
 import { PassThrough, type Readable } from "node:stream";
-import type { LibraryFile, LibraryLimitsPatch } from "@crh/api";
+import { type LibraryFile, type LibraryLimitsPatch, MAX_LIBRARY_BYTES, MAX_LIBRARY_FILES } from "@crh/api";
 import { type Selectable, sql } from "kysely";
 import { getServerLogger } from "../logging/logging.ts";
 import type { Db } from "../storage/db.ts";
@@ -26,8 +26,6 @@ const log = getServerLogger("library");
 export type LibraryFileRow = Selectable<LibraryFilesTable>;
 export type LibraryRow = Selectable<LibrariesTable>;
 
-/** The largest a library limit may be, matching the database's 32-bit integer column. */
-const MAX_LIMIT = 2_147_483_647;
 /** How many `name (n)` candidates an upload with `rename` tries before giving up. */
 const MAX_RENAME_ATTEMPTS = 1000;
 
@@ -479,9 +477,10 @@ export async function moveLibraryFile(
 /** Applies an administrators' limits change; omitted fields keep their value. */
 export async function updateLibraryLimits(db: Db, libraryId: string, patch: LibraryLimitsPatch): Promise<LibraryRow> {
 	const set: Partial<Pick<LibraryRow, "max_files" | "max_file_bytes" | "max_total_bytes">> = {};
-	if (patch.files !== undefined) set.max_files = parseLimit(patch.files, "files");
-	if (patch.fileBytes !== undefined) set.max_file_bytes = parseLimit(patch.fileBytes, "fileBytes");
-	if (patch.totalBytes !== undefined) set.max_total_bytes = parseLimit(patch.totalBytes, "totalBytes");
+	if (patch.files !== undefined) set.max_files = parseLimit(patch.files, "files", MAX_LIBRARY_FILES);
+	if (patch.fileBytes !== undefined) set.max_file_bytes = parseLimit(patch.fileBytes, "fileBytes", MAX_LIBRARY_BYTES);
+	if (patch.totalBytes !== undefined)
+		set.max_total_bytes = parseLimit(patch.totalBytes, "totalBytes", MAX_LIBRARY_BYTES);
 	if (Object.keys(set).length > 0) {
 		const result = await db.updateTable("libraries").set(set).where("id", "=", libraryId).executeTakeFirst();
 		if (result.numUpdatedRows === 0n) throw new NotFoundError("no such library");
@@ -491,9 +490,9 @@ export async function updateLibraryLimits(db: Db, libraryId: string, patch: Libr
 	return row;
 }
 
-function parseLimit(value: unknown, name: string): number {
-	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_LIMIT) {
-		throw new UserError(`${name} must be an integer between 0 and ${MAX_LIMIT}`);
+function parseLimit(value: unknown, name: string, max: number): number {
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > max) {
+		throw new UserError(`${name} must be an integer between 0 and ${max}`);
 	}
 	return value;
 }

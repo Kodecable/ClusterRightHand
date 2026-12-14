@@ -1,11 +1,13 @@
-import type {
-	LibraryLimits,
-	SystemSettings,
-	SystemSettingsLibrary,
-	SystemSettingsMetrics,
-	SystemSettingsPty,
-	SystemSettingsRepetitionDetection,
-	SystemSettingsRetention,
+import {
+	type LibraryLimits,
+	MAX_LIBRARY_BYTES,
+	MAX_LIBRARY_FILES,
+	type SystemSettings,
+	type SystemSettingsLibrary,
+	type SystemSettingsMetrics,
+	type SystemSettingsPty,
+	type SystemSettingsRepetitionDetection,
+	type SystemSettingsRetention,
 } from "@crh/api";
 import { SystemSettingsRepetitionDetectionSchema } from "@crh/api/schemas";
 import { configureHashGate } from "../auth/hash-gate.ts";
@@ -453,12 +455,13 @@ export function parseSettingValue(key: SettingKey, value: unknown): unknown {
 		case "listen.real_ip_header":
 			return parseHeaderName(value, "listen.real_ip_header");
 		case "library.user_files":
+		case "library.user_group_files":
+			return parseLibraryLimit(value, key, MAX_LIBRARY_FILES);
 		case "library.user_file_bytes":
 		case "library.user_total_bytes":
-		case "library.user_group_files":
 		case "library.user_group_file_bytes":
 		case "library.user_group_total_bytes":
-			return parseLibraryLimit(value, key);
+			return parseLibraryLimit(value, key, MAX_LIBRARY_BYTES);
 		case "attachments.inline_text_bytes":
 		case "attachments.inline_total_bytes":
 		case "image_cache.disk_bytes":
@@ -582,10 +585,10 @@ function metricsRetentionProblems(retention: SystemSettingsMetrics["retention"])
 	return problems;
 }
 
-/** A library limit: an integer from 0 (nothing allowed) to the largest 32-bit signed integer. */
-function parseLibraryLimit(value: unknown, name: string): number {
+/** A library limit: an integer from 0 (nothing allowed) to `max`. */
+function parseLibraryLimit(value: unknown, name: string, max: number): number {
 	const limit = parseInteger(value, name, 0);
-	if (limit > 2_147_483_647) throw new Error(`${name} must be an integer <= 2147483647`);
+	if (limit > max) throw new Error(`${name} must be an integer <= ${max}`);
 	return limit;
 }
 
@@ -773,6 +776,7 @@ export function parseSettingsPatch(body: unknown): SettingValues {
 						values[`library.${prefix}_${setting}` as SettingKey] = parseLibraryLimit(
 							limits[field],
 							`library.${owner}.${field}`,
+							field === "files" ? MAX_LIBRARY_FILES : MAX_LIBRARY_BYTES,
 						);
 					});
 				}
@@ -992,9 +996,9 @@ function resolveMetrics(wire: SystemSettingsMetrics): RuntimeSettings["metrics"]
 
 function validateLibraryLimits(limits: LibraryLimits, name: string): LibraryLimits {
 	return {
-		files: parseLibraryLimit(limits.files, `${name}.files`),
-		fileBytes: parseLibraryLimit(limits.fileBytes, `${name}.fileBytes`),
-		totalBytes: parseLibraryLimit(limits.totalBytes, `${name}.totalBytes`),
+		files: parseLibraryLimit(limits.files, `${name}.files`, MAX_LIBRARY_FILES),
+		fileBytes: parseLibraryLimit(limits.fileBytes, `${name}.fileBytes`, MAX_LIBRARY_BYTES),
+		totalBytes: parseLibraryLimit(limits.totalBytes, `${name}.totalBytes`, MAX_LIBRARY_BYTES),
 	};
 }
 
