@@ -66,7 +66,7 @@ export function BackgroundBar({
 				<TodoSide todos={todos} isMobile={isMobile} />
 			) : showGoal ? (
 				<span
-					className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground"
+					className="inline-flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 border border-transparent px-2.5 py-1.5 text-xs text-muted-foreground"
 					data-testid="todo-bar"
 					data-empty="true"
 				>
@@ -91,9 +91,9 @@ export function BackgroundBar({
 	);
 	if (isMobile) {
 		return (
-			<div className="mx-3 mb-0 rounded-xl bg-popover/80 backdrop-blur">
+			<div className="mx-3 mb-0 shrink-0 rounded-xl bg-popover/80 backdrop-blur">
 				<div
-					className="mx-auto flex w-full max-w-(--session-column) min-w-0 items-center gap-0.5 overflow-x-hidden"
+					className="mx-auto flex h-7 w-full max-w-(--session-column) min-w-0 items-center gap-0.5 overflow-x-hidden"
 					data-testid="background-bar-content"
 				>
 					{content}
@@ -102,9 +102,9 @@ export function BackgroundBar({
 		);
 	}
 	return (
-		<div className="mx-3 mb-0 rounded-xl bg-popover/80 backdrop-blur" data-testid="background-bar-shell">
+		<div className="mx-3 mb-0 shrink-0 rounded-xl bg-popover/80 backdrop-blur" data-testid="background-bar-shell">
 			<div
-				className="mx-auto flex w-full max-w-(--session-column) min-w-0 items-center gap-0.5 overflow-x-hidden"
+				className="mx-auto flex h-7 w-full max-w-(--session-column) min-w-0 items-center gap-0.5 overflow-x-hidden"
 				data-testid="background-bar-content"
 			>
 				{content}
@@ -161,7 +161,7 @@ function BackgroundJobsSide({
 		return (
 			<span
 				className={cn(
-					"inline-flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground",
+					"inline-flex h-7 min-w-0 items-center gap-1.5 border border-transparent px-2.5 py-1.5 text-xs text-muted-foreground",
 					balanced ? "flex-1" : "max-w-[55%] shrink-0",
 				)}
 				data-testid="background-bar"
@@ -178,7 +178,7 @@ function BackgroundJobsSide({
 			variant="ghost"
 			size="xs"
 			className={cn(
-				"min-w-0 justify-start gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50",
+				"h-7 min-w-0 justify-start gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50",
 				balanced ? "flex-1" : "max-w-[55%] shrink-0",
 			)}
 			data-testid="background-bar"
@@ -259,7 +259,7 @@ function TodoSide({ todos, isMobile }: { todos: readonly TodoItem[]; isMobile: b
 			type="button"
 			variant="ghost"
 			size="xs"
-			className="min-w-0 flex-1 justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
+			className="h-7 min-w-0 flex-1 justify-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
 			data-testid="todo-bar"
 			aria-label={t`Todo list`}
 			aria-expanded={open}

@@ -344,4 +344,65 @@ describe("BackgroundBar todo side", () => {
 		expect(within(sheet).getByText("Todo list")).toBeInTheDocument();
 		expect(within(sheet).getAllByRole("listitem")).toHaveLength(5);
 	});
+
+	test("keeps a fixed row height across pending, empty, and active job/todo states", async () => {
+		let resolveJobs: ((response: Response) => void) | undefined;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				() =>
+					new Promise<Response>((resolve) => {
+						resolveJobs = resolve;
+					}),
+			),
+		);
+		const view = await renderWithRouter(
+			<BackgroundBar sessionId="s-pending" isOwner revision={0} isRoot={false} todos={null} />,
+		);
+		expect(screen.getByTestId("background-bar-shell")).toHaveClass("shrink-0");
+		expect(screen.getByTestId("background-bar-content")).toHaveClass("h-7");
+		expect(screen.queryByTestId("background-bar")).not.toBeInTheDocument();
+
+		resolveJobs?.(json({ items: [], nextCursor: null }));
+		const emptyJobs = await screen.findByTestId("background-bar");
+		expect(emptyJobs).toHaveClass("h-7", "border", "border-transparent");
+		expect(emptyJobs).not.toHaveClass("h-6");
+
+		view.unmount();
+		mockJobs({});
+		const emptyRoot = await renderWithRouter(
+			<BackgroundBar
+				sessionId="s-empty"
+				isOwner
+				revision={0}
+				isRoot
+				todos={null}
+				goal={{ value: null, open: false, onOpenChange: vi.fn() }}
+			/>,
+		);
+		expect(await screen.findByTestId("background-bar")).toHaveClass("h-7", "border", "border-transparent");
+		expect(screen.getByTestId("todo-bar")).toHaveClass("h-7", "border", "border-transparent");
+		expect(screen.getByTestId("goal-bar")).toHaveClass("h-7");
+		expect(screen.getByTestId("goal-bar")).not.toHaveClass("h-6");
+
+		emptyRoot.unmount();
+		mockJobs({ "s-active": [RUNNING_TASK] });
+		await renderWithRouter(
+			<BackgroundBar
+				sessionId="s-active"
+				isOwner
+				revision={0}
+				isRoot
+				todos={TODOS}
+				goal={{ value: null, open: false, onOpenChange: vi.fn() }}
+			/>,
+		);
+		const activeJobs = await screen.findByTestId("background-bar");
+		expect(activeJobs).toHaveClass("h-7");
+		expect(activeJobs).not.toHaveClass("h-6");
+		expect(screen.getByTestId("todo-bar")).toHaveClass("h-7");
+		expect(screen.getByTestId("todo-bar")).not.toHaveClass("h-6");
+		expect(screen.getByTestId("goal-bar")).toHaveClass("h-7");
+		expect(screen.getByTestId("goal-bar")).not.toHaveClass("h-6");
+	});
 });

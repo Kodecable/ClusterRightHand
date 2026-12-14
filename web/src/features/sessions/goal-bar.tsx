@@ -42,7 +42,7 @@ export function GoalSide({
 			type="button"
 			variant="ghost"
 			size="xs"
-			className="min-w-0 flex-1 justify-end gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
+			className="h-7 min-w-0 flex-1 justify-end gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-normal text-muted-foreground hover:bg-accent/50"
 			data-testid="goal-bar"
 			aria-label={label}
 			aria-expanded={open}
