@@ -152,19 +152,58 @@ beforeEach(() => {
 	fixture.terminals = [
 		terminal({ id: "pty-1" }),
 		terminal({ id: "pty-2", title: "deploy", userId: "user-2" }),
-		// A privileged terminal waiting for its signature.
+		// A person-opened privileged terminal waiting for its signature.
 		terminal({ id: "pty-3", state: "opening", authorizationPhase: "waiting" }),
-		// A terminal whose rule approval is waiting.
+		// An agent-opened terminal waiting on pty.create rule approval.
 		terminal({
 			id: "pty-4",
 			state: "opening",
+			creatingSessionId: "session-1",
 			approvalRequest: {
 				kind: "pty",
 				id: "pty-4",
 				phase: "awaiting_user",
-				source: { type: "user", userId: "user-1", username: "ops" },
-				action: { type: "exec", command: "sh" },
+				source: { type: "session", sessionId: "session-1", title: "Session" },
+				action: { type: "pty.create", argv: ["sh"] },
 				privileged: true,
+				alwaysAllow: [],
+			},
+		}),
+		// A running terminal with a pending pty.io approval from an agent tool call.
+		terminal({
+			id: "pty-5",
+			state: "running",
+			approvalRequest: {
+				kind: "pty",
+				id: "pty-5",
+				phase: "awaiting_user",
+				source: { type: "session", sessionId: "session-1", title: "Session" },
+				action: { type: "pty.io", input: "ls", keys: ["Enter"] },
+				privileged: false,
+				alwaysAllow: [],
+			},
+		}),
+		// An agent-opened privileged terminal waiting for its signature.
+		terminal({
+			id: "pty-6",
+			state: "opening",
+			creatingSessionId: "session-1",
+			privileged: true,
+			authorizationPhase: "waiting",
+		}),
+		// Another user's opening terminal waiting on its pty.create approval.
+		terminal({
+			id: "pty-7",
+			userId: "user-2",
+			state: "opening",
+			creatingSessionId: "session-2",
+			approvalRequest: {
+				kind: "pty",
+				id: "pty-7",
+				phase: "awaiting_user",
+				source: { type: "session", sessionId: "session-2", title: "Other Session" },
+				action: { type: "pty.create", argv: ["sh"] },
+				privileged: false,
 				alwaysAllow: [],
 			},
 		}),
@@ -241,10 +280,10 @@ describe("terminals in the session tools dock", () => {
 		expect(fixture.associate).not.toHaveBeenCalled();
 	});
 
-	test("a privileged terminal's signature wait is signed in the column", async () => {
+	test("a privileged terminal's opening signature wait is signed in the column", async () => {
 		fixture.pickTerminal = "pty-3";
 		await openDock();
-		const panel = await openTerminalDialog("open");
+		let panel = await openTerminalDialog("open");
 		await userEvent.click(panel.getByTestId("pick-terminal"));
 		await userEvent.click(panel.getByRole("button", { name: "Open" }));
 
@@ -252,9 +291,19 @@ describe("terminals in the session tools dock", () => {
 		expect(await screen.findByTestId("session-tools-terminal-signature")).toHaveTextContent("pty-3");
 		// The screen stays unmounted until the terminal opens; the panel is the whole column for now.
 		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
+
+		// An agent-opened privileged terminal's own opening signature wait also renders here.
+		fixture.pickTerminal = "pty-6";
+		await userEvent.click(screen.getByTestId("session-tools-new-tab"));
+		panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
+
+		expect(await screen.findByTestId("session-tools-terminal-signature")).toHaveTextContent("pty-6");
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
 	});
 
-	test("an agent's rule approval is decided in the column", async () => {
+	test("this terminal's own pty.create approval is decided in the column", async () => {
 		fixture.pickTerminal = "pty-4";
 		await openDock();
 		const panel = await openTerminalDialog("open");
@@ -263,6 +312,30 @@ describe("terminals in the session tools dock", () => {
 
 		await userEvent.click(await screen.findByTestId("approval-panel"));
 		expect(fixture.decide).toHaveBeenCalledWith({ id: "pty-4", body: { decision: "approve" } }, expect.anything());
+	});
+
+	test("non-create approvals do not render a second approval panel in the column", async () => {
+		fixture.pickTerminal = "pty-5";
+		await openDock();
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
+
+		expect(await screen.findByTestId("terminal-view")).toBeInTheDocument();
+		expect(screen.queryByTestId("session-tools-terminal-approval")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("approval-panel")).not.toBeInTheDocument();
+	});
+
+	test("another user's opening pty.create approval shows the waiting message instead of an approval panel", async () => {
+		fixture.pickTerminal = "pty-7";
+		await openDock();
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
+
+		expect(await screen.findByTestId("session-tools-terminal-opening")).toBeInTheDocument();
+		expect(screen.queryByTestId("session-tools-terminal-approval")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
 	});
 
 	test("the arrow keys move between the strip's tabs", async () => {

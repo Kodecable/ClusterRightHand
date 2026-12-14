@@ -82,13 +82,19 @@ export const IDLE_SWEEP_MS = 1_000;
 
 /**
  * Whether a terminal is waiting for its owner's signature right now (doc/design/pty.md "Privilege").
- * The wait is exactly `opening` with an authorization and no `path`: `path` is set when a signature or
- * crhs's own authorization is taken and `pty.open` is sent, and reset only when crha refuses it and the
- * open is replanned. So from the moment the plan is sent there is nothing left to sign or reject, even
- * before crha answers.
+ * The wait is `opening` with no pending rule approval, an authorization and no `path`: a rule approval
+ * still holds the open before planning starts, and `path` is set when a signature or crhs's own
+ * authorization is taken and `pty.open` is sent (reset only when crha refuses it and the open is
+ * replanned). So neither before rule approval finishes nor after the plan is sent is there anything to
+ * sign or reject.
  */
 export function awaitingSignature(terminal: Terminal): boolean {
-	return terminal.state === "opening" && terminal.authorization !== null && terminal.authorization.path === null;
+	return (
+		terminal.state === "opening" &&
+		terminal.approval === null &&
+		terminal.authorization !== null &&
+		terminal.authorization.path === null
+	);
 }
 
 export interface TerminalServiceOptions {
@@ -314,8 +320,12 @@ export class TerminalService implements TerminalSink {
 			} else {
 				authorizationPhase = "preparing";
 			}
-		} else if (terminal.authorization !== null) {
-			// A planned path means `pty.open` was sent: the wait ended, whatever answers the node.
+		} else if (
+			terminal.authorization !== null &&
+			(terminal.authorization.path !== null || terminal.state !== "opening")
+		) {
+			// A planned path (or a terminal past `opening`) means the signature wait ended; while a rule
+			// approval still holds an opening terminal, signature planning has not started yet.
 			authorizationPhase = "ended";
 		}
 		const approval = terminal.approval;
@@ -428,7 +438,7 @@ export class TerminalService implements TerminalSink {
 			actor: { type: "user", id: input.user.userId, onBehalfOfUserId: input.user.userId },
 			username: input.user.username,
 		});
-		if (terminal.authorization !== null) {
+		if (this.#beginAuthorization(terminal, prepared)) {
 			// Plan now, so a node that cannot authorize the terminal refuses the POST instead of leaving an
 			// opening terminal that will never run. When options are planned the page polls the wait, and
 			// the open continues after a signature.
@@ -514,7 +524,7 @@ export class TerminalService implements TerminalSink {
 					);
 				}
 			}
-			if (terminal.authorization !== null) {
+			if (this.#beginAuthorization(terminal, prepared)) {
 				await this.#planAndOpen(terminal);
 				await this.#waitForRunning(terminal);
 			} else {
@@ -611,21 +621,9 @@ export class TerminalService implements TerminalSink {
 			inputSent: 0,
 			inputStart: 0,
 			inputBuffer: new Uint8Array(0),
-			// Only a forward node authorizes a privileged terminal; native mode runs it without an
-			// authorization, and a mode without a privileged channel refuses it on the node
-			// (doc/design/pty.md "Privilege").
-			authorization:
-				prepared.privileged && prepared.node.privileged_mode === "forward"
-					? {
-							options: [],
-							crhsRejected: null,
-							rejectedBefore: null,
-							attempt: 1,
-							lastRejection: null,
-							path: null,
-							updatedAt: new Date().toISOString(),
-						}
-					: null,
+			// Populated by #beginAuthorization once any pty.create rule approval has passed, so a pending
+			// rule approval (or its async setup) can never expose or trigger signature planning early.
+			authorization: null,
 			approval: null,
 			approvalDecision: null,
 			watches: new Map(),
@@ -702,13 +700,35 @@ export class TerminalService implements TerminalSink {
 
 	// ---- privileged authorization ----
 
+	/**
+	 * Starts privileged authorization tracking for a forward-mode node once rule approval (if any) has
+	 * passed. Native mode runs without an authorization, and a mode without a privileged channel refuses
+	 * it on the node (doc/design/pty.md "Privilege").
+	 */
+	#beginAuthorization(terminal: Terminal, prepared: PreparedOpen): boolean {
+		if (!prepared.privileged || prepared.node.privileged_mode !== "forward") return false;
+		if (terminal.closing || terminal.state !== "opening" || this.#terminals.get(terminal.id) !== terminal) {
+			return true;
+		}
+		terminal.authorization = {
+			options: [],
+			crhsRejected: null,
+			rejectedBefore: null,
+			attempt: 1,
+			lastRejection: null,
+			path: null,
+			updatedAt: new Date().toISOString(),
+		};
+		return true;
+	}
+
 	/** Tells the runtime that an agent-created terminal's signature wait may have started or ended. */
 	#notifyAuthorization(terminal: Terminal): void {
 		if (terminal.createdBySessionId !== null) this.#onAuthorizationChanged(terminal.createdBySessionId);
 	}
 
 	async #planAndOpen(terminal: Terminal): Promise<void> {
-		if (terminal.closing || terminal.state !== "opening") return;
+		if (terminal.closing || !awaitingSignature(terminal)) return;
 		const auth = terminal.authorization;
 		if (auth === null) return;
 		const plan = await this.#cluster.planTerminalAuthorization({
@@ -722,7 +742,7 @@ export class TerminalService implements TerminalSink {
 			rejectedBefore: auth.rejectedBefore,
 			currentOptions: auth.options,
 		});
-		if (terminal.closing || terminal.state !== "opening" || this.#terminals.get(terminal.id) !== terminal) return;
+		if (terminal.closing || !awaitingSignature(terminal) || this.#terminals.get(terminal.id) !== terminal) return;
 		if (plan.kind === "failure") {
 			this.#failOpen(terminal, new TerminalError(plan.code, plan.message));
 			return;
@@ -1461,7 +1481,7 @@ export class TerminalService implements TerminalSink {
 	pendingAuthorizations(): Terminal[] {
 		const waiting: Terminal[] = [];
 		for (const terminal of this.#terminals.values()) {
-			if (awaitingSignature(terminal) && terminal.approval === null && terminal.createdBySessionId !== null) {
+			if (awaitingSignature(terminal) && terminal.createdBySessionId !== null) {
 				waiting.push(terminal);
 			}
 		}
@@ -1480,7 +1500,7 @@ export class TerminalService implements TerminalSink {
 	/** Whether a session's tool call waits for its agent-created privileged terminal's signature. */
 	hasPendingAuthorization(sessionId: string): boolean {
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.createdBySessionId === sessionId && awaitingSignature(terminal) && terminal.approval === null) {
+			if (terminal.createdBySessionId === sessionId && awaitingSignature(terminal)) {
 				return true;
 			}
 		}
@@ -1491,7 +1511,7 @@ export class TerminalService implements TerminalSink {
 	pendingAuthorizationSessions(): Set<string> {
 		const sessions = new Set<string>();
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.createdBySessionId !== null && awaitingSignature(terminal) && terminal.approval === null) {
+			if (terminal.createdBySessionId !== null && awaitingSignature(terminal)) {
 				sessions.add(terminal.createdBySessionId);
 			}
 		}
@@ -1586,14 +1606,14 @@ export class TerminalService implements TerminalSink {
 
 	onTrustSummary(nodeId: string): void {
 		for (const terminal of [...this.#terminals.values()]) {
-			if (terminal.nodeId !== nodeId || terminal.state !== "opening" || !terminal.privileged) continue;
+			if (terminal.nodeId !== nodeId || !awaitingSignature(terminal)) continue;
 			this.#background("planning a terminal authorization failed", this.#planAndOpen(terminal));
 		}
 	}
 
 	onAuthorizationSubmitted(userId: string, payload: { taskIds: readonly string[] | null }): void {
 		for (const terminal of [...this.#terminals.values()]) {
-			if (terminal.state !== "opening" || !terminal.privileged || terminal.userId !== userId) continue;
+			if (terminal.userId !== userId || !awaitingSignature(terminal)) continue;
 			if (payload.taskIds !== null && !payload.taskIds.includes(terminal.id)) continue;
 			this.#background("planning a terminal authorization failed", this.#planAndOpen(terminal));
 		}

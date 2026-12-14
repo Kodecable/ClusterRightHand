@@ -5,7 +5,7 @@
  */
 import { generateKeyPair } from "@crh/noise";
 import type { TrustEntry } from "@crh/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionUser } from "../src/auth/sessions.ts";
 import { Cluster } from "../src/cluster/cluster.ts";
 import type { ServerIdentity } from "../src/cluster/identity.ts";
@@ -719,6 +719,44 @@ describe("terminal tools", () => {
 		expect(resLiteral.content.map((b) => b.text).join("\n")).toBe(
 			'[error authorization_declined: reviewer(user): "the owner rejected the authorization"]',
 		);
+
+		// While a privileged pty_open is still waiting on pty.create rule approval, signature planning has
+		// not started yet: the view must not report authorizationPhase: "preparing" beside approvalRequest,
+		// and cluster trust/authorization events must not plan or open the terminal before the rule passes.
+		await setRulePreset(db, { type: "user", id: owner.id }, "ask");
+		const planSpy = vi.spyOn(cluster, "planTerminalAuthorization");
+		const pendingRule = callTool(
+			ptyOpenTool,
+			{ node: privNode.id, argv: ["/bin/sh"], privileged: true, idle_timeout: 60 },
+			toolCtx,
+			{ via: "session" },
+		);
+		const waitingRule = await waitFor("privileged pty.create rule approval", () => terminals.pendingApprovals()[0]);
+		const ruleView = await terminals.view(waitingRule.terminal);
+		expect(ruleView.approvalRequest?.action).toEqual({ type: "pty.create", argv: ["/bin/sh"] });
+		expect(ruleView.authorizationPhase).toBeNull();
+		expect(ruleView.authorization).toBeNull();
+		expect(() => terminals.rejectAuthorization(waitingRule.terminal, "too early")).toThrow("not waiting");
+
+		terminals.onTrustSummary(privNode.id);
+		terminals.onAuthorizationSubmitted(owner.id, { taskIds: null });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(planSpy).not.toHaveBeenCalled();
+		expect(terminals.pendingAuthorizations()).toEqual([]);
+		const ruleViewAfterEvents = await terminals.view(waitingRule.terminal);
+		expect(ruleViewAfterEvents.authorizationPhase).toBeNull();
+		expect(ruleViewAfterEvents.authorization).toBeNull();
+		planSpy.mockRestore();
+
+		// Approving the rule hands off to the signature wait.
+		await terminals.decideApproval(waitingRule.terminal, user, { decision: "approve" });
+		const waitingSig = await waitFor("signature wait after rule approval", () => terminals.pendingAuthorizations()[0]);
+		const sigView = await terminals.view(waitingSig);
+		expect(sigView.approvalRequest).toBeNull();
+		expect(["preparing", "waiting"]).toContain(sigView.authorizationPhase);
+		terminals.rejectAuthorization(waitingSig, "stop");
+		const resAfterRule = await pendingRule;
+		expect(resAfterRule.isError).toBe(true);
 	});
 
 	/** Sends text in data frames the noise cipher accepts (one message is at most 64 KiB). */

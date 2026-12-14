@@ -7,6 +7,7 @@ import type {
 	PtyView,
 } from "@crh/api";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { enc, http } from "@/lib/api/client";
 
 export const terminalKeys = {
@@ -158,6 +159,16 @@ export function useDecideTerminalApproval() {
 		meta: { toast: false },
 		mutationFn: ({ id, body }: DecideTerminalApprovalInput) =>
 			http.post<{ ok: true }>(`/ptys/${enc(id)}/approval`, body),
-		onSuccess: (_result, { id }) => invalidateTerminal(queryClient, id),
+		onSuccess: (_result, { id }) => {
+			invalidateTerminal(queryClient, id);
+			invalidatePendingDecisions(queryClient);
+		},
+		onError: (error, { id }) => {
+			// 409 means someone else (or another surface) decided first: refresh both views immediately.
+			if (typeof error === "object" && error !== null && "status" in error && error.status === 409) {
+				invalidateTerminal(queryClient, id);
+				invalidatePendingDecisions(queryClient);
+			}
+		},
 	});
 }

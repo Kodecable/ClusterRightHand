@@ -14,7 +14,6 @@ import { TerminalView, type TerminalViewHandle } from "@/features/terminals/term
 import { isNotFound } from "@/lib/api/client";
 import { useAuth } from "@/lib/session";
 import { terminalCommand, terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
-import { cn } from "@/lib/utils";
 
 /**
  * One terminal in a dock tab (doc/design/webui.md "Session tools"): the same viewer as `/terminals/:id`, with
@@ -22,9 +21,12 @@ import { cn } from "@/lib/utils";
  * panel** is an explicit resize — every viewer adopts it — rather than an automatic fit; it takes the grid
  * this column's area holds (its own shape, not the 80:24 one) so the text stays at the default size.
  *
- * A wait is decided here too: a privileged terminal's signature wait and an agent's rule approval render the
- * same shared panels as the terminal's page, above the screen, so opening a terminal in the column never
- * sends the person to another page to unblock it. The page link keeps the viewer list and the associations.
+ * Waits blocking this terminal itself from opening are decided here: while the terminal is `opening`, its
+ * own `pty.create` rule approval or opening signature wait renders the same shared panel as the terminal's
+ * page, so opening the terminal in the column never sends the person to another page to unblock it. Any
+ * other approval (such as `pty.io` tool calls once the terminal is running) belongs to the session's
+ * decision dock or `/terminals/:id`, never a second panel in this tab. The page link keeps the viewer list
+ * and the associations.
  */
 export function TerminalTab({
 	ptyId,
@@ -44,11 +46,24 @@ export function TerminalTab({
 	const viewer = useRef<TerminalViewHandle>(null);
 	const [live, setLive] = useState<{ state?: string; title?: string; rows?: number; cols?: number }>({});
 	const view = terminal.data;
-	const approval = view?.approvalRequest ?? undefined;
+	const opening = view?.state === "opening";
+	const rawApproval = view?.approvalRequest ?? undefined;
+	// Only waits blocking this terminal itself from opening belong in the dock tab: its own `pty.create`
+	// approval or opening signature wait. Later `pty.io` tool-call approvals are decided in the session's
+	// decision dock instead of rendering a second panel over the terminal screen.
+	const approval =
+		opening &&
+		rawApproval !== undefined &&
+		rawApproval.kind === "pty" &&
+		rawApproval.id === ptyId &&
+		rawApproval.action.type === "pty.create"
+			? rawApproval
+			: undefined;
 	// The signature wait is the same request the terminal's page builds, so both read alike.
-	const signatureRequest = view === undefined ? undefined : terminalSignatureRequest(view, t`Login shell`);
+	const signatureRequest = opening && view !== undefined ? terminalSignatureRequest(view, t`Login shell`) : undefined;
 	// Only the terminal's user decides its rule approval; anyone the server lets sign sees the signature wait.
 	const mayDecide = approval !== undefined && (currentUser === null || currentUser.id === view?.userId);
+	const showApproval = approval !== undefined && mayDecide;
 	// A state frame carries the program's title before the next poll does, so it wins when present.
 	const heading = view === undefined ? "" : terminalHeading(live.title ?? view.title, view.argv, t`Terminal`);
 	const running = (live.state ?? view?.state) === "running";
@@ -139,38 +154,32 @@ export function TerminalTab({
 				</Button>
 			</div>
 			<ErrorText error={resize.error} />
-			{signatureRequest !== undefined && (
-				<div
-					className={cn("min-h-0 overflow-y-auto", view.state === "opening" ? "flex-1" : "max-h-[50%] shrink-0")}
-					data-testid="session-tools-terminal-signature"
-				>
-					<PtySignatureWait
-						terminalId={ptyId}
-						request={signatureRequest}
-						variant="inline"
-						onChanged={() => void terminal.refetch()}
-					/>
-				</div>
-			)}
-			{approval !== undefined && mayDecide && (
-				<div
-					className={cn("min-h-0 overflow-y-auto", view.state === "opening" ? "flex-1" : "max-h-[50%] shrink-0")}
-					data-testid="session-tools-terminal-approval"
-				>
-					<ApprovalPanel
-						request={approval}
-						variant="inline"
-						busy={decide.isPending}
-						error={decide.error}
-						onDecide={(body) => decide.mutate({ id: ptyId, body }, { onSuccess: () => void terminal.refetch() })}
-					/>
-				</div>
-			)}
-			{view.state === "opening" && signatureRequest === undefined && approval === undefined ? (
-				<p className="text-sm text-muted-foreground" data-testid="session-tools-terminal-opening">
-					<Trans>Waiting for the terminal to open…</Trans>
-				</p>
-			) : view.state === "opening" ? null : (
+			{opening ? (
+				signatureRequest !== undefined ? (
+					<div className="min-h-0 flex-1 overflow-y-auto" data-testid="session-tools-terminal-signature">
+						<PtySignatureWait
+							terminalId={ptyId}
+							request={signatureRequest}
+							variant="inline"
+							onChanged={() => void terminal.refetch()}
+						/>
+					</div>
+				) : showApproval ? (
+					<div className="min-h-0 flex-1 overflow-y-auto" data-testid="session-tools-terminal-approval">
+						<ApprovalPanel
+							request={approval}
+							variant="inline"
+							busy={decide.isPending}
+							error={decide.error}
+							onDecide={(body) => decide.mutate({ id: ptyId, body }, { onSuccess: () => void terminal.refetch() })}
+						/>
+					</div>
+				) : (
+					<p className="text-sm text-muted-foreground" data-testid="session-tools-terminal-opening">
+						<Trans>Waiting for the terminal to open…</Trans>
+					</p>
+				)
+			) : (
 				<TerminalView
 					ref={viewer}
 					terminal={view}

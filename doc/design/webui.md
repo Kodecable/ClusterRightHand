@@ -784,9 +784,12 @@ Only the active tab is mounted. Switching away from a terminal detaches that vie
 running on its node — and switching back attaches it again. A terminal tab's top line names its node and
 grid (`web-1 · 67 × 41`), not the program's title, which the tab already carries; beside it sit the state,
 **Fit to the panel** and a link to its page, which keeps the viewer list and the associations out of the
-column. A wait is decided in the tab itself: a privileged terminal's signature wait and an agent's rule
-approval render the same shared panels the terminal's page uses, above the screen, and the screen stays
-unmounted until the wait ends — a column never sends a person to another page to unblock a terminal. The
+column. A wait blocking this terminal itself from opening is decided in the tab itself: while the terminal is
+still `opening`, its own `pty.create` rule approval or privileged signature wait renders the same shared
+panel the terminal's page uses, and the screen stays unmounted until the wait ends — a column never sends a
+person to another page to unblock opening the terminal. Any other approval (such as `pty.io` tool calls once
+the terminal is running) stays in the session's decision dock (and the terminal's own page) instead of
+rendering a second panel in the tools column. The
 viewer in the column is the **panel** sizing: the screen takes the height the column gives it, the
 extra-keys bar and its hint keep their own, and the text never grows past the default size, so a fit
 changes the grid instead of the box and cannot cover the bar or oscillate.
