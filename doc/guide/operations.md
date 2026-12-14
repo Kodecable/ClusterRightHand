@@ -57,12 +57,16 @@ sudo systemctl restart crhs
 Keep the previous version directory to switch back with `ln -sfn`. Switch back only together with the
 database backup taken before the upgrade: the newer database was migrated for the newer crhs.
 
-**crhs, container.** Pull the new image and recreate the container with the same volume:
+**crhs, container.** Pull the new image and recreate the container with the same volume (and the same
+`--user` flag if using a host directory):
 
 ```sh
 sudo podman pull ghcr.io/kodecable/crhs:<version>
 sudo podman rm -f crhs
-sudo podman run -d --name crhs -p 8080:8080 -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
+# Named volume:
+sudo podman run -d --name crhs -p 8080:8080 -v crhs-data:/crhs-data ghcr.io/kodecable/crhs:<version>
+# Or host directory:
+sudo podman run -d --name crhs -p 8080:8080 --user "$(id -u):$(id -g)" -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
 ```
 
 **crhs, tar without Node.** Replace the directory with the new bundle, run `npm ci --omit=dev` in it,

@@ -86,14 +86,18 @@ the vocabulary: nodes, tasks, rules, approvals and privilege.
    Unix socket; if you are unsure, give this document and your setup to an AI or coding agent for help.
 
    ```sh
-   sudo install -d -o 1000 -g 1000 -m 0700 /srv/crhs
-   sudoedit /srv/crhs/init.json
-   sudo chown 1000:1000 /srv/crhs/init.json && sudo chmod 600 /srv/crhs/init.json
+   sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/crhs
+   install -m 0600 /dev/null /srv/crhs/init.json
+   "${EDITOR:-vi}" /srv/crhs/init.json
    sudo docker run -d --name crhs --restart unless-stopped --network host \
+     --user "$(id -u):$(id -g)" \
      -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
    ```
 
-   The first start initializes from `init.json`; delete it afterwards, as it holds the password.
+   Pass `--user` matching the owner of `/srv/crhs` (your user here, or a dedicated host user); or use a named
+   volume (`-v crhs-data:/crhs-data`) with interactive `init` instead of managing host directory ownership
+   ([Install](doc/guide/install.md#container-image)). The first start initializes from `init.json`; delete it
+   afterwards, as it holds the password.
 4. Open the WebUI at <http://localhost:8080> on your own computer, through the forward. Sign in, add a
    model provider and try a conversation.
 5. In **Nodes** → **New node**, copy the token. On the same host, install crha from its release archive

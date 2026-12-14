@@ -55,8 +55,11 @@ for a restart.
 ### Container image
 
 The released image is `ghcr.io/kodecable/crhs:<version>`, with `latest` for a stable release. The image
-runs as `node` (uid 1000), so the volume behind `/crhs-data` must be writable by uid 1000; the
-image creates the directory with that owner for a fresh named volume. With arguments the entrypoint runs
+defaults to the non-root `node` user and creates `/crhs-data` owned by it with mode `0700` so a fresh
+named volume inherits those permissions automatically. `crhs` itself does not assume a particular uid: for
+a host bind mount, the operator sets the directory's owner and `0700` mode and runs the container with
+`--user <uid>:<gid>` matching that owner so the container owns `/crhs-data` and the `0600` master key.
+With arguments the entrypoint runs
 that `crhs` command as given, initialized or not, so `--version` or `keys import` work before a first
 start. Without arguments, on the first start it runs `crhs init` with `--answers
 /crhs-data/init.json` when that file exists, or interactively when the container has a stdin terminal,

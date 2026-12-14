@@ -65,20 +65,37 @@ a version that is already installed keeps that directory and only updates the li
 
 ### Container image
 
-The image (`ghcr.io/kodecable/crhs:<version>` in these examples) runs as uid 1000 and keeps all state
-under `/crhs-data`, so mount one volume there that uid 1000 can write. With a host directory:
+The image (`ghcr.io/kodecable/crhs:<version>` in these examples) runs as a non-root user and keeps all
+state under `/crhs-data` (including `crhs.toml`, the SQLite database if used, and the `0600` master key).
+`crhs` does not require a fixed uid — either use a **named volume** or mount a **host directory** with
+`--user` matching its owner.
+
+**With a named volume.** The container engine initializes an empty named volume with the image's non-root
+owner and `0700` mode on `/crhs-data`, so no host ownership setup is needed (keep the image's default user
+without `--user`):
 
 ```sh
-sudo install -d -o 1000 -g 1000 -m 0700 /srv/crhs
-sudoedit /srv/crhs/init.json
-sudo chown 1000:1000 /srv/crhs/init.json
-sudo chmod 600 /srv/crhs/init.json
-sudo podman run -d --name crhs -p 8080:8080 -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
+sudo podman run --rm -it -v crhs-data:/crhs-data ghcr.io/kodecable/crhs:<version> init
+sudo podman run -d --name crhs -p 8080:8080 -v crhs-data:/crhs-data ghcr.io/kodecable/crhs:<version>
 ```
 
-The first start runs `crhs init` from `/crhs-data/init.json`. Without that file, start the container with
-`-it` to answer the questions. With no terminal, every question must be answered in the file, including
-the listen address; `service.install` must be `false`.
+**With a host directory.** Give the directory `0700` permissions owned by the host user (your own user or a
+dedicated system user) and pass `--user` with that user's `uid:gid` so the container owns the files it
+reads and creates:
+
+```sh
+sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/crhs
+install -m 0600 /dev/null /srv/crhs/init.json
+"${EDITOR:-vi}" /srv/crhs/init.json
+sudo podman run -d --name crhs -p 8080:8080 \
+  --user "$(id -u):$(id -g)" \
+  -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
+```
+
+The first start runs `crhs init` from `/crhs-data/init.json` when present; without that file, start the
+container with `-it` (or run `init` beforehand as above) to answer the questions. With no terminal, every
+question must be answered in `init.json` (which must be `0600` when it contains secrets), including the
+listen address; `service.install` must be `false`.
 
 ```json
 {
@@ -97,11 +114,15 @@ the listen address; `service.install` must be `false`.
 
 Delete `init.json` after the first start: it holds the administrator's password.
 
-Run further crhs commands in the running container, or pass the command to the image:
+Run further crhs commands in the running container, or pass the command to the image (matching the volume
+and `--user` flag used to start it):
 
 ```sh
 sudo podman exec -it crhs node /opt/crhs/crhs.mjs user add alice --config /crhs-data/crhs.toml
-sudo podman run --rm -it -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version> user add alice --config /crhs-data/crhs.toml
+# Named volume:
+sudo podman run --rm -it -v crhs-data:/crhs-data ghcr.io/kodecable/crhs:<version> user add alice --config /crhs-data/crhs.toml
+# Host directory:
+sudo podman run --rm -it --user "$(id -u):$(id -g)" -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version> user add alice --config /crhs-data/crhs.toml
 ```
 
 ### Tar without Node

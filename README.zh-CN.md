@@ -71,14 +71,15 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
    依据您的数据库安装方式，您可能需要通过网络或 Unix socket 来让容器内的 crhs 访问数据库，如果不确定，您可以将本文档和您的情况提供给 AI 或 Coding Agent 寻求帮助/建议。
 
    ```sh
-   sudo install -d -o 1000 -g 1000 -m 0700 /srv/crhs
-   sudoedit /srv/crhs/init.json
-   sudo chown 1000:1000 /srv/crhs/init.json && sudo chmod 600 /srv/crhs/init.json
+   sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/crhs
+   install -m 0600 /dev/null /srv/crhs/init.json
+   "${EDITOR:-vi}" /srv/crhs/init.json
    sudo docker run -d --name crhs --restart unless-stopped --network host \
+     --user "$(id -u):$(id -g)" \
      -v /srv/crhs:/crhs-data ghcr.io/kodecable/crhs:<version>
    ```
 
-   首次启动时按 `init.json` 初始化；之后删除该文件，它含有管理员密码。
+   `--user` 需与 `/srv/crhs` 的属主一致（这里用当前用户，也可以用专用的宿主机用户）；也可以直接改用命名卷（`-v crhs-data:/crhs-data`）配合交互式 `init`，免去管理宿主机目录属主（见 [Install](doc/guide/install.md#container-image)）。首次启动时按 `init.json` 初始化；之后删除该文件，它含有管理员密码。
 4. 在你自己的电脑上经转发打开 <http://localhost:8080> WebUI，登录，添加模型提供方并试着对话。
 5. 在 **节点** → **新建节点** 中复制令牌。在同一台主机上用发布包安装 crha 并注册：
 
