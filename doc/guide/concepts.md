@@ -1,12 +1,7 @@
 # Concepts
 
 ClusterRightHand (CRH) runs agent sessions on a server, crhs, and runs the commands they decide on
-across your hosts. This page introduces the objects you work with.
-
-## Organizations
-
-CRH does not implement organizations yet. Every user, node and session belongs to one built-in
-organization.
+across your hosts.
 
 ## Users, user groups and administrators
 

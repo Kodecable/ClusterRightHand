@@ -2,24 +2,21 @@
 
 ## Unit and integration tests
 
-`server/test/*.test.ts` covers the server in-process. Suites written with `describeBackends` run once
-on SQLite and, when `CRH_TEST_PG_URL` is set, once on PostgreSQL. Most suites still run on SQLite only, so
-`pnpm check` also rejects the one dialect difference that once reached a PostgreSQL deployment
-unnoticed: `scripts/check-sql-is.ts` refuses an `is` or `is not` comparison with anything but a
-literal null, true or false (SQLite reads `col is $1` as null-safe equality; PostgreSQL refuses it as
-a syntax error). SSH code is tested against fakes of
-the `ssh2` interfaces, plus a live sshd when `CRH_TEST_SSH` is set.
+`server/test/*.test.ts` tests the server in-process. Suites using `describeBackends` run on SQLite
+and, when `CRH_TEST_PG_URL` is set, on PostgreSQL. Because most suites run on SQLite only,
+`pnpm check` also runs `scripts/check-sql-is.ts` to reject `is` / `is not` comparisons against
+non-literals (`null`, `true`, `false`), which SQLite accepts as null-safe equality while PostgreSQL
+rejects as a syntax error. SSH logic is tested against `ssh2` fakes, plus a live `sshd` when
+`CRH_TEST_SSH` is set.
 
-Tests lower Argon2id's cost to keep them fast; the password tests restore the production parameters
-where cost is what they test. Login tests disable the captcha except in the captcha suite.
+Tests lower Argon2id cost for speed (except password-cost tests) and disable Cap login challenges
+outside the captcha suite.
 
 ## Live WebDAV tests
 
-`test/library-webdav-live.test.ts` exercises the WebDAV backend against a real server when
-`CRH_TEST_WEBDAV_URL` is set; without it the suite is skipped. The variable is a URL with credentials
-pointing at an empty collection the test may write to; the test empties it, and empty shard collections
-remain. The server must be WebDAV Class 1 with PUT, GET, DELETE, MKCOL and PROPFIND Depth 1. From
-`server/`:
+`test/library-webdav-live.test.ts` tests the WebDAV backend against a real Class 1 WebDAV server
+(`PUT`, `GET`, `DELETE`, `MKCOL`, `PROPFIND` Depth 1) when `CRH_TEST_WEBDAV_URL` points to an empty
+writable collection (skipped otherwise). From `server/`:
 
 ```sh
 CRH_TEST_WEBDAV_URL=http://user:password@127.0.0.1:8080/ pnpm exec vitest run test/library-webdav-live.test.ts
@@ -27,11 +24,10 @@ CRH_TEST_WEBDAV_URL=http://user:password@127.0.0.1:8080/ pnpm exec vitest run te
 
 ## Live Sigstore test
 
-`test/crha-release.test.ts` checks the crha release cache with a fake fetch and a fake signature
-verifier, and the Sigstore verifier offline only on its "cannot verify" path. With `CRH_TEST_NETWORK`
-set it also verifies a real signed release (cosign's own `cosign_checksums.txt`, in
-`test/fixtures/sigstore/`) against the live Sigstore TUF repository, and checks that a changed byte and a
-wrong identity are refused. From `server/`:
+`test/crha-release.test.ts` tests release caching with fake fetch/verifier stubs offline. With
+`CRH_TEST_NETWORK=1`, it also verifies a real signed release fixture (`test/fixtures/sigstore/`)
+against the live Sigstore TUF repository and confirms tampered bytes and mismatched identities fail.
+From `server/`:
 
 ```sh
 CRH_TEST_NETWORK=1 pnpm exec vitest run test/crha-release.test.ts
@@ -39,49 +35,37 @@ CRH_TEST_NETWORK=1 pnpm exec vitest run test/crha-release.test.ts
 
 ## Server end-to-end tests
 
-`server/test/e2e` runs the real server, the real Go client and the real agent runtime, with no HTTP or
-protocol stubs. Only the model is fake (pi-ai's faux provider). It covers enrollment, every task kind,
-large output, batches, timeouts and cancellation, offline nodes, approvals, Auto Review, subagents,
-quotas, MCP, the privileged modes as reported by crha, and shutdown.
+`server/test/e2e` runs the real server, real Go `crha` client, and real agent runtime with only a
+fake model (pi-ai's faux provider), covering enrollment, every task kind, large output, batches,
+timeouts/cancellation, offline nodes, approvals, Auto Review, subagents, quotas, MCP, privilege
+modes, and shutdown.
 
-The harness (`server/test/e2e/harness.ts`) assembles crhs in-process the way `main.ts` does and can
-restart it on the same database, which is how most tests simulate a crhs restart. Tests that must kill
-or signal crhs run it as a real child process.
+The harness (`server/test/e2e/harness.ts`) assembles crhs in-process and restarts it against the
+same database to simulate restarts; signal/kill tests spawn crhs as a child process.
 
 ### Fault injection
 
-The end-to-end layer provokes the failures that matter for durability:
+The e2e layer injects durability-critical faults:
 
-- crhs killed during a tool call: after restart, the tool reattaches to the same task instead of
-  running the command again;
-- crhs killed while a model answer streams: after restart, the session produces exactly one final
-  answer;
-- a failed storage commit: the agent runtime is reopened through the same path as in production;
-- crha restarted or disconnected: tasks become `unknown`, or recover if the disconnect is shorter than
-  the grace period.
+- Killing crhs mid-tool-call (reattaches to the existing task on restart without re-running).
+- Killing crhs mid-stream (produces exactly one final answer on restart).
+- Failed storage commits (reopens the agent runtime via the production recovery path).
+- Restarting or disconnecting crha (recovers within grace, otherwise transitions tasks to `unknown`).
 
 ## Agent runtime tests
 
-- **Storage conformance.** pi-durable's official storage conformance suite runs against the SQLite
-  storage and against the PostgreSQL port.
-- **Performance.** See [Server performance](#server-performance).
-- **Fault injection.** See [Fault injection](#fault-injection).
-- **Real models.** A manual run against an inexpensive hosted model covers provider streaming and
-  parsing that the fake model cannot reproduce. It is not in CI because it needs an API key.
+Agent runtime verification spans four layers: pi-durable's official storage conformance suite (run
+on both SQLite and PostgreSQL), [Fault injection](#fault-injection),
+[Server performance](#server-performance), and manual runs against an inexpensive hosted model
+(outside CI) to exercise real provider streaming and parsing.
 
 ## Server performance
 
-`server/test/perf` runs the agent runtime with the fake model on real SQLite storage. It asserts loose
-multiples rather than exact timings, because the numbers depend on the machine:
+`server/test/perf` benchmarks the agent runtime with the fake model on real SQLite storage,
+asserting loose multiples rather than exact timings: parallel session throughput and heap return,
+bounded per-turn latency across long sessions, and fast reopen/first-turn latency on existing
+sessions (typically under 10 ms framework overhead per turn on a dev machine). PostgreSQL overhead
+is measured separately with pi-durable's storage benchmark.
 
-- many sessions in parallel keep a minimum throughput, and the heap returns close to its starting size;
-- a long session's late turns are not much slower than its early turns;
-- reopening with existing sessions is fast, and so is an old session's first turn.
-
-On a development machine the framework overhead is under 10 ms per turn, negligible next to model
-latency, with no growth over long sessions and no leak. PostgreSQL storage is measured separately with
-pi-durable's storage benchmark, because each commit there pays a network round trip.
-
-Run it with `pnpm test:perf` when the agent runtime, durable storage or context handling changes, and
-compare the printed numbers with earlier runs. The script passes `--silent=false`: Vitest hides the
-console output of passing tests by default, and the numbers are that output.
+Run `pnpm test:perf` when modifying the agent runtime, durable storage, or context handling and
+compare the printed metrics against prior runs.

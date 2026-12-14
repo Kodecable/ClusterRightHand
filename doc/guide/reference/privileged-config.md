@@ -20,9 +20,9 @@ digest with the node's trust digest in crhs (the node page's trust panel, or
 Editing this file through CRH is itself a privileged task, which an existing trusted signer must
 authorize. Deny crhs writes under `/etc/crha/` so that crhs cannot change whom the node trusts. While a
 local approval window is open, that deny rule does not apply: crhs can change the trust configuration
-during the window (doc/design/privilege.md "Local approval window").
+during the window ([Local approval window](../../design/privilege.md#local-approval-window)).
 
-Durations use Go syntax (`"60s"`, `"5m"`, `"24h"`); there is no day unit.
+Durations use `h`/`m`/`s` units (`"60s"`, `"5m"`, `"24h"`); there is no day unit.
 
 ## Top-level keys
 
@@ -77,7 +77,7 @@ entry, nobody can open a window, not even root. The **Generate trust config** di
 
 A `local` entry only has `uids` and `max_window`. Setting `kinds`, `max_ttl`, `require_spec`,
 `require_task`, `require_uv`, `allow`, `deny` or `env_allow` on it is a configuration error: an open
-window waives all of those limits (doc/design/privilege.md "Local approval window").
+window waives all of those limits ([Local approval window](../../design/privilege.md#local-approval-window)).
 
 `max_ttl`, `require_spec`, `allow` and `deny` limit what an entry may authorize; they do not apply
 when crhs only cosigns a user's authorization. A cosignature confirms one use (one task at one attempt
@@ -106,7 +106,7 @@ deny = [{ method = "file.write", prefix = "/etc/crha/" }]
   `deny` rules must deny `upgrade` as well, or crhs can upgrade the node on its own; an entry with
   `allow` rules refuses it unless one names it. An entry without rules already lets crhs do anything,
   and one with only `cosign` never authorizes alone, so for those denying `upgrade` changes nothing
-  (doc/design/privilege.md "Methods and targets").
+  ([Methods and targets](../../design/privilege.md#methods-and-targets)).
 - `prefix` matches targets starting with the string; `regex` (RE2, at most 1000 bytes) must match the
   whole target; with neither, the rule matches every target of its method.
 - For `exec`, the target is the command line, and shell commands appear as `/bin/sh -c '…'`, so a
@@ -116,7 +116,7 @@ deny = [{ method = "file.write", prefix = "/etc/crha/" }]
   `env_allow` any environment variable. Set `env_allow` on an entry with guard rules: otherwise a
   variable such as `LD_PRELOAD` or `BASH_ENV` can make an allowed command do something else.
 - Rules see only the command or path, not input or file content.
-- Use only regular expression features that both Go and RE2 support: no lookaround or backreferences.
+- Use only RE2-compatible regular expression features: no lookaround or backreferences.
 
 ## Examples
 

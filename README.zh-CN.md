@@ -68,7 +68,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
    }
    ```
 
-   依据您的数据库安装方式，您可能需要通过网络或 Unix socket 来让容器内的 crhs 访问数据库，如果不确定，您可以将本文档和您的情况提供给 AI 或 Coding Agent 寻求帮助/建议。
+   依据您的数据库安装方式，容器内的 crhs 可能需要通过网络或 Unix socket 访问数据库。
 
    ```sh
    sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/crhs
@@ -102,13 +102,14 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 | [Concepts](doc/guide/concepts.md)                                    | 节点、任务、会话、规则、审批、特权 |
 | [Install](doc/guide/install.md)                                      | 安装 crhs、节点和模型              |
 | [Using the WebUI](doc/guide/webui.md)                                | 控制台导览                         |
+| [Chat channels](doc/guide/channels.md)                               | Telegram 与 Satori 聊天通道        |
 | [MCP server](doc/guide/mcp.md)                                       | 接入外部编程 Agent                 |
 | [Security](doc/guide/security.md)                                    | 信任、特权模式、加固               |
 | [Operations](doc/guide/operations.md)                                | 升级、备份、日志、故障排查         |
 | [crhs configuration](doc/guide/reference/crhs-config.md)             | `crhs.toml` 和系统设置             |
 | [crha configuration](doc/guide/reference/crha-config.md)             | `crha.toml`                        |
 | [Privileged configuration](doc/guide/reference/privileged-config.md) | `privileged.toml`                  |
-| [Command line](doc/guide/reference/cli.md)                           | `crhs` 和 `crha` 命令              |
+| [Command line](doc/guide/reference/cli.md)                           | `crhs`、`crha` 和 `crhu` 命令      |
 
 **设计文档**
 
@@ -124,6 +125,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 | [Jobs](doc/design/jobs.md)                                 | 后台工作、job 工具、完成通知         |
 | [Terminals](doc/design/pty.md)                             | crha 节点上的交互式终端              |
 | [Metrics](doc/design/metrics.md)                           | 主机指标、存储和图表                 |
+| [Libraries and file transfer](doc/design/library.md)       | 文件库、文件传输与附件               |
 | [Scheduled tasks](doc/design/scheduling.md)                | 计划任务                             |
 | [Data model](doc/design/data-model.md)                     | 存储和数据保留                       |
 | [WebUI](doc/design/webui.md)                               | 前端设计                             |
@@ -136,7 +138,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 | ----------- | ----------------------------------------------- |
 | `server/`   | crhs（TypeScript，Node.js）                     |
 | `web/`      | WebUI（React）                                  |
-| `client/`   | crha（Go）                                      |
+| `client/`   | crha 和 crhu（Go）                              |
 | `packages/` | 共享的 TypeScript 包：API 类型、CRH 协议、Noise |
 | `doc/`      | 使用指南和设计文档                              |
 

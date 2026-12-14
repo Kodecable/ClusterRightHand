@@ -27,12 +27,12 @@ and release verification, including release SHA-256 digests, remain outside this
 as do user-provided SSH signatures and WebAuthn credential algorithms.
 Install the new `crhs` authorization public key through the existing privileged trust
 configuration workflow. Transport identity and authorization signing use separate keys.
-[RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html) · [Privilege](privilege.md)
+[RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html) · [Privilege](../design/privilege.md)
 
 The inner TLS stream carries length-delimited CRH frames with bounded message and frame
 sizes. Authenticate the node and identify the channel inside TLS before associating file
 transfers or PTY streams with a control connection. The outer WebSocket path can still
-route the connection to the appropriate handler. [Protocol](protocol.md)
+route the connection to the appropriate handler. [Protocol](../design/protocol.md)
 
 ## Node directories
 
@@ -59,7 +59,7 @@ its identity. `privileged/` and `upgrade/` remain under root control.
 
 Keep administrator-edited TOML files under `/etc/crha/`. Update the paths that change in
 place and keep their existing ownership and access rules. Fresh installations use the
-v2 layout directly. [Distribution and setup](distribution.md) ·
+v2 layout directly. [Distribution and setup](../design/distribution.md) ·
 [FHS `/etc`](https://specifications.freedesktop.org/fhs/latest/etc.html) ·
 [FHS `/var/lib`](https://specifications.freedesktop.org/fhs/latest/varLib.html)
 
@@ -69,7 +69,7 @@ v2 layout directly. [Distribution and setup](distribution.md) ·
    identity and the v1 upgrade-only path available on `crhs` for nodes still on v1. The old
    `crha` receives and verifies the new binary and hands off to it through the existing
    upgrade entry point. The v2 installer records the migration in its own `upgrade.jsonl`.
-   Preserve the v1 upgrade log as it stands at handoff. [Node self-upgrade](distribution.md#on-the-node)
+   Preserve the v1 upgrade log as it stands at handoff. [Node self-upgrade](../design/distribution.md#on-the-node)
 2. **Prepare the new node identity.** The v2 upgrader uses the installed v1 Noise identity
    and pinned server key to authenticate to the migration endpoint. It generates a new
    ML-DSA-87 private key locally and submits a signed certificate request. `crhs` verifies

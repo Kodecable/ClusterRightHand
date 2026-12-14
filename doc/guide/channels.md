@@ -128,5 +128,5 @@ discards the draft.
 - When a session runs out of token quota, the chat shows a **Token quota used up** card with the quota
   and the `/quota` commands. A decided or ended card is deleted, or its hints are replaced by the
   result, so no stale approval stays in the chat.
-- When you switch to another session, the chat first shows the last ten messages of that session: your
-  messages and each turn's final answer, with a link to the WebUI for anything long.
+- When you switch to another session, the chat first replays the last ten messages of that session: your
+  messages and each turn's final answer, split at the channel's message length limit if needed.

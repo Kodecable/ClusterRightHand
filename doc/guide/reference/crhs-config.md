@@ -44,7 +44,7 @@ path = "/var/lib/crhs/crhs.db"
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `master_key_file` | path | `/etc/crhs/master.key` | The master key, created by `crhs init` or `crhs keys init`. Must be readable only by its owner (mode 0600) and belong to this database. |
-| `web_root` | path | `web/` next to a bundled `crhs.mjs`, `web/dist` next to the server source otherwise | The built WebUI. |
+| `web_root` | path | bundled `web/` directory | Override path for the built WebUI assets. |
 
 ## [listen]
 
@@ -53,7 +53,7 @@ path = "/var/lib/crhs/crhs.db"
 | `host` | string | `"127.0.0.1"` | Address to listen on. |
 | `port` | integer 0–65535 | `8080` | Port to listen on. `0` picks a free port. |
 
-The client address header is **System settings → General → Real client IP header** (see below).
+The client address header is configured in **System settings → General → Real client IP header** below.
 
 ## [database]
 
@@ -75,131 +75,89 @@ The library object store, shared by every user and user group library
 | `username` | string | none | The WebDAV user; required with `backend = "webdav"`. |
 | `password` | string | none | The WebDAV password; required with `backend = "webdav"`. |
 
-With `local`, objects live in the `library/` directory of crhs's data directory: the directory
-containing the SQLite database, or the directory containing `master_key_file` with PostgreSQL. crhs
-owns the store exclusively; nothing else may read or write it. Changing the backend does not move
-existing objects, so keep the old store available until its files are removed.
+With `local`, objects live in `library/` under crhs's data directory (alongside the SQLite database, or
+alongside `master_key_file` with PostgreSQL). crhs owns this directory exclusively. Changing the backend
+does not migrate existing objects, so keep the previous store available until its files are removed.
 
 ## [models]
 
-The model catalogue used to fill a custom provider's discovered models
+The model catalogue used to populate discovered models for custom providers
 ([Model discovery](../../design/agent-runtime.md#model-discovery)). The whole table is optional.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `catalog_download` | boolean | `true` | Whether crhs may download `https://models.dev/api.json` (at most once a day) into `models-dev/api.json` under its data directory. With `false`, a file stored earlier is still used; when there is none, pi-ai's bundled catalogue is used. |
+| `catalog_download` | boolean | `true` | Whether crhs may refresh the model catalogue daily from `https://models.dev/api.json`. With `false`, a previously cached copy or the bundled catalogue is used. |
 
 ## [crha_release]
 
-Where crhs fetches the crha it upgrades nodes to: the release of its own version, tagged `v<version>`
+Where crhs fetches the `crha` release matching its own version (`v<version>`) for remote node upgrades
 ([crha self-upgrade](../../design/distribution.md#crha-self-upgrade)). The whole table is optional.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `url` | URL | `https://github.com/Kodecable/ClusterRightHand` | The repository. The assets are read from `<url>/releases/download/v<version>/`. A trailing `/` or `.git` is dropped. |
-| `download` | boolean | `true` | Whether crhs may download missing assets into `crha-releases/<version>/` under its data directory. With `false`, copy `crha-<version>-linux-<arch>.tar.gz` (and, to keep a check, `SHA256SUMS`) there yourself, and crhs never deletes a file there. With `true`, a file that fails a check is deleted and downloaded again, whoever put it there. Either way, the directories of other versions are removed when crhs starts. |
-| `verify` | boolean | `true` | Whether the Sigstore signature of `SHA256SUMS` is checked, with the release workflow of `url` at the tag as the identity. It needs a `github.com` repository and access to GitHub and `tuf-repo-cdn.sigstore.dev` at every upgrade; there is no offline fallback. With `false`, `SHA256SUMS` is still checked when present. A crhs whose version is not a release (`dev`, or a build between tags, `+…`) cannot upgrade nodes. |
+| `url` | URL | `https://github.com/Kodecable/ClusterRightHand` | Repository hosting release assets at `<url>/releases/download/v<version>/` (trailing `/` or `.git` stripped). |
+| `download` | boolean | `true` | Whether crhs may download missing release assets into `crha-releases/<version>/` under its data directory. With `false`, place `crha-<version>-linux-<arch>.tar.gz` (and optionally `SHA256SUMS`) there manually; crhs will not delete local files. |
+| `verify` | boolean | `true` | Whether to verify the Sigstore signature of `SHA256SUMS` against the release workflow of `url` at the tag (requires GitHub and Sigstore access; no offline fallback). With `false`, `SHA256SUMS` is still checked when present. Non-release builds cannot upgrade nodes. |
 
 ## System settings
 
-The low-frequency settings below are **not** in `crhs.toml`. Administrators edit them in the WebUI's
-[**System settings**](../webui.md#system-settings) page, and a change applies without restarting crhs.
+The runtime settings below are **not** in `crhs.toml`. Administrators edit them on the WebUI's
+[**System settings**](../webui.md#system-settings) page; changes apply without restarting crhs.
 
 | Group → item | Type | Default | Meaning |
 |---|---|---|---|
-| **General → Public URL** | absolute http(s) URL | unset | The public address of the WebUI, used for links crhs returns (for example in MCP results). A path prefix is allowed; no query or fragment. Unset: links use the address of the request. |
-| **General → Real client IP header** | header name | unset | Take the client address from the first value of this header, for example `X-Forwarded-For`. Unset: the connection's peer address. |
-| **General → Clock warning threshold** | duration | `"60s"` | Warn when a node's clock differs from crhs's by more than this. `"0s"` disables the warning. Not the authorization tolerance, which is `clock_skew` in [`privileged.toml`](privileged-config.md#top-level-keys). |
-| **Sign-in → Captcha** | `"cap"` or `"none"` | `"cap"` | Whether sign-in requires the proof-of-work check. Use `"none"` only where no browser is involved. |
-| **Sign-in → Argon2 concurrency** | integer ≥ 1 | `2` | Password hashes computed at once. Each uses 64 MiB of memory. |
+| **General → Public URL** | absolute http(s) URL | unset | Public WebUI address used in returned links (path prefix allowed; no query or fragment). Unset: uses the request address. |
+| **General → Real client IP header** | header name | unset | Take the client address from the first value of this header (e.g. `X-Forwarded-For`; `Forwarded` is not supported). Unset: peer address. |
+| **General → Clock warning threshold** | duration | `"60s"` | Warn when a node's clock differs from crhs's by more than this (`"0s"` disables). Distinct from `clock_skew` in [`privileged.toml`](privileged-config.md#top-level-keys). |
+| **Sign-in → Captcha** | `"cap"` or `"none"` | `"cap"` | Whether sign-in requires the proof-of-work check (`"none"` is only for non-browser setups). |
+| **Sign-in → Argon2 concurrency** | integer ≥ 1 | `2` | Password hashes computed at once (64 MiB memory each). |
 | **Sign-in → Argon2 queue** | integer ≥ 0 | `32` | Password hashes allowed to wait; beyond that, requests fail with `hash_busy`. |
-| **Passkeys → Relying party ID** | hostname | unset | The hostname Passkeys are registered for, such as `crh.example.com`. |
+| **Passkeys → Relying party ID** | hostname | unset | Hostname Passkeys are registered for (set together with **Allowed origins**, or leave both unset to derive from the request origin). |
 | **Passkeys → Display name** | string | `"ClusterRightHand"` | Name shown by the authenticator. |
-| **Passkeys → Allowed origins** | array of origins | unset | Origins allowed to use Passkeys, as `scheme://host[:port]` without a default port, for example `["https://crh.example.com"]`. |
-| **Data retention → Tasks** | duration of at least `"1d"`, or `"off"` | `"90d"` | Finished tasks and task groups, and authorizations past their deadline. |
-| **Data retention → Audit events** | duration of at least `"1d"`, or `"off"` | `"180d"` | Audit events; the most recent events are always kept. |
-| **Data retention → Agent tool records** | duration of at least `"1d"`, or `"off"` | `"7d"` | Internal records of finished agent tool calls. |
-| **Library defaults → Files for new users** | integer ≥ 0 | `256` | Files a new user library may hold. |
-| **Library defaults → One file for new users** | integer ≥ 0 | `33554432` | Largest single file in a new user library, in bytes (32 MiB). |
-| **Library defaults → Total size for new users** | integer ≥ 0 | `268435456` | Total size of a new user library, in bytes (256 MiB). |
-| **Library defaults → Files for new groups** | integer ≥ 0 | `0` | Files a new user group library may hold; `0` allows none. |
-| **Library defaults → One file for new groups** | integer ≥ 0 | `0` | Largest single file in a new user group library, in bytes. |
-| **Library defaults → Total size for new groups** | integer ≥ 0 | `0` | Total size of a new user group library, in bytes. |
-| **Chat attachments → Largest file to inline** | integer ≥ 0 | `32768` | Largest attachment whose text content is included in the message (32 KiB). |
-| **Chat attachments → Most inlined per message** | integer ≥ 0 | `65536` | Most attachment text included over one message (64 KiB). |
-| **Image cache → Cache size on disk** | integer ≥ 0 | `1073741824` | Image cache size on crhs's local disk (1 GiB). |
-| **Image cache → Time to live** | duration | `"7d"` | Drop an image cache entry unused for this long. Must be greater than zero. |
-| **Directory copies and skills → Most files in one directory copy** | integer ≥ 0 | `256` | Most files one `copy_file` with `recursive: true` copies into a library. |
-| **Directory copies and skills → Most bytes in one directory copy** | integer ≥ 0 | `268435456` | Most bytes one directory copy takes (256 MiB). |
-| **Directory copies and skills → Most skills listed per user** | integer ≥ 0 | `64` | Most skills a session's system prompt lists. A library with more `skills/<name>/SKILL.md` files lists none, and the prompt tells the model to browse `skills/` itself. |
-| **Terminals → Enable terminals** | boolean | `true` | Whether terminals exist. Turning it off closes every terminal, hides the Terminals page and removes the agent tools from the next request. |
-| **Terminals → Terminals per node** | integer ≥ 0 | `8` | Most terminals held on one node, opening, running or exited. |
-| **Terminals → Terminals in total** | integer ≥ 0 | `64` | Most terminals held across all nodes. |
-| **Terminals → Terminals per session** | integer ≥ 0 | `4` | Most terminals one session may have created or be associated with. |
-| **Terminals → Longest agent idle timeout** | duration | `"1h"` | Largest idle timeout an agent's `pty_open` may ask for. |
-| **Terminals → Longest watch timeout** | duration | `"10m"` | Longest `pty_watch` an agent may ask for. |
-| **Terminals → Scrollback per terminal** | integer, 64 KiB..16 MiB | `1048576` | crha's ring buffer per terminal, in bytes (1 MiB). |
-| **Jobs → Completion notice wakes** | integer ≥ 0 | `10` | Most times completion notices may wake a session since its last user-authored message. Past it, notices wait for the next tool result or the next user turn. `0` disables notice wakes. |
-| **Jobs → Jobs per session** | integer ≥ 0 | `32` | Most unsettled jobs a session, or an API token over MCP, may have at once. A tool that would start another fails with `job_limit`. `0` allows no jobs. |
-| **Repetition detection → Enable repetition detection** | boolean | `false` | Cancel a repetitive session generation attempt and use the normal model retry policy. Completed tool results stay in context and the failed response is excluded. |
-| **Repetition detection → Check model reasoning** | boolean | `true` | Check streamed reasoning blocks for exact repetitions. |
-| **Repetition detection → Check response text** | boolean | `false` | Check streamed text blocks for exact repetitions. |
-| **Repetition detection → Characters before checking** | integer, 1–65536 | `512` | Number of UTF-16 code units a block must emit before its tail is checked. |
-| **Repetition detection → Minimum / maximum period in characters** | integers, 1–1024 | `8` / `256` | Range of candidate repeating unit sizes, measured in UTF-16 code units. |
-| **Repetition detection → Identical repeats required** | integer, 2–16 | `4` | Number of identical copies required at the end of a block. |
-| **Metrics → Collect host metrics** | boolean | `true` | Whether crhs samples host metrics from its nodes. Turning it off stops the samples; stored metrics stay until retention removes them. |
-| **Metrics → Sample interval** | `15`, `20`, `30` or `60` | `60` | Seconds between samples. A changed interval applies from the next tick. |
-| **Metrics → Keep 1-minute buckets** | duration, at least 10 minutes | `"24h"` | How long 1-minute buckets are kept. |
-| **Metrics → Keep 5-minute buckets** | duration, at least 50 minutes | `"7d"` | How long 5-minute buckets are kept. |
-| **Metrics → Keep 1-hour buckets** | duration, at least 10 hours | `"30d"` | How long 1-hour buckets are kept. |
-| **Metrics → Keep 1-day buckets** | duration, at least 10 days | `"365d"` | How long 1-day buckets are kept. |
+| **Passkeys → Allowed origins** | array of origins | unset | Origins allowed to use Passkeys (`scheme://host[:port]` without default port). |
+| **Data retention → Tasks** | duration ≥ `"1d"` or `"off"` | `"90d"` | Finished tasks, task groups, expired authorizations, and settled jobs (settled jobs are kept at least 1 day). |
+| **Data retention → Audit events** | duration ≥ `"1d"` or `"off"` | `"180d"` | Audit events; the most recent events are always kept. |
+| **Data retention → Agent tool records** | duration ≥ `"1d"` or `"off"` | `"7d"` | Finished agent tool call records. |
+| **Library defaults → Files for new users** | integer ≥ 0 | `256` | File count limit copied to newly created user libraries. |
+| **Library defaults → One file for new users** | integer ≥ 0 | `33554432` | Single-file size limit for new user libraries, in bytes (32 MiB). |
+| **Library defaults → Total size for new users** | integer ≥ 0 | `268435456` | Total size limit for new user libraries, in bytes (256 MiB). |
+| **Library defaults → Files for new groups** | integer ≥ 0 | `0` | File count limit for new user group libraries (`0` allows none). |
+| **Library defaults → One file for new groups** | integer ≥ 0 | `0` | Single-file size limit for new user group libraries, in bytes. |
+| **Library defaults → Total size for new groups** | integer ≥ 0 | `0` | Total size limit for new user group libraries, in bytes. |
+| **Chat attachments → Largest file to inline** | integer ≥ 0 | `32768` | Largest text attachment included inline in a message (32 KiB). |
+| **Chat attachments → Most inlined per message** | integer ≥ 0 | `65536` | Total inline attachment text cap per message (64 KiB). |
+| **Image cache → Cache size on disk** | integer ≥ 0 | `1073741824` | Local disposable cache size for `view_image` results (1 GiB; not backed up, separate from library limits). |
+| **Image cache → Time to live** | duration > 0 | `"7d"` | Drop unused image cache entries after this duration. |
+| **Directory copies and skills → Most files in one directory copy** | integer ≥ 0 | `256` | File limit per recursive `copy_file` into a library. |
+| **Directory copies and skills → Most bytes in one directory copy** | integer ≥ 0 | `268435456` | Byte limit per recursive directory copy into a library (256 MiB). |
+| **Directory copies and skills → Most skills listed per user** | integer ≥ 0 | `64` | Maximum skills from `skills/<name>/SKILL.md` listed in a session's system prompt; above this, the model browses `skills/` itself. |
+| **Terminals → Enable terminals** | boolean | `true` | Enable interactive terminals; turning it off closes all terminals, hides the page, and removes terminal tools. |
+| **Terminals → Terminals per node** | integer ≥ 0 | `8` | Maximum terminals held per node (opening, running, or exited). |
+| **Terminals → Terminals in total** | integer ≥ 0 | `64` | Maximum terminals held across all nodes. |
+| **Terminals → Terminals per session** | integer ≥ 0 | `4` | Maximum terminals created by or associated with one session. |
+| **Terminals → Longest agent idle timeout** | duration | `"1h"` | Maximum idle timeout an agent's `pty_open` may request. |
+| **Terminals → Longest watch timeout** | duration | `"10m"` | Maximum `pty_watch` duration an agent may request. |
+| **Terminals → Scrollback per terminal** | integer, 64 KiB..16 MiB | `1048576` | Per-terminal ring buffer size on crha, in bytes (1 MiB). |
+| **Jobs → Completion notice wakes** | integer ≥ 0 | `10` | Maximum times completion notices may wake an idle session since the last user message (`0` disables; survives restarts). |
+| **Jobs → Jobs per session** | integer ≥ 0 | `32` | Maximum unsettled jobs per session or MCP API token (`0` allows none; excess calls fail with `job_limit`). |
+| **Repetition detection → Enable repetition detection** | boolean | `false` | Cancel a repetitive model generation and retry under the normal retry policy while keeping completed tool results. |
+| **Repetition detection → Check model reasoning** | boolean | `true` | Inspect streamed reasoning output for exact repetitions. |
+| **Repetition detection → Check response text** | boolean | `false` | Inspect streamed text output for exact repetitions. |
+| **Repetition detection → Characters before checking** | integer, 1–65536 | `512` | Minimum characters emitted before checking the tail for repetitions. |
+| **Repetition detection → Minimum / maximum period in characters** | integers, 1–1024 | `8` / `256` | Repeating unit length range to test. |
+| **Repetition detection → Identical repeats required** | integer, 2–16 | `4` | Consecutive identical repeats required to trigger cancellation. |
+| **Metrics → Collect host metrics** | boolean | `true` | Sample host metrics from nodes (turning off keeps existing samples until retention). |
+| **Metrics → Sample interval** | `15`, `20`, `30` or `60` | `60` | Seconds between samples (applies from the next tick). |
+| **Metrics → Keep 1-minute buckets** | duration ≥ `10m` | `"24h"` | Retention for 1-minute buckets. |
+| **Metrics → Keep 5-minute buckets** | duration ≥ `50m` | `"7d"` | Retention for 5-minute buckets. |
+| **Metrics → Keep 1-hour buckets** | duration ≥ `10h` | `"30d"` | Retention for 1-hour buckets. |
+| **Metrics → Keep 1-day buckets** | duration ≥ `10d` | `"365d"` | Retention for 1-day buckets. |
 
-In the **Metrics** group, each retention must be at least ten buckets of its
-level and at least as long as the level before it.
-
-The library defaults are copied when a user or user group is created; changing them does not touch an
-existing library. Administrators change an existing library's limits on its user or user group page.
-
-The attachment limits control what the agent sees directly in a chat message; the rest is described by
-its library path, and the agent can copy it to a node to read. The image cache holds the bytes behind
-`view_image` results in a disposable local directory, independent of the library backend and not backed
-up; it counts toward no library's limits, evicts least recently used entries and drops entries unused for
-the time to live.
-
-A directory copy goes only into a library, from a node or another library; a larger directory, or one
-bound for nodes, is packed into one archive on a node and copied as a file. Skills are directories under
-`skills/` in a user's own library, each with a `SKILL.md` whose YAML frontmatter has `name` (the
-directory's name, in kebab-case) and `description`.
-
-Set **Passkeys → Relying party ID** and **Allowed origins** together, or leave both unset to take them from each
-request's origin.
-
-The retention sweep runs shortly after startup and then hourly. Each value is a duration of at least
-`"1d"`, or `"off"` to keep records forever. Finished jobs follow **Data retention → Tasks**, but are kept at least
-one day after they settle. Session conversations are not affected.
-
-**Jobs → Completion notice wakes** caps how many times completion notices may wake an idle session since
-the last message a user typed; the count is stored on the session, so a restart does not reset it. A
-session that reaches its **Jobs → Jobs per session** limit of unsettled jobs refuses a tool that would
-start another with `job_limit`, and an API token is limited the same way over MCP.
-
-The terminal limits count a terminal from its open until it is closed, including the five minutes an
-exited terminal stays visible. crha clamps **Terminals → Scrollback per terminal** to its own
-64 KiB..16 MiB range; the setting itself is validated in that range, so what crhs asks for is what crha
-keeps.
-
-Each metric level's retention must be at least ten buckets of that level, and each level at least as long
-as the one before it, so a read always has a coarser level to fall back to. Shortening a retention takes
-effect at the next hourly sweep; a bucket is deleted only once it ended before its level's window.
-
-Cleanup and the client address use the values read at the time they run. Logins can always use every
-hashing slot, while password changes and user creation are held back, so signed-in users cannot block
-others from signing in. If you raise **Sign-in → Argon2 concurrency** above 2, also raise the `UV_THREADPOOL_SIZE`
-environment variable (default 4).
-
-The client address is used for login rate limiting and the login captcha. If you set
-**General → Real client IP header**, your reverse proxy must overwrite that header, and crhs must not be reachable
-directly; otherwise clients can choose their own address. The `Forwarded` header is not supported.
+Notes on runtime behavior:
+- **Client IP header**: if set, the reverse proxy must overwrite it and crhs must not be reachable directly; otherwise clients can spoof their address for login rate limiting and captcha.
+- **Library defaults**: copied only when a user or user group is created; edit existing libraries on their user or group page.
+- **Retention**: sweeps run shortly after startup and hourly; session conversations are not deleted by retention. Each metric level's retention must be at least ten buckets of that level and at least as long as the finer level before it.
+- **Argon2**: sign-ins have priority over password changes and user creation so signed-in users cannot starve sign-in.
 
 ## Unknown keys and errors
 

@@ -11,7 +11,7 @@
 `crha run` re-reads the file on `SIGHUP`. A file that fails to load is not applied. Changes to `server`,
 `tls_verify` and `notes` take effect immediately; other changes need a restart, and crha logs which.
 
-Durations use Go syntax, such as `"90s"` or `"1h30m"`. There is no day unit: write seven days as
+Durations use standard `h`/`m`/`s` units, such as `"90s"` or `"1h30m"`. There is no day unit: write seven days as
 `"168h"`.
 
 Every key with its default:
@@ -101,7 +101,7 @@ The filesystems and interfaces crha reports to crhs's `metrics.collect`
 | `disks` | list of `{ name, path }` | the root filesystem | Filesystems to report. `name` is the series identity: 1–64 characters of `[A-Za-z0-9_-]`, unique, at most 64. `path` must be absolute. An explicit empty list reports no filesystem. |
 | `interfaces` | list of names | every interface except loopback, tunnels and host-local virtual/bridge ones | Interface names to report: non-empty, unique, at most 256. The default leaves out `lo`/`lo<n>`, `tun*`, `tap*`, `wg*`, `utun*`, `docker*`, `veth*`, `br-*`, `virbr*`, `lxc*`, `cni*`, `flannel*`, `cali*`, `vxlan*` and `kube-*`, because a bridge's traffic is also counted on its veth or physical side. |
 
-A filesystem whose `statfs` fails or blocks for two seconds is still reported, with its error, so one
+A filesystem whose status check fails or blocks for two seconds is still reported, with its error, so one
 hung mount does not lose the rest of the sample.
 
 ## Environment overrides

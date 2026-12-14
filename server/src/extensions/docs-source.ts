@@ -26,6 +26,9 @@ const DOC_EXTENSIONS: ReadonlySet<string> = new Set([".md", ".toml", ".yaml", ".
 /** How much of a file is checked for NUL bytes before it is accepted as text. */
 const NUL_CHECK_BYTES = 8 * 1024;
 
+/** Top-level directories under `doc/` that hold unimplemented proposals and stay out of `crhs-docs`. */
+const EXCLUDED_TOP_DIRS: ReadonlySet<string> = new Set(["proposals"]);
+
 /** The text files under a directory, as forward-slash paths relative to it, sorted. */
 export async function docFiles(root: string): Promise<string[]> {
 	const out: string[] = [];
@@ -34,6 +37,7 @@ export async function docFiles(root: string): Promise<string[]> {
 		for (const entry of entries) {
 			const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
 			if (entry.isDirectory()) {
+				if (prefix === "" && EXCLUDED_TOP_DIRS.has(entry.name)) continue;
 				await walk(join(dir, entry.name), relative);
 			} else if (entry.isFile() && DOC_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
 				out.push(relative);

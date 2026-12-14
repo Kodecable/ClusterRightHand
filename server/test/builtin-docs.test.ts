@@ -392,12 +392,14 @@ describe("crhs-docs extension", () => {
 		const root = await tempDir();
 		await mkdir(join(root, "nested"));
 		await mkdir(join(root, "images"));
+		await mkdir(join(root, "proposals"));
 		await mkdir(join(root, "examples"));
 		await writeFile(join(root, "root.md"), "# Root\n");
 		await writeFile(join(root, "nested", "child.md"), "# Child\n");
 		await writeFile(join(root, "nested", "config.yaml"), "key: value\n");
 		await writeFile(join(root, "examples", "crhs.toml"), 'listen = "0.0.0.0:8080"\n');
 		await writeFile(join(root, "images", "picture.png"), "not markdown");
+		await writeFile(join(root, "proposals", "draft.md"), "# Draft\n");
 		await writeFile(join(root, "notes.bin"), "not documentation");
 		const target = await tempDir();
 		const copied = await copyDocFiles(root, target);
@@ -406,6 +408,7 @@ describe("crhs-docs extension", () => {
 		expect(await readFile(join(target, "nested", "config.yaml"), "utf8")).toBe("key: value\n");
 		expect(await readFile(join(target, "examples", "crhs.toml"), "utf8")).toBe('listen = "0.0.0.0:8080"\n');
 		await expectMissing(join(target, "images", "picture.png"));
+		await expectMissing(join(target, "proposals", "draft.md"));
 		await expectMissing(join(target, "notes.bin"));
 	});
 
@@ -414,5 +417,6 @@ describe("crhs-docs extension", () => {
 		expect(paths).toContain("design/extensions.md");
 		expect(paths.every((path) => /\.(md|toml|yaml|yml|json|sh|txt|conf)$/i.test(path))).toBe(true);
 		expect(paths.some((path) => path.startsWith("images/"))).toBe(false);
+		expect(paths.some((path) => path.startsWith("proposals/"))).toBe(false);
 	});
 });

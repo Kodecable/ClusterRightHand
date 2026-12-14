@@ -83,7 +83,7 @@ the vocabulary: nodes, tasks, rules, approvals and privilege.
    ```
 
    Depending on how your database is installed, crhs in the container may reach it over the network or a
-   Unix socket; if you are unsure, give this document and your setup to an AI or coding agent for help.
+   Unix socket.
 
    ```sh
    sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /srv/crhs
@@ -131,6 +131,7 @@ the vocabulary: nodes, tasks, rules, approvals and privilege.
 | [Concepts](doc/guide/concepts.md)                                    | Nodes, tasks, sessions, rules, approvals, privilege |
 | [Install](doc/guide/install.md)                                      | Setting up crhs, nodes and models                   |
 | [Using the WebUI](doc/guide/webui.md)                                | A tour of the console                               |
+| [Chat channels](doc/guide/channels.md)                               | Telegram and Satori chat bots                       |
 | [MCP server](doc/guide/mcp.md)                                       | Connecting external coding agents                   |
 | [Security](doc/guide/security.md)                                    | Trust, privilege modes, hardening                   |
 | [Operations](doc/guide/operations.md)                                | Upgrades, backups, logs, troubleshooting            |

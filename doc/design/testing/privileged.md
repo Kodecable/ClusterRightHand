@@ -1,60 +1,54 @@
 # Privileged system tests
 
 `server/test/system/privileged` is the only layer that exercises privileged execution against a real
-operating system. Each node is one podman container running a real `crha privileged run` as root, a real
-`crha run` as an unprivileged user, real `sudo` and `doas`, and an sshd for the SSH tests. crhs is the
-in-process server from the end-to-end harness. The suite runs only with `CRH_TEST_PODMAN=1`; CI runs it
-in the `system` job, and it is worth running before releases that touch privilege, the Go client or the
-protocol.
+operating system. Each node is a Podman container running real `crha privileged run` (as root), real
+`crha run` (as an unprivileged user), real `sudo` and `doas`, and `sshd` for SSH tests, paired with
+an in-process crhs. The suite runs only with `CRH_TEST_PODMAN=1` (executed in CI's `system` job) and
+is worth running before releases touching privilege, the Go client, or the protocol.
 
-The container image contains no Go toolchain. The host builds a static `crha` and mounts it into the
-container. The image is rebuilt automatically when its files change. Node state stays inside the
-container, so restarting the privileged mode keeps its used list as on a real node. Tests start, stop,
-restart and reload the processes inside the container through a control script.
+The container image omits the Go toolchain: the host builds a static `crha` and mounts it into the
+container, rebuilding the image automatically when its definition changes. Node state stays inside
+the container so privileged daemon restarts retain the used list as on a real host.
 
 ## Coverage
 
-- `native` with sudo and doas, including cancellation, timeouts and a helper that the tool refuses;
-- `ignore` and `reject`;
-- the task environment: identity, fixed `PATH`, discovered shell;
-- `forward` with crhs-signed authorizations, with user-only trust and `crhu sign`, and with required
-  cosignatures: a cosign ticket for each use of a one-shot and of a reusable authorization;
-- the local approval window: opening it releases a crhs-signed task the crhs entry denies, it closes
-  with `crha lock` and does not survive a privileged-mode restart, and `max_window` caps it;
-- one-shot replay protection and the persistent used list;
-- guard rules against symlinks, unnormalized paths, shell commands hiding behind a prefix rule, and
-  environment variables;
-- trust digest changes, authorization syncs, and an unavailable privileged mode;
-- SSH nodes ignoring the privileged flag;
-- task groups signed once, a refusing node retrying alone, and groups that wait for a local window.
+- `native` with `sudo` and `doas` (cancellation, timeouts, refused escalation).
+- `ignore` and `reject` modes.
+- Task environment: identity, fixed `PATH`, discovered shell.
+- `forward` with crhs-signed authorizations, user-only trust via `crhu sign`, and `require-cosign`
+  tickets on both one-shot and reusable authorizations.
+- Local approval window: opening releases a crhs-denied task, `crha lock` and daemon restart close
+  it, and `max_window` caps duration.
+- One-shot replay protection and persistent used list.
+- Guard rules blocking symlinks, unnormalized paths, shell commands behind prefix rules, and
+  disallowed environment variables.
+- Trust digest changes, authorization syncs, and unavailable privileged mode.
+- SSH nodes ignoring the privileged flag.
+- Single-signature task groups, partial refusal retries, and local-window waits.
 
-Two cases are provoked deliberately: a crhs authorization that expires before it arrives (to test the
-fallback), and one node of a group configured with the wrong node id (to test a partial refusal).
+Two failure paths are provoked deliberately: an authorization expiring in flight (testing fallback)
+and a group member configured with a wrong node ID (testing partial refusal).
 
 ## Self-upgrade under systemd
 
-`server/test/system/upgrade` upgrades crha against real systemd: each node is a container whose PID 1
-is systemd (`podman run --systemd=always`, rootless), set up with `crha enroll` exactly as on a host,
-so the units, the crha user and the directories are the real ones. The host builds crha 1.2.0 and 1.3.0
-with `-ldflags -X` version strings; the node starts on 1.2.0, and crhs (reporting 1.3.0) has the 1.3.0
-archive in its release cache with downloads and verification off. It covers:
+`server/test/system/upgrade` tests `crha` self-upgrade against real systemd inside rootless Podman
+containers (`--systemd=always`) enrolled via `crha enroll`. The host builds two distinct release
+versions of `crha` and serves the target archive from crhs's local release cache (downloads and
+verification disabled), covering:
 
-- a `forward` node upgraded through `POST /api/nodes/upgrade`, then rolled back with
-  `crha upgrade rollback`, after which a second rollback is refused;
-- a `native` node upgraded;
-- the installer's own rollback, with a 1.3.0 built never to log its readiness line and with a 30-second
-  readiness wait instead of 120 (the test-only `agent.testNeverReady` and `upgrade.testReadyTimeout`
-  linker variables);
-- an `ignore` node whose crha runs as root through a drop-in, upgraded with the drop-in kept;
-- an `ignore` node as enroll sets it up, running as the crha user, skipped with `no_privilege`.
+- Upgrading a `forward` node through `POST /api/nodes/upgrade`, rolling back via `crha upgrade
+  rollback`, and refusing a redundant second rollback.
+- Upgrading a `native` node.
+- Automatic installer rollback when the target build fails to log readiness within a shortened test
+  timeout.
+- Upgrading an `ignore` node with a `User=root` systemd drop-in (preserving the drop-in), and
+  skipping a default non-root `ignore` node with `no_privilege`.
 
-It also runs with `CRH_TEST_PODMAN=1`, in the same `system` job. The image is built from
-`server/test/system/upgrade/Containerfile` and rebuilt when it changes.
+Runs under `CRH_TEST_PODMAN=1` in the same CI `system` job.
 
 ## Limits
 
-- Linux and rootless podman only.
-- WebAuthn is tested with a software authenticator only; real platform authenticators and hardware keys
-  are not.
-- `crhu sign` and `crhu grant` are tested with plain Ed25519 keys, not encrypted keys, an agent or a FIDO key.
+- Linux and rootless Podman only.
+- WebAuthn uses a software authenticator (no real hardware keys or platform authenticators).
+- `crhu sign` and `crhu grant` use plain Ed25519 keys (no encrypted keys, SSH agent, or FIDO keys).
 - `run0` is not tested.

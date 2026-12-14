@@ -1,8 +1,8 @@
 # Architecture
 
-ClusterRightHand runs agent sessions on a server, crhs, and runs the work they decide on across
-managed nodes. This document describes the components, the boundaries between them, the main
-technology choices, the deliberate extension points and the known limitations.
+ClusterRightHand runs agent sessions on a server, crhs, and executes the work they decide on across
+managed nodes. This document describes the components, boundaries, key technology choices, deliberate
+extension points, and known limitations.
 
 ## Components
 
@@ -22,175 +22,142 @@ technology choices, the deliberate extension points and the known limitations.
    crha unprivileged mode ── unix socket ── crha privileged mode (no network)
 ```
 
-crhs is one Node.js process. It serves the WebUI itself, so no second web server is needed. The MCP
-endpoint offers the same tools to external coding agents, authenticated by API tokens. The agent runtime
-runs sessions on pi-durable, and the scheduler starts sessions on a timetable. Both, and the WebUI, act
-only through the Cluster API, which owns node registration, tasks, rules, approvals, authorization
-signing and audit. Below it, one transport talks to crha over the CRH protocol and another runs tasks
-over SSH on nodes with nothing installed.
+crhs is a single Node.js process that also serves the WebUI, so no second web server is needed. The
+MCP endpoint offers the same tools to external coding agents, authenticated by API tokens. The agent
+runtime runs sessions on pi-durable, and the scheduler starts sessions on a timetable. Both, along
+with the WebUI and chat channels, act only through the Cluster API, which owns node registration,
+tasks, rules, approvals, authorization signing, and audit. Below it, one transport talks to crha over
+the CRH protocol and another runs tasks over SSH on nodes with nothing installed.
 
-Libraries are per-user and per-group file stores on crhs; whole files move between them and nodes
-through crhs, on data connections separate from the control connection ([Libraries and file
-transfer](library.md)).
-
-Chat channels are outbound connections to chat platforms. The channel module owns the adapters (one per
-platform kind) and the platform-independent core: linking accounts, conversations, inbound messages and
-files, outbound text, notifications and approvals in chat. The core uses the agent runtime and the
-Cluster API like the WebUI does, so a chat decision passes the same checks and is audited
-([Chat channels](channels.md)).
-
-On a node, crha's unprivileged mode connects to crhs and runs ordinary tasks; its optional privileged
-mode has no network access and runs only authorized tasks ([Privilege](privilege.md)).
+- **Libraries** are per-user and per-group file stores on crhs; whole files move between them and
+  nodes through crhs on data connections separate from the control connection
+  ([Libraries and file transfer](library.md)).
+- **Chat channels** maintain outbound connections to chat platforms. A platform-independent core
+  handles account linking, conversations, messages, notifications, and approvals through the agent
+  runtime and Cluster API, so chat decisions pass the same checks and audit trail as the WebUI
+  ([Chat channels](channels.md)).
+- **On a node**, crha's unprivileged mode connects to crhs and runs ordinary tasks; its optional
+  privileged mode has no network access and runs only authorized tasks ([Privilege](privilege.md)).
 
 ## Layering principles
 
-- **The Cluster API is the only way to run anything.** WebUI actions, agent tools, MCP calls and
-  scheduled runs all create tasks through it, so rules, approvals, signing and audit cannot be bypassed.
-  An MCP mode without them would be an unaudited back door.
-- **The HTTP API is not a public interface.** crhs offers no API to outside programs. The HTTP API
-  exists for the WebUI, and its API document exists only so that agents can operate crhs through
-  `api_request` ([Built-in extensions](extensions.md#built-in-extensions)). It has no versioning policy
-  and no compatibility guarantee: routes and shapes change with the WebUI. Outside tools integrate
-  through MCP.
-- **The execution plane does not know the agent.** A node only knows task ids; crhs records which
-  session, user or schedule a task came from.
-- **The agent layer is replaceable.** pi is isolated behind the agent runtime facade; the Cluster core
-  and the API do not depend on pi types.
-- **Dependencies point down.** Shared helpers in `server/src/util/` depend on nothing above them.
-
-### Server modules
-
-`server/src` is split into top-level modules, lowest layer first:
-
-```text
-util, config.ts, version.ts, keys, storage → policy → auth → users →
-audit, settings, sessions → library → privilege → cluster, retention → extensions → tools → agent →
-scheduler → channels → mcp, api → setup, cli → main.ts
-```
-
-A module may import only modules at or below its layer, and `pnpm check` rejects runtime module
-cycles (type-only imports do not count) so the layering cannot erode through a local shortcut.
+- **The Cluster API is the only way to run anything.** WebUI actions, agent tools, MCP calls, chat
+  channels, and scheduled runs all create tasks through it, so rules, approvals, signing, and audit
+  cannot be bypassed.
+- **The HTTP API is not a public interface.** It exists for the WebUI, and its API document exists
+  only so agents can operate crhs through `api_request`
+  ([Built-in extensions](extensions.md#built-in-extensions)). Routes and shapes change with the WebUI
+  with no compatibility guarantee; external tools integrate through MCP.
+- **The execution plane does not know the agent.** A node only knows task IDs; crhs records which
+  session, user, or schedule a task came from.
+- **The agent layer is replaceable.** pi is isolated behind the agent runtime facade; the Cluster
+  core and HTTP API do not depend on pi types.
+- **Dependencies point down.** Server modules follow a strict acyclic layer order from shared
+  utilities and storage up through core domain modules to API/CLI entrypoints, enforced by static
+  cycle checks.
 
 ## Concurrency
 
-Most shared state is per key (a session, a task, a channel), and the bugs that kept coming back were
-hand-rolled `Map<string, Promise<…>>` helpers that looked alike but differed in whether they queued,
-coalesced or dropped a request. Three primitives in `server/src/util` cover the shapes:
+Most mutable state in crhs is keyed (a session, a task, a channel, or an authorization unit). Rather
+than ad-hoc per-key promise maps, concurrent work follows three patterns:
 
-- `KeyedReconciler.run(key, compute)` serializes passes for one key and coalesces requests: a request
-  during a pass shares its promise and asks for exactly one more pass, which reads data newer than the
-  latest request. A throwing pass still removes its entry. Use it for state-change notifications:
-  a notification is only a hint, and the pass reads the current state and compares it with what it
-  already did, so a missed notification cannot lose the change and a duplicate one is harmless.
-- `KeyedQueue.run(key, fn)` runs every operation for a key in order, and a failing operation does not
-  stop the later ones. Use it when every operation must run (a task row's writes, a channel's admin
-  actions).
-- `SingleFlight.run(key, create)` shares one in-flight creation and forgets it when it settles. Use it
-  only for an idempotent creation, where running it twice is wrong and skipping it is not needed.
+- **Coalescing reconciler:** serializes passes per key and collapses requests that arrive during a
+  pass into a single follow-up pass. Used for state-change notifications and authorization syncing
+  ([Authorization path](privilege.md#authorization-path)), where each pass reads current state and
+  compares it against prior work so missed hints are harmless and duplicate hints coalesce.
+- **Ordered per-key queue:** runs every operation for a key strictly in order without stopping later
+  items on failure. Used when every operation must execute (task row writes, channel admin actions).
+- **Single-flight creation:** shares one in-flight idempotent creation across callers and forgets it
+  once settled.
 
-Persisted state transitions still use rev-checked (compare-and-set) writes: these primitives order
-work inside one process, they do not replace the database's conditional write. Do not add a new
-per-key promise map: pick one of the three, or say in one line why the map is something else (a
-registry of live runs, a connection cache). `StateRefreshes` and the authorization sync of privileged
-tasks (doc/design/privilege.md "Authorization path") are built on `KeyedReconciler`. Code that runs
-inside a pass, or inside a `KeyedQueue` turn, may request another pass but must never wait for one: a
-pass waiting for its own key would wait for itself.
+These primitives order work within one process and do not replace compare-and-set (`rev`-checked)
+database writes for persisted state transitions. Code running inside a reconciler pass or queue turn
+may request another pass, but must never await one for the same key.
 
 ## Technology choices
 
 - **crhs in TypeScript on Node.js**, because the pi agent SDK runs there directly. **crha in Go**,
-  because it cross-compiles to one static binary with no runtime to install on the node.
-- **SQLite or PostgreSQL through Kysely**, so a single machine needs no database server while a team
-  deployment gets a real one, with one schema for both ([Data model](data-model.md)).
-- **CBOR with hand-written codecs on both sides**, kept compatible by shared test vectors rather than a
-  code generator ([Protocol](protocol.md)).
-- **RE2 for privilege guard rules**, as a native module. If it fails to build, crhs refuses to start
-  rather than fall back to the JavaScript regex engine, whose backtracking could stall the server.
+  because it cross-compiles to one static binary with no runtime to install on nodes.
+- **SQLite or PostgreSQL through Kysely**, so single-machine deployments need no database server
+  while team deployments get PostgreSQL, using one schema for both ([Data model](data-model.md)).
+- **CBOR with hand-written codecs on both sides**, kept compatible by shared interop fixtures rather
+  than code generation ([Protocol](protocol.md)).
+- **RE2 for privilege guard rules** as a native module. crhs refuses to start if RE2 is unavailable
+  rather than falling back to backtracking JavaScript regular expressions.
 - **TOML** for every configuration file.
 
-Exact dependencies are pinned in each `package.json` and in `client/go.mod`. The TypeScript code is one
-pnpm workspace (`packages/*`, `server`, `web`); `@crh/api` holds the wire types plus the small shared
-locale registry, so crhs and the WebUI share
-one definition of the HTTP API. The Go client is a separate module under `client/`.
+The TypeScript workspace shares HTTP wire types and locale definitions between `server` and `web`
+via `@crh/api`; the Go client lives in a separate module under `client/`.
 
 ## Outbound requests
 
-Every HTTP request crhs or crha sends identifies itself with one User-Agent form:
-`ClusterRightHand/<version> (crhs)` or `ClusterRightHand/<version> (crha)`. crhu sends no requests.
+Every outbound HTTP request identifies itself as `ClusterRightHand/<version> (crhs)` or
+`ClusterRightHand/<version> (crha)` (`crhu` makes no network requests).
 
-- **crhs, model requests.** The client identity pi-ai sends with every model request carries crhs's
-  User-Agent and its provider attribution, for the Harness's requests (generation and compaction) and
-  for Auto Review and title generation alike. pi-ai places these headers beneath the model's, the
-  provider's and the request's own, so a User-Agent in a custom provider's extra headers, or one a
-  built-in provider requires, is the one sent.
-- **crhs, everything else.** The global fetch is wrapped at startup, before any module captures it, so
-  every other request (the model catalogue and model listing, MCP extensions, channels, WebDAV, search)
-  carries crhs's User-Agent when it sets none. A User-Agent in an extension's configured headers wins.
-- **crha.** The agent and data connections and the enrollment key fetch set crha's User-Agent.
-- **crhs, crha releases.** For [crha self-upgrade](distribution.md#crha-self-upgrade) crhs downloads
-  release assets from GitHub and refreshes the Sigstore trusted root from its TUF repository
-  (`tuf-repo-cdn.sigstore.dev`), through the same wrapped fetch.
+- **Model requests** carry crhs's User-Agent beneath any provider-required or custom-provider headers,
+  so an explicit provider header wins.
+- **Other crhs requests** (model catalogue, MCP extensions, channels, WebDAV, search, and crha
+  release/verification downloads) carry crhs's default User-Agent unless an extension configures its
+  own.
+- **crha** sends its User-Agent on control/data connections and enrollment key fetches.
 
 ## End-to-end flow: a privileged command
 
 1. A session's model calls `exec` on `web-1` with `systemctl restart nginx`, marked privileged.
-2. The tool creates a task through the Cluster API, which records that it comes from session S acting
-   for user U.
-3. crhs checks that U can access `web-1`, then evaluates the rule chain from the root session down. If
-   approval is needed, the request goes up to the nearest allowing agent, or to U
+2. The tool creates a task through the Cluster API, recording that it came from session S acting for
+   user U.
+3. crhs checks that U can access `web-1`, then evaluates the rule chain from the root session down.
+   If approval is needed, the request goes up to the nearest allowing agent, Auto Review, or U
    ([Authorization rules](access-control.md#authorization-rules)).
 4. The node's privilege mode decides what else is needed. For a `forward` node, crhs plans an
-   authorization from the node's trust report: it signs one itself if the node trusts crhs for this
-   command or a local approval window is open, or uses or waits for U's signature or a window
+   authorization from the node's cached trust report: signing one itself if the node trusts crhs for
+   this command or a local approval window is open, or using/waiting for U's signature or a window
    ([Authorization path](privilege.md#authorization-path)).
-5. crha forwards the task to its privileged mode, which verifies the authorization, runs the command and
-   streams the output back. crhs keeps the head and tail; the complete output stays on the node.
-6. crhs records the audit events; the privileged mode writes its own log on the node.
+5. crha forwards the task to its privileged mode, which verifies the authorization, runs the command,
+   and streams output back. crhs keeps the head and tail; complete output stays on the node.
+6. crhs records audit events; the privileged mode writes its own local log on the node.
 
 ## Platform support
 
-Linux is the supported platform. crha is built for linux/amd64 and linux/arm64. crhs runs wherever
+Linux is the supported platform. crha builds for `linux/amd64` and `linux/arm64`; crhs runs wherever
 Node.js 24.7 or later runs. There is no Windows support.
 
-Outbound HTTP follows the process environment: crhs applies `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`
-at startup with Node's built-in proxy support, so model SDKs, MCP transports, chat channels, the
-models.dev download and the WebDAV backend share one setting
-([Outbound proxy](../guide/install.md#outbound-proxy)). A client that builds its own agent hands it the
-same environment, and crha uses Go's `ProxyFromEnvironment` for its connection to crhs. Inbound and SSH
-traffic is unaffected.
+Outbound HTTP follows `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` from the process environment for
+both crhs (model SDKs, MCP, channels, model catalogue, WebDAV) and crha (connections to crhs)
+([Outbound proxy](../guide/install.md#outbound-proxy)). Inbound and SSH traffic are unaffected.
 
 ## Extension points
 
-These are not implemented, but the design leaves room for them:
+Not implemented, but accounted for in the design:
 
-- **Monitoring and alerting.** Host [metrics](metrics.md) are collected and stored; deciding whether a
-  node is healthy and acting on it is not. Cluster events go through one internal event bus that
-  alerts, webhooks or "start a session on alert" could subscribe to.
-- **Server-initiated connections** to crha nodes, with the handshake rules mirrored
+- **Monitoring and alerting:** host [metrics](metrics.md) are collected and stored, and cluster
+  events flow through one internal event bus that alerts, webhooks, or triggered sessions could
+  subscribe to.
+- **Server-initiated connections** to crha nodes, mirroring the handshake rules
   ([Handshake and replay protection](protocol.md#handshake-and-replay-protection)).
-- **Audit export** to a system outside crhs for tamper evidence
+- **Audit export** to an external system for tamper evidence
   ([Tamper resistance](access-control.md#tamper-resistance)).
-- **Direct transfers**: presigned S3 URLs and node-to-node copies ([Extension points](library.md#extension-points)).
-- **Signed trust bundles** for managing node trust centrally ([Extension points](privilege.md#extension-points)).
+- **Direct transfers:** presigned S3 URLs and node-to-node copies
+  ([Extension points](library.md#extension-points)).
+- **Signed trust bundles** for managing node trust centrally
+  ([Extension points](privilege.md#extension-points)).
 - **OIDC login** ([Extension points: OIDC](access-control.md#extension-points-oidc)).
-- **Local crha policy**, limits in `crha.toml` that would hold even against a compromised crhs. crha
-  rejects unknown configuration keys, so such keys fail rather than being silently ignored.
-- **Runbooks.** External tools themselves are no longer a future extension point: they are extensions,
-  MCP servers an administrator connects or the built-in `crhs-docs` and `crhs-api` ([Extensions](extensions.md)).
+- **Local crha policy:** limits in `crha.toml` enforced even against a compromised crhs (crha already
+  rejects unknown config keys).
+- **Runbooks.**
 
 ## Known limitations
 
-- **Linux only.**
 - **SSH nodes must be reachable from crhs**, and crha nodes must be able to reach crhs.
-- **No crhs self-upgrade.** crhs upgrades its crha nodes ([crha self-upgrade](distribution.md#crha-self-upgrade)),
-  but not itself, and not package-managed nodes or nodes set up by hand
+- **No crhs self-upgrade.** crhs upgrades eligible crha nodes
+  ([crha self-upgrade](distribution.md#crha-self-upgrade)), but not itself or package/manual nodes
   ([Upgrades](../guide/operations.md#upgrades)).
-- **No MCP stdio bridge.** MCP clients connect to crhs over HTTP.
+- **No MCP stdio bridge:** MCP clients connect to crhs over HTTP.
 - **No redaction** of command output or file contents sent to model providers
   ([Prompt injection](agent-runtime.md#prompt-injection)).
-- **Message search needs PostgreSQL.**
-- **Deep pages of `read_file` over SSH** rescan the file from the start.
-- **A crash can charge a compaction twice**, and a crash right after the owner denies a root quota asks
-  the owner again.
-- **A privileged task request can block for about 30 seconds** when the node's privileged mode does not
+- **Message search requires PostgreSQL.**
+- **Deep pages of `read_file` over SSH** rescan the file from the start when no read anchor matches.
+- **A crash can charge a compaction twice**, and a crash right after the owner denies a root quota
+  asks the owner again.
+- **A privileged task request can block for ~30 seconds** when the node's privileged mode does not
   answer.
