@@ -69,7 +69,28 @@ startup and are not reversible.
   the task finishes reporting first.)
 
 **Effect on running work**: restarting `crhs` lets `crha` tasks continue (SSH tasks become `unknown`);
-restarting `crha` makes running tasks on that node `unknown`.
+restarting `crha` makes running tasks on that node `unknown` and closes active PTYs.
+
+### Skipping `needrestart` while tasks or PTYs are running
+
+On Debian/Ubuntu nodes using `needrestart`, an APT upgrade of shared libraries can restart `crha` or
+`crha-privileged` while tasks or interactive PTYs are active (including an `apt upgrade` run from CRH
+itself). Because `crha.service` reports running tasks and PTYs (both ordinary and privileged) in its
+systemd `StatusText` (`<state>, <n> task(s) received, <n> task(s) running, <n> pty(s) running.`), a
+drop-in under `/etc/needrestart/conf.d/` can skip restarting both units while work is in flight:
+
+```perl
+# /etc/needrestart/conf.d/crha.conf
+my $status = qx(systemctl show -p StatusText --value crha.service 2>/dev/null);
+if ($? == 0 && $status =~ /\b[1-9]\d* (?:task|pty)\(s\) running\b/) {
+    $nrconf{override_rc}{qr(^crha(?:-privileged)?\.service$)} = 0;
+}
+```
+
+This guard is **best-effort**: `needrestart` evaluates `/etc/needrestart/conf.d/` once at startup, so
+there is a race window if a new task or PTY starts between config loading and the actual restart. It
+only governs `needrestart`; upgrading the `crha` `.deb`/`.rpm` package itself still runs
+`systemctl try-restart crha-privileged.service crha.service` from the package post-install script.
 
 ## Backups and restore
 
