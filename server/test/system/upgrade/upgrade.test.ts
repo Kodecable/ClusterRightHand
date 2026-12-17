@@ -127,7 +127,7 @@ describe.skipIf(!podmanAvailable)("upgrade system: crha self-upgrade under syste
 				await node.execOk(["systemctl", "reload", unit]);
 			}
 			const statusText = await node.execOk(["systemctl", "show", "--value", "-p", "StatusText", "crha.service"]);
-			expect(statusText.trim()).toBe("Connected, 0 task(s) received, 0 task(s) running.");
+			expect(statusText.trim()).toBe("Connected, 0 task(s) received, 0 task(s) running, 0 pty(s) running.");
 
 			const status = await node.execOk(["/usr/local/bin/crha", "upgrade", "status"]);
 			expect(status).toContain(`crha upgrade rollback returns to ${OLD}`);
