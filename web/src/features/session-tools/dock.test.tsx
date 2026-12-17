@@ -35,11 +35,11 @@ function Opener() {
 	);
 }
 
-function renderDock(areaWidth = 1400) {
+function renderDock(areaWidth = 1400, sessionId = "session-1") {
 	return renderWithI18n(
 		<ShellChromeProvider value={{ foldNavigation }}>
 			<SessionToolsProvider>
-				<SessionToolsRoom areaWidth={areaWidth}>
+				<SessionToolsRoom areaWidth={areaWidth} sessionId={sessionId}>
 					<Opener />
 					<SessionToolsDock />
 				</SessionToolsRoom>
@@ -142,7 +142,7 @@ describe("session tools dock", () => {
 		const tree = (show: boolean) => (
 			<ShellChromeProvider value={{ foldNavigation }}>
 				<SessionToolsProvider>
-					<SessionToolsRoom areaWidth={1400}>
+					<SessionToolsRoom areaWidth={1400} sessionId="session-1">
 						<Opener />
 						{show && <SessionToolsDock />}
 					</SessionToolsRoom>
@@ -187,8 +187,55 @@ describe("session tools dock", () => {
 		expect(dock.className).toContain("hidden");
 	});
 
-	test("the header button renders nothing outside the sessions layout", () => {
+	test("the header button renders nothing outside a concrete session (including the draft)", () => {
 		renderWithI18n(<SessionToolsButton />);
 		expect(screen.queryByTestId("session-tools-toggle")).not.toBeInTheDocument();
+
+		renderWithI18n(
+			<SessionToolsProvider>
+				<SessionToolsRoom areaWidth={1400}>
+					<SessionToolsButton />
+				</SessionToolsRoom>
+			</SessionToolsProvider>,
+		);
+		expect(screen.queryByTestId("session-tools-toggle")).not.toBeInTheDocument();
+	});
+
+	test("switching sessions isolates each session's tabs and open state while sharing dock width", async () => {
+		const tree = (sessionId: string) => (
+			<ShellChromeProvider value={{ foldNavigation }}>
+				<SessionToolsProvider>
+					<SessionToolsRoom areaWidth={1400} sessionId={sessionId}>
+						<Opener />
+						<SessionToolsDock key={sessionId} />
+					</SessionToolsRoom>
+				</SessionToolsProvider>
+			</ShellChromeProvider>
+		);
+		const { rerender } = renderWithI18n(tree("session-1"));
+		await userEvent.click(screen.getByTestId("open-tools"));
+		await userEvent.click(screen.getByTestId("session-tools-launcher-files"));
+		const dialog = await screen.findByTestId("files-dialog");
+		await userEvent.click(within(dialog).getByTestId("pick-node"));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Open" }));
+		expect(await screen.findByTestId("files-tab")).toHaveTextContent("node-1");
+
+		// Resize on session-1; session-2 starts closed with no tabs, and adopts the shared width when opened.
+		const splitter = screen.getByTestId("session-tools-splitter");
+		splitter.focus();
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(splitter).toHaveAttribute("aria-valuenow", "376");
+
+		rerender(tree("session-2"));
+		expect(screen.getByTestId("session-tools-dock")).toHaveAttribute("data-open", "false");
+		expect(screen.queryByTestId("files-tab")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByTestId("open-tools"));
+		expect(screen.getByTestId("session-tools-launcher")).toBeVisible();
+		expect(screen.getByTestId("session-tools-splitter")).toHaveAttribute("aria-valuenow", "376");
+
+		// Returning to session-1 restores its open state and files tab.
+		rerender(tree("session-1"));
+		expect(screen.getByTestId("session-tools-dock")).toHaveAttribute("data-open", "true");
+		expect(await screen.findByTestId("files-tab")).toHaveTextContent("node-1");
 	});
 });

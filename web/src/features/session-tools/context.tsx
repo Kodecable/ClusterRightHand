@@ -1,22 +1,24 @@
-import { createContext, type Dispatch, type ReactNode, useContext, useMemo, useReducer } from "react";
+import { createContext, type Dispatch, type ReactNode, useContext, useEffect, useMemo, useReducer } from "react";
 import {
 	dockMetrics,
 	initialSessionTools,
 	type SessionToolsAction,
 	type SessionToolsState,
 	type SessionToolTab,
+	sessionDockOf,
 	sessionToolsReducer,
 } from "./state";
 
 /**
- * The dock's state for the browser tab (doc/design/webui.md "Session tools"). The shell owns it, above the
- * routed pages, so a switch to another page and back keeps the open tabs and whether the column is open; it
- * lives exactly as long as the tab's memory does — no storage, no URL, no server state — so a reload starts
- * over. A component rendered without it (a page test, a story) gets `undefined` and stays inert.
+ * The dock's per-session state for the browser tab (doc/design/webui.md "Session tools"). The shell owns
+ * the bounded LRU store above the routed pages, so switching sessions or visiting another page and returning
+ * keeps each session's open tabs and collapsed state; it lives only in browser tab memory — no storage, no
+ * URL, no server state — so a reload starts over. Outside a concrete session page (including the new-session
+ * draft and standalone tests without the provider) `useSessionTools()` returns `undefined`.
  */
 export interface SessionToolsValue {
-	/** The session on screen, or undefined outside a session page (and on the draft). */
-	readonly sessionId: string | undefined;
+	/** The concrete session this dock instance belongs to. */
+	readonly sessionId: string;
 	readonly open: boolean;
 	readonly everOpened: boolean;
 	readonly tabs: readonly SessionToolTab[];
@@ -36,25 +38,24 @@ export interface SessionToolsValue {
 	resetWidth(): void;
 }
 
-interface SessionToolsStore {
-	readonly state: SessionToolsState;
-	readonly dispatch: Dispatch<SessionToolsAction>;
-}
-
 /** The room the sessions layout lends the dock: the row's measured width and the session on screen. */
 interface SessionToolsRoomValue {
 	readonly areaWidth: number;
 	readonly sessionId: string | undefined;
 }
 
-const SessionToolsContext = createContext<SessionToolsStore | undefined>(undefined);
+const SessionToolsStateContext = createContext<SessionToolsState | undefined>(undefined);
+const SessionToolsDispatchContext = createContext<Dispatch<SessionToolsAction> | undefined>(undefined);
 const SessionToolsRoomContext = createContext<SessionToolsRoomValue | undefined>(undefined);
 
-/** The dock's open state, tabs and width, owned by the shell so they outlive a page switch. */
+/** The dock's per-session state store and shared width, owned by the shell so they outlive page switches. */
 export function SessionToolsProvider({ children }: { children: ReactNode }) {
 	const [state, dispatch] = useReducer(sessionToolsReducer, initialSessionTools);
-	const store = useMemo(() => ({ state, dispatch }), [state]);
-	return <SessionToolsContext.Provider value={store}>{children}</SessionToolsContext.Provider>;
+	return (
+		<SessionToolsDispatchContext.Provider value={dispatch}>
+			<SessionToolsStateContext.Provider value={state}>{children}</SessionToolsStateContext.Provider>
+		</SessionToolsDispatchContext.Provider>
+	);
 }
 
 /** Publishes the room the dock sits in; `SessionsLayout` wraps its row with it. */
@@ -67,44 +68,53 @@ export function SessionToolsRoom({
 	sessionId?: string;
 	children: ReactNode;
 }) {
+	const dispatch = useContext(SessionToolsDispatchContext);
+	// Refresh LRU recency when revisiting a session that already has a dock instance.
+	useEffect(() => {
+		if (dispatch !== undefined && sessionId !== undefined && sessionId !== "") {
+			dispatch({ type: "touch", sessionId });
+		}
+	}, [dispatch, sessionId]);
 	const room = useMemo(() => ({ areaWidth, sessionId }), [areaWidth, sessionId]);
 	return <SessionToolsRoomContext.Provider value={room}>{children}</SessionToolsRoomContext.Provider>;
 }
 
-/** The dock's state, or undefined where the shell does not provide it. */
+/** The active session's dock state, or undefined outside a concrete session page / provider. */
 export function useSessionTools(): SessionToolsValue | undefined {
-	const store = useContext(SessionToolsContext);
+	const state = useContext(SessionToolsStateContext);
+	const dispatch = useContext(SessionToolsDispatchContext);
 	const room = useContext(SessionToolsRoomContext);
 	return useMemo(() => {
-		if (store === undefined) return undefined;
-		const { state, dispatch } = store;
-		// Outside the sessions layout there is no row to measure: the preferred width is the answer, and the
-		// session list fits (nothing renders the dock there anyway).
-		const metrics = dockMetrics(room?.areaWidth ?? 0, state.preferredWidth, state.open);
+		const sessionId = room?.sessionId;
+		if (state === undefined || dispatch === undefined || sessionId === undefined || sessionId === "") {
+			return undefined;
+		}
+		const dock = sessionDockOf(state, sessionId);
+		const metrics = dockMetrics(room?.areaWidth ?? 0, state.preferredWidth, dock.open);
 		return {
-			sessionId: room?.sessionId,
-			open: state.open,
-			everOpened: state.everOpened,
-			tabs: state.tabs,
-			activeId: state.activeId,
+			sessionId,
+			open: dock.open,
+			everOpened: dock.everOpened,
+			tabs: dock.tabs,
+			activeId: dock.activeId,
 			width: metrics.width,
 			maxWidth: metrics.maxWidth,
 			showList: metrics.showList,
-			toggle: () => dispatch({ type: "toggle" }),
-			showLauncher: () => dispatch({ type: "launcher" }),
-			openTab: (tab) => dispatch({ type: "addTab", tab }),
-			activate: (id) => dispatch({ type: "activate", id }),
-			relabel: (id, label) => dispatch({ type: "relabel", id, label }),
-			closeTab: (id) => dispatch({ type: "closeTab", id }),
+			toggle: () => dispatch({ type: "toggle", sessionId }),
+			showLauncher: () => dispatch({ type: "launcher", sessionId }),
+			openTab: (tab) => dispatch({ type: "addTab", sessionId, tab }),
+			activate: (id) => dispatch({ type: "activate", sessionId, id }),
+			relabel: (id, label) => dispatch({ type: "relabel", sessionId, id, label }),
+			closeTab: (id) => dispatch({ type: "closeTab", sessionId, id }),
 			resize: (width) => dispatch({ type: "resize", width }),
 			resetWidth: () => dispatch({ type: "resetWidth" }),
 		};
-	}, [store, room]);
+	}, [state, dispatch, room]);
 }
 
-/** The dock's own components: they only exist inside the provider and the sessions layout. */
+/** The dock's own components: they only exist inside the provider and a concrete session page. */
 export function useSessionToolsRequired(): SessionToolsValue {
 	const value = useSessionTools();
-	if (value === undefined) throw new Error("the session tools dock rendered outside the sessions layout");
+	if (value === undefined) throw new Error("the session tools dock rendered outside a session page");
 	return value;
 }

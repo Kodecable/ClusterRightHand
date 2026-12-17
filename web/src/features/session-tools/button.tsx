@@ -1,12 +1,12 @@
 import { useLingui } from "@lingui/react/macro";
-import { PanelLeftIcon } from "lucide-react";
+import { PanelRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSessionTools } from "./context";
 
 /**
  * Opens the session tools dock, or collapses it again (doc/design/webui.md "Session tools"). It sits in the
- * session header and on the draft page, and only where the dock fits: a narrow screen keeps the existing
- * navigation instead. Rendered outside the sessions layout there is no dock, so it renders nothing.
+ * session header, and only where the dock fits: a narrow screen keeps the existing navigation instead.
+ * Rendered outside a concrete session page (including the draft) there is no dock, so it renders nothing.
  */
 export function SessionToolsButton() {
 	const { t } = useLingui();
@@ -25,7 +25,7 @@ export function SessionToolsButton() {
 			data-testid="session-tools-toggle"
 			onClick={tools.toggle}
 		>
-			<PanelLeftIcon />
+			<PanelRightIcon />
 		</Button>
 	);
 }

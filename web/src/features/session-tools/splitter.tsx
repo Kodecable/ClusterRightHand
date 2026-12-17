@@ -32,7 +32,7 @@ export function DockSplitter() {
 		event.preventDefault();
 		const startX = event.clientX;
 		const startWidth = tools.width;
-		// The dock sits left of the handle, so dragging towards the left widens it.
+		// The dock sits right of the handle, so dragging towards the left widens it.
 		const move = (moved: PointerEvent) => schedule(startWidth - (moved.clientX - startX));
 		const end = () => {
 			window.removeEventListener("pointermove", move);

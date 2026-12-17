@@ -3,10 +3,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { ApiError } from "@/lib/api/client";
 import { ShellChromeProvider } from "@/lib/shell-chrome";
 import { renderWithRouter } from "@/test/render";
 import { SessionToolsProvider, SessionToolsRoom, useSessionToolsRequired } from "./context";
 import SessionToolsDock from "./dock";
+import { ASSOCIATE_RETRY_DELAY_MS, ASSOCIATE_RETRY_MAX, associateWithRetry } from "./use-open-terminal";
 
 function terminal(overrides: Partial<PtyView> = {}): PtyView {
 	return {
@@ -63,7 +65,7 @@ vi.mock("@/features/terminals/api", () => ({
 		refetch: () => {},
 	}),
 	useResizeTerminal: () => ({ mutate: fixture.resize, isPending: false, error: null }),
-	useAssociateSession: () => ({ mutate: fixture.associate }),
+	useAssociateSession: () => ({ mutate: fixture.associate, mutateAsync: fixture.associate }),
 	useDecideTerminalApproval: () => ({ mutate: fixture.decide, isPending: false, error: null }),
 	useCreateTerminal: () => ({ mutateAsync: fixture.create, isPending: false }),
 }));
@@ -212,6 +214,7 @@ beforeEach(() => {
 	fixture.ownerUserId = "user-1";
 	fixture.userId = "user-1";
 	fixture.associate.mockReset();
+	fixture.associate.mockResolvedValue({ ok: true });
 	fixture.create.mockReset();
 	fixture.decide.mockReset();
 	fixture.pickTerminal = "pty-1";
@@ -235,7 +238,8 @@ describe("terminals in the session tools dock", () => {
 		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
 		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
 		expect(screen.getByTestId("session-tools-tab-terminal:pty-1")).toHaveTextContent("build log");
-		expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-1", sessionId: "session-1" }, expect.anything());
+		await waitFor(() => expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-1", sessionId: "session-1" }));
+		expect(fixture.associate).toHaveBeenCalledTimes(1);
 		// Somebody already chose this terminal's size, so opening it fits nothing.
 		expect(fixture.resize).not.toHaveBeenCalled();
 	});
@@ -251,7 +255,7 @@ describe("terminals in the session tools dock", () => {
 
 		expect(await screen.findByTestId("session-tools-terminal")).toBeVisible();
 		expect(screen.getByTestId("session-tools-tab-terminal:pty-9")).toBeInTheDocument();
-		expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-9", sessionId: "session-1" }, expect.anything());
+		expect(fixture.associate).toHaveBeenCalledWith({ id: "pty-9", sessionId: "session-1" });
 		// A new terminal has no size anyone chose: the column fits it once, as it opens.
 		await waitFor(() => expect(fixture.resize).toHaveBeenCalledWith({ id: "pty-9", size: { rows: 40, cols: 50 } }));
 		expect(fixture.resize).toHaveBeenCalledTimes(1);
@@ -366,5 +370,69 @@ describe("terminals in the session tools dock", () => {
 			await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		}
 		await waitFor(() => expect(screen.getAllByTestId("session-tools-terminal")).toHaveLength(1));
+	});
+
+	test("switching back to a terminal tab does not re-associate it", async () => {
+		await openDock();
+		fixture.pickTerminal = "pty-1";
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
+		await screen.findByTestId("session-tools-terminal");
+
+		await userEvent.click(screen.getByTestId("session-tools-new-tab"));
+		fixture.associate.mockClear();
+		await userEvent.click(screen.getByTestId("session-tools-tab-terminal:pty-1"));
+		await screen.findByTestId("session-tools-terminal");
+		expect(fixture.associate).not.toHaveBeenCalled();
+	});
+});
+
+describe("associateWithRetry", () => {
+	test("retries transient errors up to 5 times every 5 seconds before reporting failure", async () => {
+		vi.useFakeTimers();
+		try {
+			const associate = vi.fn().mockRejectedValue(new ApiError(503, "unavailable"));
+			const onFailed = vi.fn();
+			const promise = associateWithRetry(associate, { id: "pty-1", sessionId: "session-1" }, onFailed);
+
+			// Initial attempt + 5 retries = 6 calls, spaced by 5s.
+			for (let retry = 0; retry < ASSOCIATE_RETRY_MAX; retry++) {
+				await vi.advanceTimersByTimeAsync(ASSOCIATE_RETRY_DELAY_MS);
+			}
+			await expect(promise).resolves.toBe(false);
+			expect(associate).toHaveBeenCalledTimes(ASSOCIATE_RETRY_MAX + 1);
+			expect(onFailed).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("stops retrying once a later attempt succeeds and does not call onFailed", async () => {
+		vi.useFakeTimers();
+		try {
+			const associate = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("network down"))
+				.mockRejectedValueOnce(new ApiError(502, "bad gateway"))
+				.mockResolvedValueOnce({ ok: true });
+			const onFailed = vi.fn();
+			const promise = associateWithRetry(associate, { id: "pty-1", sessionId: "session-1" }, onFailed);
+
+			await vi.advanceTimersByTimeAsync(ASSOCIATE_RETRY_DELAY_MS * 2);
+			await expect(promise).resolves.toBe(true);
+			expect(associate).toHaveBeenCalledTimes(3);
+			expect(onFailed).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("fails immediately without retrying on deterministic 4xx errors", async () => {
+		const associate = vi.fn().mockRejectedValue(new ApiError(409, "session limit reached", "limit_session"));
+		const onFailed = vi.fn();
+		await expect(associateWithRetry(associate, { id: "pty-1", sessionId: "session-1" }, onFailed)).resolves.toBe(false);
+		expect(associate).toHaveBeenCalledTimes(1);
+		expect(onFailed).toHaveBeenCalledTimes(1);
 	});
 });

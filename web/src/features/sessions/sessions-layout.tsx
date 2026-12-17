@@ -81,14 +81,14 @@ function SessionToolsSlot() {
 			fallback={
 				tools.open ? (
 					<div
-						className="hidden shrink-0 border-r bg-background lg:block"
+						className="hidden shrink-0 border-l bg-background lg:block"
 						style={{ width: tools.width }}
 						aria-hidden="true"
 					/>
 				) : null
 			}
 		>
-			<SessionToolsDock />
+			<SessionToolsDock key={tools.sessionId} />
 		</Suspense>
 	);
 }

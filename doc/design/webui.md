@@ -126,8 +126,11 @@ extension toggles (inheriting disabled state down to subagents), and the session
 
 ### Session tools
 
-An optional collapsible right-hand column hosts per-browser-tab Files and Terminal tabs (never persisted
-or shared). Only the active tab is mounted; collapsing hides without unmounting so an open terminal keeps
+An optional collapsible right-hand column shown on concrete session pages (hidden on the new-session draft)
+hosts per-session Files and Terminal tabs in browser-tab memory (never persisted or shared). Up to 16
+session dock instances are retained in LRU order while the chosen column width is shared across sessions;
+leaving a session unmounts its dock and closes its terminal WebSocket, and returning restores its tabs and
+open state. Only the active tab is mounted; collapsing hides without unmounting so an open terminal keeps
 its live connection, and open/close slides content without animating column width (avoiding mid-animation
 terminal refits).
 
@@ -135,7 +138,7 @@ A terminal tab in this dock decides only waits blocking that terminal itself fro
 `pty.create` rule approval or opening signature wait, keeping the screen unmounted until open). Approvals
 on a running terminal (such as `pty.io`) stay in the session's decision dock instead of rendering a
 second panel over the screen. Opening or creating a terminal from the owner's dock associates it with the
-session.
+session (retrying transient failures up to 5 times every 5 seconds before showing an error toast).
 
 ### Composer
 
