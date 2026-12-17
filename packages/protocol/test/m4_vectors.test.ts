@@ -207,6 +207,31 @@ function verifySshsig(
 				if (!ok) return "signature";
 				return flags & 0x01 ? null : "user presence";
 			}
+			case "ssh-mldsa44-ed25519": {
+				const pk = key.string();
+				key.end();
+				s.end();
+				if (pk.length !== 1312 + 32) return "bad mldsa44-ed25519 public key";
+				if (sigBytes.length !== 2420 + 64) return "bad mldsa44-ed25519 signature";
+				const label = utf8("COMPSIG-MLDSA44-Ed25519-SHA512");
+				const mPrime = Uint8Array.from([
+					...utf8("CompositeAlgorithmSignatures2025"),
+					...label,
+					0,
+					...createHash("sha512").update(signedData).digest(),
+				]);
+				const mldsaKey = createPublicKey({
+					key: { kty: "AKP", alg: "ML-DSA-44", pub: b64url(pk.subarray(0, 1312)) } as JsonWebKey,
+					format: "jwk",
+				});
+				const edKey = createPublicKey({
+					key: { kty: "OKP", crv: "Ed25519", x: b64url(pk.subarray(1312)) },
+					format: "jwk",
+				});
+				const mldsaOk = verify(null, mPrime, { key: mldsaKey, context: label }, sigBytes.subarray(0, 2420));
+				const edOk = verify(null, mPrime, edKey, sigBytes.subarray(2420));
+				return mldsaOk && edOk ? null : "signature";
+			}
 			default:
 				return `key type ${keyType}`;
 		}
@@ -235,9 +260,14 @@ function coseToJwk(coseBytes: Uint8Array): { jwk: JsonWebKey; alg: number } {
 	const get = (label: number): unknown => cose.get(label);
 	const b = (label: number): string => b64url(get(label) as Uint8Array);
 	const alg = get(3) as number;
+	if (get(1) === 2 && alg === -35 && get(-1) === 2)
+		return { alg, jwk: { kty: "EC", crv: "P-384", x: b(-2), y: b(-3) } };
 	if (get(1) === 2 && alg === -7 && get(-1) === 1) return { alg, jwk: { kty: "EC", crv: "P-256", x: b(-2), y: b(-3) } };
 	if (get(1) === 1 && alg === -8 && get(-1) === 6) return { alg, jwk: { kty: "OKP", crv: "Ed25519", x: b(-2) } };
 	if (get(1) === 3 && alg === -257) return { alg, jwk: { kty: "RSA", n: b(-1), e: b(-2) } };
+	if (get(1) === 7 && alg === -48) return { alg, jwk: { kty: "AKP", alg: "ML-DSA-44", pub: b(-1) } as JsonWebKey };
+	if (get(1) === 7 && alg === -49) return { alg, jwk: { kty: "AKP", alg: "ML-DSA-65", pub: b(-1) } as JsonWebKey };
+	if (get(1) === 7 && alg === -50) return { alg, jwk: { kty: "AKP", alg: "ML-DSA-87", pub: b(-1) } as JsonWebKey };
 	throw new Error("unsupported COSE key");
 }
 
@@ -261,7 +291,10 @@ function verifyWebauthn(vector: WebauthnVector): string | null {
 	const key = createPublicKey({ key: jwk, format: "jwk" });
 	const data = Uint8Array.from([...authData, ...sha256(utf8(signature.clientDataJson))]);
 	const sig = bytesOf(signature.signatureHex);
-	const ok = alg === -8 ? verify(null, data, key, sig) : verify("sha256", data, key, sig);
+	const ok =
+		alg === -8 || alg === -48 || alg === -49 || alg === -50
+			? verify(null, data, key, sig)
+			: verify(alg === -35 ? "sha384" : "sha256", data, key, sig);
 	return ok ? null : "signature";
 }
 

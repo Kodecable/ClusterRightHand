@@ -1,8 +1,12 @@
 package authz
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -225,5 +229,109 @@ func TestWebAuthnMLDSA(t *testing.T) {
 				t.Fatal("ML-DSA key with mismatched parameter set accepted")
 			}
 		})
+	}
+}
+
+func TestWebAuthnES384(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-384 key: %v", err)
+	}
+	x := make([]byte, 48)
+	y := make([]byte, 48)
+	priv.X.FillBytes(x)
+	priv.Y.FillBytes(y)
+	coseKey, err := cbor.Marshal(map[int64]any{
+		coseLabelKty: uint64(coseKtyEC2),
+		coseLabelAlg: int64(coseAlgES384),
+		coseLabelCrv: uint64(coseCrvP384),
+		coseLabelX:   x,
+		coseLabelY:   y,
+	})
+	if err != nil {
+		t.Fatalf("encode COSE key: %v", err)
+	}
+	if err := ValidateCOSEKey(coseKey); err != nil {
+		t.Fatalf("ValidateCOSEKey rejected valid ES384 key: %v", err)
+	}
+
+	payload := []byte("authorize-es384-test")
+	challenge := webauthnChallenge(payload)
+	clientDataJSON, err := json.Marshal(webAuthnClientData{
+		Type:        "webauthn.get",
+		Challenge:   base64.RawURLEncoding.EncodeToString(challenge),
+		Origin:      "https://crh.example.com",
+		CrossOrigin: false,
+	})
+	if err != nil {
+		t.Fatalf("encode clientDataJSON: %v", err)
+	}
+	rpID := "crh.example.com"
+	rpIDHash := sha256.Sum256([]byte(rpID))
+	authData := make([]byte, 37)
+	copy(authData[:32], rpIDHash[:])
+	authData[32] = webauthnFlagUP | webauthnFlagUV
+
+	signed := make([]byte, 0, len(authData)+sha256.Size)
+	signed = append(signed, authData...)
+	clientDataHash := sha256.Sum256(clientDataJSON)
+	signed = append(signed, clientDataHash[:]...)
+
+	digest := sha512.Sum384(signed)
+	sigBytes, err := ecdsa.SignASN1(rand.Reader, priv, digest[:])
+	if err != nil {
+		t.Fatalf("sign assertion: %v", err)
+	}
+
+	credID := []byte("es384-credential")
+	trust := &protocol.WebAuthnTrustKey{
+		CredentialID: credID,
+		COSEKey:      coseKey,
+		RPID:         rpID,
+		Origins:      []string{"https://crh.example.com"},
+	}
+	sig := &protocol.WebAuthnSignature{
+		CredentialID:      credID,
+		AuthenticatorData: authData,
+		ClientDataJSON:    clientDataJSON,
+		Signature:         sigBytes,
+	}
+
+	uv, err := VerifyWebAuthn(payload, sig, trust)
+	if err != nil {
+		t.Fatalf("VerifyWebAuthn failed: %v", err)
+	}
+	if !uv {
+		t.Fatal("expected userVerified = true")
+	}
+
+	// Tampered signature must fail.
+	badSig := *sig
+	badSig.Signature = append([]byte(nil), sigBytes...)
+	badSig.Signature[len(badSig.Signature)-1] ^= 0xff
+	if _, err := VerifyWebAuthn(payload, &badSig, trust); err == nil {
+		t.Fatal("tampered ES384 signature accepted")
+	}
+
+	// Mismatched curve or wrong coordinate length must be rejected.
+	wrongCurve, _ := cbor.Marshal(map[int64]any{
+		coseLabelKty: uint64(coseKtyEC2),
+		coseLabelAlg: int64(coseAlgES384),
+		coseLabelCrv: uint64(coseCrvP256),
+		coseLabelX:   x,
+		coseLabelY:   y,
+	})
+	if err := ValidateCOSEKey(wrongCurve); err == nil {
+		t.Fatal("ES384 key with P-256 curve accepted")
+	}
+	wrongSize, _ := cbor.Marshal(map[int64]any{
+		coseLabelKty: uint64(coseKtyEC2),
+		coseLabelAlg: int64(coseAlgES384),
+		coseLabelCrv: uint64(coseCrvP384),
+		coseLabelX:   x[:32],
+		coseLabelY:   y[:32],
+	})
+	if err := ValidateCOSEKey(wrongSize); err == nil {
+		t.Fatal("ES384 key with 32-byte coordinates accepted")
 	}
 }

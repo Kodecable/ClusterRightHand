@@ -28,7 +28,7 @@ const ML_DSA_PUBLIC_KEY_BYTES = new Map<cose.COSEALG, number>([
 ]);
 
 /** The COSE algorithms crhs registers (doc/design/protocol.md "Authorization object"). */
-export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-7, -8, -257, ...ML_DSA_PUBLIC_KEY_BYTES.keys()];
+export const SUPPORTED_ALGORITHM_IDS: readonly number[] = [-35, -7, -8, -257, ...ML_DSA_PUBLIC_KEY_BYTES.keys()];
 
 /** How long a registration challenge stays valid. */
 export const REGISTRATION_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -186,8 +186,6 @@ export interface VerifiedRegistration {
 
 /**
  * Verifies an attestation against the challenge the server issued and returns the credential to store.
- * Only the algorithms crha can verify are accepted, so no registered credential can be one the
- * privileged mode would have to reject.
  */
 export async function verifyRegistration(input: {
 	response: RegistrationResponseJSON;

@@ -63,7 +63,7 @@ entry, nobody can open a window, not even root. The **Generate trust config** di
 | `name` | all | A unique local name. |
 | `role` | all | `crhs`, `user` or `local`. |
 | `format` | `crhs`, `user` | `sshsig` or `webauthn`. |
-| `key` | `sshsig`, `webauthn` | For `sshsig`, one `authorized_keys` line without options (Ed25519, ECDSA P-256, or their `sk-` FIDO forms). For `webauthn`, `cose:` and the base64url public key. |
+| `key` | `sshsig`, `webauthn` | For `sshsig`, one `authorized_keys` line without options (Ed25519, ECDSA P-256, their `sk-` FIDO forms, or `ssh-mldsa44-ed25519`). For `webauthn`, `cose:` and the base64url COSE public key (ES384/P-384, ES256/P-256, EdDSA/Ed25519, RS256, or ML-DSA-44/65/87). |
 | `credential_id`, `rp_id`, `origins` | `webauthn` | The Passkey's credential id, relying-party id and allowed origins. |
 | `uids` | `local` | The uids that may open and close the window. Required. Listing `unprivileged_uid` lets crhs open the window itself. |
 | `max_window` | `local` | Longest window those uids may open; default `"1h"`. |

@@ -1,6 +1,6 @@
 /**
  * Software authenticators for the M4.4 tests: an SSH public key of every supported type, and a
- * WebAuthn authenticator (P-256/ES256, Ed25519/EdDSA, or ML-DSA-44/65/87) that builds attestation objects and
+ * WebAuthn authenticator (P-384/ES384, P-256/ES256, Ed25519/EdDSA, or ML-DSA-44/65/87) that builds attestation objects and
  * assertions the way a browser and a real authenticator do.
  */
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
@@ -78,7 +78,7 @@ export function createSshKey(type: SshKeyType = "ssh-ed25519"): TestSshKey {
 	return { type, line: authorizedKeyLine(type, blob), fingerprint: sshFingerprint(blob), blob, privateKey };
 }
 
-export type SoftwareAlg = "ES256" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+export type SoftwareAlg = "ES384" | "ES256" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
 
 const ML_DSA_COSE_ALGS = {
 	"ML-DSA-44": { keyType: "ml-dsa-44", alg: -48 },
@@ -118,15 +118,15 @@ export class SoftwareAuthenticator {
 		this.origin = options.origin ?? "https://crh.example.com";
 		this.credentialId = options.credentialId ?? Uint8Array.from(randomBytes(16));
 		this.counter = options.counter ?? 0;
-		if (this.alg === "ES256") {
-			const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+		if (this.alg === "ES384" || this.alg === "ES256") {
+			const pair = generateKeyPairSync("ec", { namedCurve: this.alg === "ES384" ? "secp384r1" : "prime256v1" });
 			this.#privateKey = pair.privateKey;
 			const jwk = pair.publicKey.export({ format: "jwk" });
 			this.coseKey = encodeCbor(
 				new Map<number, unknown>([
 					[1, 2],
-					[3, -7],
-					[-1, 1],
+					[3, this.alg === "ES384" ? -35 : -7],
+					[-1, this.alg === "ES384" ? 2 : 1],
 					[-2, Uint8Array.from(Buffer.from(jwk.x ?? "", "base64url"))],
 					[-3, Uint8Array.from(Buffer.from(jwk.y ?? "", "base64url"))],
 				]),
@@ -221,9 +221,11 @@ export class SoftwareAuthenticator {
 		);
 		const data = concat(authData, sha256(utf8(clientDataJson)));
 		const signature =
-			this.alg === "ES256"
-				? Uint8Array.from(sign("sha256", data, { key: this.#privateKey, dsaEncoding: "der" }))
-				: Uint8Array.from(sign(null, data, this.#privateKey));
+			this.alg === "ES384"
+				? Uint8Array.from(sign("sha384", data, { key: this.#privateKey, dsaEncoding: "der" }))
+				: this.alg === "ES256"
+					? Uint8Array.from(sign("sha256", data, { key: this.#privateKey, dsaEncoding: "der" }))
+					: Uint8Array.from(sign(null, data, this.#privateKey));
 		const id = b64url(this.credentialId);
 		return {
 			id,

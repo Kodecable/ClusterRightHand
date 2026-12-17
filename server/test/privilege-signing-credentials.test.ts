@@ -262,8 +262,9 @@ describe("signing credentials API", () => {
 		expect(((await webauthn.json()) as { error: string }).error).toMatch(/^response: /);
 	});
 
-	it("registers a Passkey with P-256 and Ed25519 and records its RP", async () => {
+	it("registers a Passkey with P-384, P-256 and Ed25519 and records its RP", async () => {
 		const keys = {
+			ES384: new SoftwareAuthenticator({ alg: "ES384" }),
 			ES256: new SoftwareAuthenticator({ alg: "ES256" }),
 			EdDSA: new SoftwareAuthenticator({ alg: "EdDSA" }),
 		};
@@ -278,20 +279,24 @@ describe("signing credentials API", () => {
 				rpId: "crh.example.com",
 				origins: ["https://crh.example.com"],
 			});
-			// Only the algorithms crha can verify are offered (doc/design/protocol.md "Authorization object").
-			expect(options.pubKeyCredParams.map((param) => param.alg)).toEqual([-7, -8, -257, -48, -49, -50]);
+			// Only the protocol's supported COSE algorithms are offered (doc/design/protocol.md "Authorization object").
+			expect(options.pubKeyCredParams.map((param) => param.alg)).toEqual([-35, -7, -8, -257, -48, -49, -50]);
 		}
 		const listed = (await (await call(app, "/api/me/signing-credentials", { cookie })).json()) as {
 			signingCredentials: { kind: string; credentialId: string }[];
 		};
-		expect(listed.signingCredentials.map((credential) => credential.kind)).toEqual(["webauthn", "webauthn"]);
+		expect(listed.signingCredentials.map((credential) => credential.kind)).toEqual([
+			"webauthn",
+			"webauthn",
+			"webauthn",
+		]);
 
 		// The same credential cannot be registered twice (a new challenge is issued, the attestation repeats).
 		const again = await registerPasskey(keys.ES256, "duplicate");
 		expect(again.res.status).toBe(400);
 		expect(((await again.res.json()) as { error: string }).error).toMatch(/already registered/);
 		await audit.flush();
-		expect(await auditRows("signing_credential.added")).toHaveLength(2);
+		expect(await auditRows("signing_credential.added")).toHaveLength(3);
 	});
 
 	it("rejects invalid ML-DSA credential keys before saving them", async () => {

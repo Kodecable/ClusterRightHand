@@ -216,7 +216,7 @@ note.
 - **Deadline:** required in practice; missing deadline is rejected as `authorization_expired`.
 - **Signatures:** **SSHSIG** in OpenSSH binary format under namespace `crh-auth-v1` (verifiable with
   `ssh-keygen -Y verify`), or **WebAuthn** over challenge `SHA-256("crh-auth-v1\0" || payload)` using
-  ES256, EdDSA/Ed25519, RS256, or ML-DSA-44/65/87.
+  ES384, ES256, EdDSA/Ed25519, RS256, or ML-DSA-44/65/87.
 - **Size cap:** at most half of `MAX_FRAME_BYTES`.
 
 ### Cosign ticket

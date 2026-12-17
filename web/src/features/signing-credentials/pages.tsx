@@ -193,11 +193,7 @@ function AddPasskeyCard() {
 				/>
 			</div>
 			<p className="text-sm text-muted-foreground">
-				<Trans>
-					The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key. Only ES256, EdDSA,
-					RS256 and ML-DSA (44/65/87) are requested, so a registered Passkey is one the node's privileged mode can
-					verify.
-				</Trans>
+				<Trans>The browser offers a platform authenticator (Touch ID, Windows Hello) or a security key.</Trans>
 			</p>
 			<div>
 				<Button type="button" disabled={busy} onClick={() => void add()}>

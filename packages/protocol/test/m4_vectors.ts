@@ -206,6 +206,29 @@ function p256Key(): SshKey {
 	};
 }
 
+const MLDSA44_ED25519_LABEL = utf8("COMPSIG-MLDSA44-Ed25519-SHA512");
+const MLDSA44_ED25519_PREFIX = utf8("CompositeAlgorithmSignatures2025");
+
+function mldsa44Ed25519Key(): SshKey {
+	const mldsa = generateKeyPairSync("ml-dsa-44");
+	const ed = generateKeyPairSync("ed25519");
+	const mldsaPub = Uint8Array.from(
+		Buffer.from((mldsa.publicKey.export({ format: "jwk" }) as { pub?: string }).pub ?? "", "base64url"),
+	);
+	const edPub = rawEd25519Public(ed.publicKey);
+	const type = "ssh-mldsa44-ed25519";
+	return {
+		type,
+		publicBlob: concat(sshString(type), sshString(concat(mldsaPub, edPub))),
+		signInner: (data) => {
+			const mPrime = concat(MLDSA44_ED25519_PREFIX, MLDSA44_ED25519_LABEL, new Uint8Array([0]), sha512Of(data));
+			const mldsaSig = Uint8Array.from(sign(null, mPrime, { key: mldsa.privateKey, context: MLDSA44_ED25519_LABEL }));
+			const edSig = Uint8Array.from(sign(null, mPrime, ed.privateKey));
+			return concat(sshString(type), sshString(concat(mldsaSig, edSig)));
+		},
+	};
+}
+
 const SK_APPLICATION = "ssh:";
 
 /** FIDO keys sign SHA256(application) ‖ flags ‖ counter ‖ SHA256(data) (OpenSSH PROTOCOL.u2f). */
@@ -399,6 +422,15 @@ function buildSshsig(payload: Uint8Array, otherPayload: Uint8Array): SshsigVecto
 	);
 	const ec = p256Key();
 	add("sshsig.node.ecdsa-p256", "ecdsa-sha2-nistp256 with mpint r, s", ec, sshsig(ec, payload), true, "ok");
+	const mldsaEd = mldsa44Ed25519Key();
+	add(
+		"sshsig.node.mldsa44-ed25519",
+		"ssh-mldsa44-ed25519 composite signature built with node:crypto",
+		mldsaEd,
+		sshsig(mldsaEd, payload),
+		true,
+		null,
+	);
 
 	const skUp = skEd25519Key(0x01, 7);
 	add("sshsig.sk-ed25519.up", "sk-ssh-ed25519, user present", skUp, sshsig(skUp, payload), true, "ok", {
@@ -471,23 +503,32 @@ const FLAG_BE = 0x08;
 const FLAG_BS = 0x10;
 
 interface WebauthnKey {
-	alg: "ES256" | "EdDSA" | "RS256";
+	alg: "ES384" | "ES256" | "EdDSA" | "RS256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
 	coseKey: Uint8Array;
 	sign(data: Uint8Array): Uint8Array;
 }
 
+const WEBAUTHN_ML_DSA = {
+	"ML-DSA-44": { keyType: "ml-dsa-44", alg: -48 },
+	"ML-DSA-65": { keyType: "ml-dsa-65", alg: -49 },
+	"ML-DSA-87": { keyType: "ml-dsa-87", alg: -50 },
+} as const;
+
 function webauthnKey(alg: WebauthnKey["alg"]): WebauthnKey {
-	if (alg === "ES256") {
-		const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+	if (alg === "ES384" || alg === "ES256") {
+		const { publicKey, privateKey } = generateKeyPairSync("ec", {
+			namedCurve: alg === "ES384" ? "secp384r1" : "prime256v1",
+		});
 		const jwk = publicKey.export({ format: "jwk" });
 		const cose = new Map<number, unknown>([
 			[1, 2],
-			[3, -7],
-			[-1, 1],
+			[3, alg === "ES384" ? -35 : -7],
+			[-1, alg === "ES384" ? 2 : 1],
 			[-2, Uint8Array.from(Buffer.from(jwk.x ?? "", "base64url"))],
 			[-3, Uint8Array.from(Buffer.from(jwk.y ?? "", "base64url"))],
 		]);
-		return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign("sha256", data, privateKey)) };
+		const hash = alg === "ES384" ? "sha384" : "sha256";
+		return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign(hash, data, privateKey)) };
 	}
 	if (alg === "EdDSA") {
 		const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -499,15 +540,26 @@ function webauthnKey(alg: WebauthnKey["alg"]): WebauthnKey {
 		]);
 		return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign(null, data, privateKey)) };
 	}
-	const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-	const jwk = publicKey.export({ format: "jwk" });
+	if (alg === "RS256") {
+		const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+		const jwk = publicKey.export({ format: "jwk" });
+		const cose = new Map<number, unknown>([
+			[1, 3],
+			[3, -257],
+			[-1, Uint8Array.from(Buffer.from(jwk.n ?? "", "base64url"))],
+			[-2, Uint8Array.from(Buffer.from(jwk.e ?? "", "base64url"))],
+		]);
+		return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign("sha256", data, privateKey)) };
+	}
+	const spec = WEBAUTHN_ML_DSA[alg];
+	const { publicKey, privateKey } = generateKeyPairSync(spec.keyType);
+	const jwk = publicKey.export({ format: "jwk" }) as { pub?: string };
 	const cose = new Map<number, unknown>([
-		[1, 3],
-		[3, -257],
-		[-1, Uint8Array.from(Buffer.from(jwk.n ?? "", "base64url"))],
-		[-2, Uint8Array.from(Buffer.from(jwk.e ?? "", "base64url"))],
+		[1, 7],
+		[3, spec.alg],
+		[-1, Uint8Array.from(Buffer.from(jwk.pub ?? "", "base64url"))],
 	]);
-	return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign("sha256", data, privateKey)) };
+	return { alg, coseKey: encodeCbor(cose), sign: (data) => Uint8Array.from(sign(null, data, privateKey)) };
 }
 
 export interface WebauthnVector {
@@ -533,11 +585,23 @@ interface AssertionOptions {
 }
 
 function buildWebauthn(payload: Uint8Array, otherPayload: Uint8Array): WebauthnVector[] {
-	const keys = { ES256: webauthnKey("ES256"), EdDSA: webauthnKey("EdDSA"), RS256: webauthnKey("RS256") };
-	const credentialIds = {
+	const keys: Record<WebauthnKey["alg"], WebauthnKey> = {
+		ES384: webauthnKey("ES384"),
+		ES256: webauthnKey("ES256"),
+		EdDSA: webauthnKey("EdDSA"),
+		RS256: webauthnKey("RS256"),
+		"ML-DSA-44": webauthnKey("ML-DSA-44"),
+		"ML-DSA-65": webauthnKey("ML-DSA-65"),
+		"ML-DSA-87": webauthnKey("ML-DSA-87"),
+	};
+	const credentialIds: Record<WebauthnKey["alg"], Uint8Array> = {
+		ES384: Uint8Array.from(randomBytes(16)),
 		ES256: Uint8Array.from(randomBytes(16)),
 		EdDSA: Uint8Array.from(randomBytes(16)),
 		RS256: Uint8Array.from(randomBytes(16)),
+		"ML-DSA-44": Uint8Array.from(randomBytes(16)),
+		"ML-DSA-65": Uint8Array.from(randomBytes(16)),
+		"ML-DSA-87": Uint8Array.from(randomBytes(16)),
 	};
 	const vectors: WebauthnVector[] = [];
 	const add = (
@@ -584,9 +648,13 @@ function buildWebauthn(payload: Uint8Array, otherPayload: Uint8Array): WebauthnV
 		});
 	};
 
+	add("webauthn.es384", "ES384 (P-384 DER signature), UP and UV", "ES384", true, { requireUv: true });
 	add("webauthn.es256", "ES256 (DER signature), UP and UV", "ES256", true, { requireUv: true });
 	add("webauthn.eddsa", "EdDSA / Ed25519, UP and UV", "EdDSA", true, { requireUv: true });
 	add("webauthn.rs256", "RS256 (PKCS#1 v1.5), UP only, UV not required", "RS256", true, { flags: FLAG_UP });
+	add("webauthn.mldsa44", "ML-DSA-44 (AKP), UP and UV", "ML-DSA-44", true, { requireUv: true });
+	add("webauthn.mldsa65", "ML-DSA-65 (AKP), UP and UV", "ML-DSA-65", true, { requireUv: true });
+	add("webauthn.mldsa87", "ML-DSA-87 (AKP), UP and UV", "ML-DSA-87", true, { requireUv: true });
 	add("webauthn.synced", "synced passkey: BE and BS set, counter 0", "ES256", true, {
 		flags: FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS,
 		counter: 0,

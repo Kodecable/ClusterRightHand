@@ -1,6 +1,7 @@
 import type { SigningCredentialView } from "@crh/api";
 
 const COSE_ALGORITHM_NAMES: Record<number, string> = {
+	[-35]: "ES384",
 	[-7]: "ES256",
 	[-8]: "EdDSA",
 	[-257]: "RS256",

@@ -96,7 +96,7 @@ Key rules:
 - `crhu sign` requires `--spec` whenever the payload binds a spec hash, recomputes and verifies the hash,
   and displays every field; `--content <file>` hashes local input/file content against the spec.
 - Without `--key`, `crhu` searches `ssh-agent`, `~/.ssh/*.pub`, `~/.crhu/keys/*.pub`, `CRHU_KEY_DIRS`
-  (`:`-separated), and `--key-dir` (only Ed25519, ECDSA P-256, and their FIDO `sk-` forms are eligible).
+  (`:`-separated), and `--key-dir` (only Ed25519, ECDSA P-256, their FIDO `sk-` forms, and `ssh-mldsa44-ed25519` are eligible).
   `--hint` picks the first matching fingerprint; `--yes` skips interactive confirmation.
 
 ```sh

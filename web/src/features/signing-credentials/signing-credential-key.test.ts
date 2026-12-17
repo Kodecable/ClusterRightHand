@@ -37,6 +37,8 @@ test("signingCredentialAlgorithm reads the SSH key type or Passkey COSE algorith
 		...passkeyCredential,
 		publicKey: Buffer.from(bytes).toString("base64"),
 	});
+	// {1: 2, 3: -35} -> ES384
+	expect(signingCredentialAlgorithm(withCose([0xa2, 0x01, 0x02, 0x03, 0x38, 0x22]))).toBe("ES384");
 	// {1: 2, 3: -7} -> ES256
 	expect(signingCredentialAlgorithm(withCose([0xa2, 0x01, 0x02, 0x03, 0x26]))).toBe("ES256");
 	// {1: 1, 3: -8} -> EdDSA

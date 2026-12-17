@@ -9,6 +9,7 @@ import (
 	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -46,12 +47,14 @@ const (
 
 	coseAlgES256   = -7
 	coseAlgEdDSA   = -8
+	coseAlgES384   = -35
 	coseAlgMLDSA44 = -48
 	coseAlgMLDSA65 = -49
 	coseAlgMLDSA87 = -50
 	coseAlgRS256   = -257
 
 	coseCrvP256    = 1
+	coseCrvP384    = 2
 	coseCrvEd25519 = 6
 )
 
@@ -87,7 +90,7 @@ type webAuthnClientData struct {
 //   - origin is in the trust key's origins and crossOrigin is false;
 //   - authenticatorData is at least 37 bytes, its rpIdHash is SHA-256(rp_id) and user
 //     presence is set;
-//   - the COSE key is EC2/P-256 with ES256, OKP/Ed25519 with EdDSA, RSA with RS256, or
+//   - the COSE key is EC2/P-384 with ES384, EC2/P-256 with ES256, OKP/Ed25519 with EdDSA, RSA with RS256, or
 //     AKP with ML-DSA-44, ML-DSA-65 or ML-DSA-87, and the signature verifies over
 //     authenticatorData || SHA-256(clientDataJSON).
 //
@@ -166,7 +169,7 @@ func webauthnChallenge(payload []byte) []byte {
 	return hash.Sum(nil)
 }
 
-// cosePublicKey is a parsed COSE public key: ES256 (EC2/P-256), EdDSA (OKP/Ed25519),
+// cosePublicKey is a parsed COSE public key: ES384 (EC2/P-384), ES256 (EC2/P-256), EdDSA (OKP/Ed25519),
 // RS256 (RSA), or ML-DSA-44/65/87 (AKP). Exactly one of the key fields is set, selected by alg.
 type cosePublicKey struct {
 	alg   int64
@@ -194,13 +197,25 @@ func parseCOSEKey(coseKey []byte) (cosePublicKey, error) {
 	}
 
 	switch {
-	case kty == coseKtyEC2 && alg == coseAlgES256:
+	case kty == coseKtyEC2 && (alg == coseAlgES256 || alg == coseAlgES384):
 		crv, err := coseInt(fields, coseLabelCrv)
 		if err != nil {
 			return cosePublicKey{}, err
 		}
-		if crv != coseCrvP256 {
-			return cosePublicKey{}, fmt.Errorf("authz: webauthn: ES256 key has curve %d, want P-256", crv)
+		wantCrv := int64(coseCrvP256)
+		wantName := "P-256"
+		algName := "ES256"
+		coordLen := 32
+		curve := elliptic.P256()
+		if alg == coseAlgES384 {
+			wantCrv = coseCrvP384
+			wantName = "P-384"
+			algName = "ES384"
+			coordLen = 48
+			curve = elliptic.P384()
+		}
+		if crv != wantCrv {
+			return cosePublicKey{}, fmt.Errorf("authz: webauthn: %s key has curve %d, want %s", algName, crv, wantName)
 		}
 		x, err := coseBytes(fields, coseLabelX)
 		if err != nil {
@@ -210,16 +225,16 @@ func parseCOSEKey(coseKey []byte) (cosePublicKey, error) {
 		if err != nil {
 			return cosePublicKey{}, err
 		}
-		if len(x) != 32 || len(y) != 32 {
-			return cosePublicKey{}, errors.New("authz: webauthn: P-256 coordinates are not 32 bytes")
+		if len(x) != coordLen || len(y) != coordLen {
+			return cosePublicKey{}, fmt.Errorf("authz: webauthn: %s coordinates are not %d bytes", wantName, coordLen)
 		}
 		publicKey := &ecdsa.PublicKey{
-			Curve: elliptic.P256(),
+			Curve: curve,
 			X:     new(big.Int).SetBytes(x),
 			Y:     new(big.Int).SetBytes(y),
 		}
 		if !publicKey.Curve.IsOnCurve(publicKey.X, publicKey.Y) {
-			return cosePublicKey{}, errors.New("authz: webauthn: P-256 point is not on the curve")
+			return cosePublicKey{}, fmt.Errorf("authz: webauthn: %s point is not on the curve", wantName)
 		}
 		return cosePublicKey{alg: alg, ecdsa: publicKey}, nil
 
@@ -304,6 +319,11 @@ func verifyCOSE(coseKey, signed, signature []byte) error {
 		digest := sha256.Sum256(signed)
 		if !ecdsa.VerifyASN1(key.ecdsa, digest[:], signature) {
 			return errors.New("authz: webauthn: ES256 signature did not verify")
+		}
+	case coseAlgES384:
+		digest := sha512.Sum384(signed)
+		if !ecdsa.VerifyASN1(key.ecdsa, digest[:], signature) {
+			return errors.New("authz: webauthn: ES384 signature did not verify")
 		}
 	case coseAlgEdDSA:
 		if !ed25519.Verify(key.ed, signed, signature) {
