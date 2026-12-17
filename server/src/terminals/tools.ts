@@ -1,7 +1,7 @@
 /**
  * The agent tools of terminals (doc/design/pty.md "Agent tools"): `pty_open`, `pty_list`,
- * `pty_read`, `pty_watch`, `pty_write`, `pty_resize` and `pty_close`. They are offered to agent
- * sessions only while the subsystem is on; MCP clients do not get them.
+ * `pty_read`, `pty_scan_style`, `pty_watch`, `pty_write`, `pty_resize` and `pty_close`. They are
+ * offered to agent sessions only while the subsystem is on; MCP clients do not get them.
  *
  * Rules: `pty_open` is judged under `pty.create` (the argv as target, the privileged matcher), and
  * `pty_write`/`pty_resize` under `pty.io` (no target, the terminal's privileged flag). Reads need
@@ -26,6 +26,7 @@ import {
 	textResult,
 } from "../util/tool-result.ts";
 import type { RuleApprovalRequest } from "./approval.ts";
+import type { StyleScanResult, StyleScanTarget, StyleSpan } from "./emulator.ts";
 import type { TerminalService } from "./registry.ts";
 import { type ApprovalOutcome, type Terminal, TerminalError, type TerminalRead } from "./types.ts";
 
@@ -255,6 +256,60 @@ export async function ptyRead(ctx: PtyToolContext, args: { id: string }): Promis
 			...title.details,
 		},
 	});
+}
+
+/** `pty_scan_style`: scans 1 to 4 visible rows or columns and returns merged terminal style spans. */
+export async function ptyScanStyle(
+	ctx: PtyToolContext,
+	args: { id: string; lines: Array<{ row?: number; col?: number }> },
+): Promise<ToolResult> {
+	const service = requireService(ctx);
+	const terminal = terminalFor(ctx, args.id);
+	if (args.lines.length < 1 || args.lines.length > 4) {
+		throw new UserError("specify between 1 and 4 lines to scan", "invalid_argument");
+	}
+	const targets: StyleScanTarget[] = args.lines.map((entry) => {
+		const hasRow = entry.row !== undefined;
+		const hasCol = entry.col !== undefined;
+		if (hasRow === hasCol) {
+			throw new UserError("each line must specify either row or col, not both", "invalid_argument");
+		}
+		if (entry.row !== undefined) return { axis: "row", index: entry.row };
+		return { axis: "col", index: entry.col as number };
+	});
+	const result = await service.scanStyle(terminal, targets);
+	return textResult([{ output: formatStyleScan(result) }], {
+		details: {
+			pty_id: terminal.id,
+			rows: result.rows,
+			cols: result.cols,
+			state: terminal.state,
+		},
+	});
+}
+
+function formatStyleTag(span: StyleSpan): string {
+	const parts: string[] = [];
+	if (span.fg !== undefined) parts.push(`fg=${span.fg}`);
+	if (span.bg !== undefined) parts.push(`bg=${span.bg}`);
+	for (const style of span.styles) parts.push(style);
+	return parts.length === 0 ? "[default]" : `[${parts.join(" ")}]`;
+}
+
+function formatStyleScan(result: StyleScanResult): string {
+	const out: string[] = [];
+	for (const line of result.lines) {
+		out.push(`${line.axis} ${line.index}:`);
+		if (line.spans.length === 0) {
+			out.push("  (empty)");
+			continue;
+		}
+		for (const span of line.spans) {
+			const range = span.start === span.end ? `${span.start}` : `${span.start}-${span.end}`;
+			out.push(`  ${range} ${formatStyleTag(span)} ${JSON.stringify(span.text)}`);
+		}
+	}
+	return out.join("\n");
 }
 
 /** The text shape `pty_read` uses for the screen: the text, then the cursor and the size. */

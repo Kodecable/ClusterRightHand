@@ -44,7 +44,7 @@ import {
 	storedApproval,
 } from "./approval.ts";
 import { PtyWire } from "./connection.ts";
-import { START_CURSOR, TerminalScreen } from "./emulator.ts";
+import { START_CURSOR, type StyleScanResult, type StyleScanTarget, TerminalScreen } from "./emulator.ts";
 import {
 	type ApprovalOutcome,
 	type ApprovalPhase,
@@ -962,6 +962,25 @@ export class TerminalService implements TerminalSink {
 	): Promise<{ text: string; cursor: { row: number; col: number }; rows: number; cols: number }> {
 		if (!terminal.screen) throw new TerminalError("not_running", "the terminal has no screen yet");
 		return terminal.screen.screen();
+	}
+
+	/** `pty_scan_style`: scans 1-based rows or columns on the visible screen and returns merged style spans. */
+	async scanStyle(terminal: Terminal, targets: readonly StyleScanTarget[]): Promise<StyleScanResult> {
+		if (!terminal.screen) throw new TerminalError("not_running", "the terminal has no screen yet");
+		const screen = terminal.screen;
+		await screen.whenIdle();
+		if (terminal.screen !== screen) throw new TerminalError("not_running", "the terminal closed");
+		const rows = screen.terminal.rows;
+		const cols = screen.terminal.cols;
+		for (const target of targets) {
+			if (target.axis === "row" && (target.index < 1 || target.index > rows)) {
+				throw new TerminalError("invalid_argument", `row ${target.index} is out of range (1..${rows})`);
+			}
+			if (target.axis === "col" && (target.index < 1 || target.index > cols)) {
+				throw new TerminalError("invalid_argument", `col ${target.index} is out of range (1..${cols})`);
+			}
+		}
+		return screen.scanStyleNow(targets);
 	}
 
 	/**

@@ -130,6 +130,87 @@ describe("TerminalScreen", () => {
 		]);
 		screen.dispose();
 	});
+
+	it("scans row and column styles: resolves inverse, converts palette/RGB, and normalizes blanks", async () => {
+		const screen = new TerminalScreen(6, 30);
+		// Row 1: standard 16 colors + bold + blank cell normalization (fg & bold stripped, bg kept).
+		await write(screen, "\u001b[1;97;44m  > Settings   \u001b[0m\r\n");
+		// Row 2: inverse with default colors, plus inverse with explicit colors.
+		await write(screen, "\u001b[7m  INV  \u001b[31;42mX\u001b[0m\r\n");
+		// Row 3: 256-color cube (196 = #ff0000), grayscale (244 = #808080), and truecolor RGB (#12ab34).
+		await write(screen, "\u001b[38;5;196mR\u001b[48;5;244mG\u001b[38;2;18;171;52mT\u001b[0m\r\n");
+		// Row 4: underline & strikethrough preserved on blanks while fg/italic/bold are stripped.
+		await write(screen, "\u001b[1;3;4;9;31m  ok  \u001b[0m\r\n");
+		// Row 5: wide CJK characters with blue background.
+		await write(screen, "\u001b[97;44m中文\u001b[0m\r\n");
+		// Row 6: stays empty.
+
+		const rowsResult = await screen.scanStyle([
+			{ axis: "row", index: 1 },
+			{ axis: "row", index: 2 },
+			{ axis: "row", index: 3 },
+			{ axis: "row", index: 4 },
+		]);
+		expect(rowsResult.lines[0]?.spans).toEqual([
+			{ start: 1, end: 2, text: "  ", bg: "blue", styles: [] },
+			{ start: 3, end: 3, text: ">", fg: "bright-white", bg: "blue", styles: ["bold"] },
+			{ start: 4, end: 4, text: " ", bg: "blue", styles: [] },
+			{ start: 5, end: 12, text: "Settings", fg: "bright-white", bg: "blue", styles: ["bold"] },
+			{ start: 13, end: 15, text: "   ", bg: "blue", styles: [] },
+		]);
+		expect(rowsResult.lines[1]?.spans).toEqual([
+			{ start: 1, end: 2, text: "  ", bg: "default-fg", styles: [] },
+			{ start: 3, end: 5, text: "INV", fg: "default-bg", bg: "default-fg", styles: [] },
+			{ start: 6, end: 7, text: "  ", bg: "default-fg", styles: [] },
+			{ start: 8, end: 8, text: "X", fg: "green", bg: "red", styles: [] },
+		]);
+		expect(rowsResult.lines[2]?.spans).toEqual([
+			{ start: 1, end: 1, text: "R", fg: "#ff0000", styles: [] },
+			{ start: 2, end: 2, text: "G", fg: "#ff0000", bg: "#808080", styles: [] },
+			{ start: 3, end: 3, text: "T", fg: "#12ab34", bg: "#808080", styles: [] },
+		]);
+		expect(rowsResult.lines[3]?.spans).toEqual([
+			{ start: 1, end: 2, text: "  ", styles: ["underline", "strikethrough"] },
+			{ start: 3, end: 4, text: "ok", fg: "red", styles: ["bold", "italic", "underline", "strikethrough"] },
+			{ start: 5, end: 6, text: "  ", styles: ["underline", "strikethrough"] },
+		]);
+
+		// Wide characters in row scan (2-column span per glyph), column scan hitting continuation half (col 2),
+		// and empty row trimming.
+		const mixed = await screen.scanStyle([
+			{ axis: "row", index: 5 },
+			{ axis: "row", index: 6 },
+			{ axis: "col", index: 2 },
+		]);
+		expect(mixed.lines[0]?.spans).toEqual([
+			{ start: 1, end: 4, text: "中文", fg: "bright-white", bg: "blue", styles: [] },
+		]);
+		expect(mixed.lines[1]?.spans).toEqual([]);
+		expect(mixed.lines[2]?.spans).toEqual([
+			{ start: 1, end: 1, text: " ", bg: "blue", styles: [] },
+			{ start: 2, end: 2, text: " ", bg: "default-fg", styles: [] },
+			{ start: 3, end: 3, text: "G", fg: "#ff0000", bg: "#808080", styles: [] },
+			{ start: 4, end: 4, text: " ", styles: ["underline", "strikethrough"] },
+			// Row 5 col 2 is the continuation cell of "中": replaced with space, inherits blue bg, clears fg.
+			{ start: 5, end: 5, text: " ", bg: "blue", styles: [] },
+		]);
+		screen.dispose();
+	});
+
+	it("trims trailing default blanks on plain default-styled rows and columns without losing interior spaces", async () => {
+		const screen = new TerminalScreen(5, 10);
+		await write(screen, "a b\r\nc\r\n");
+
+		const result = await screen.scanStyle([
+			{ axis: "row", index: 1 },
+			{ axis: "col", index: 1 },
+		]);
+		expect(result.lines[0]?.spans).toEqual([{ start: 1, end: 3, text: "a b", styles: [] }]);
+		expect(result.lines[1]?.spans).toEqual([{ start: 1, end: 2, text: "ac", styles: [] }]);
+		// Returned styles arrays are not shared across default spans.
+		expect(result.lines[0]?.spans[0]?.styles).not.toBe(result.lines[1]?.spans[0]?.styles);
+		screen.dispose();
+	});
 });
 
 describe("keysToBytes", () => {

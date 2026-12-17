@@ -2,7 +2,16 @@ import * as z from "zod/v4";
 import { listNodesForUser, type PublicNode } from "../cluster/nodes.ts";
 import { resolveTargets } from "../cluster/task-groups.ts";
 import { JOB_TOOLS } from "../jobs/tools.ts";
-import { ptyClose, ptyList, ptyOpen, ptyRead, ptyResize, ptyWatch, ptyWrite } from "../terminals/tools.ts";
+import {
+	ptyClose,
+	ptyList,
+	ptyOpen,
+	ptyRead,
+	ptyResize,
+	ptyScanStyle,
+	ptyWatch,
+	ptyWrite,
+} from "../terminals/tools.ts";
 import { TODO_TOOLS } from "../todos/tools.ts";
 import { UserError } from "../util/errors.ts";
 import { newId } from "../util/id.ts";
@@ -277,6 +286,32 @@ const ptyReadTool = define({
 	handler: async (args, ctx) => ptyRead(ctx, args),
 });
 
+const ptyScanStyleTool = define({
+	name: "pty_scan_style",
+	description:
+		"Inspect terminal colors and text styles along 1 to 4 visible screen rows (left-to-right) or columns " +
+		"(top-to-bottom), returning contiguous style spans with 1-based positions. Inverse is resolved into " +
+		"foreground/background; standard 16 colors use names and 256/RGB colors use #rrggbb. Blank cells clear " +
+		"foreground and text styles except underline and strikethrough, while preserving background.",
+	input: z.object({
+		id: z.string().describe("The terminal id pty_open returned"),
+		lines: z
+			.array(
+				z.union([
+					z.object({ row: z.number().int().min(1).describe("1-based screen row to scan left-to-right") }),
+					z.object({ col: z.number().int().min(1).describe("1-based screen column to scan top-to-bottom") }),
+				]),
+			)
+			.min(1)
+			.max(4)
+			.describe("1 to 4 rows or columns to scan; each item specifies either row or col"),
+	}),
+	readOnly: true,
+	agentOnly: true,
+	output: "text",
+	handler: async (args, ctx) => ptyScanStyle(ctx, args),
+});
+
 const ptyWatchTool = define({
 	name: "pty_watch",
 	description:
@@ -344,6 +379,7 @@ export const PTY_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"pty_open",
 	"pty_list",
 	"pty_read",
+	"pty_scan_style",
 	"pty_watch",
 	"pty_write",
 	"pty_resize",
@@ -368,6 +404,7 @@ export const TOOLS: readonly ClusterTool[] = [
 	ptyOpenTool,
 	ptyListTool,
 	ptyReadTool,
+	ptyScanStyleTool,
 	ptyWatchTool,
 	ptyWriteTool,
 	ptyResizeTool,

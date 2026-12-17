@@ -88,7 +88,7 @@ surfaces stay identical:
 | `read_file`, `write_file`, `edit_file`, `list_dir`, `stat` | File operations on nodes or libraries |
 | `copy_file`, `view_image` | Whole-file transfers, WebUI file deliveries, and cached image input ([Agent tools](library.md#agent-tools)) |
 | `job_wait`, `job_cancel`, `job_list` | Follow, cancel, or inspect actor-scoped background [jobs](jobs.md) |
-| `pty_open`, `pty_list`, `pty_read`, `pty_watch`, `pty_write`, `pty_resize`, `pty_close` | Interactive [terminals](pty.md#agent-tools) (agent sessions only when enabled) |
+| `pty_open`, `pty_list`, `pty_read`, `pty_scan_style`, `pty_watch`, `pty_write`, `pty_resize`, `pty_close` | Interactive [terminals](pty.md#agent-tools) (agent sessions only when enabled) |
 | `todo_write` | Root session's todo list ([Todo list](todo.md); omitted for subagents and MCP) |
 | `search_tools`, `call_tool`, `ext__<ext>__<tool>` | Discover and invoke [extension](extensions.md#tools-for-the-model) tools |
 | `search_docs`, `read_doc`, `api_request` | Built-in `crhs-docs` and `crhs-api` [extensions](extensions.md#built-in-extensions) |

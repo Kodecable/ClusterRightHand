@@ -26,6 +26,7 @@ import {
 	ptyOpen,
 	ptyRead,
 	ptyResize,
+	ptyScanStyle,
 	ptyWatch,
 	ptyWrite,
 } from "../src/terminals/tools.ts";
@@ -757,6 +758,55 @@ describe("terminal tools", () => {
 		terminals.rejectAuthorization(waitingSig, "stop");
 		const resAfterRule = await pendingRule;
 		expect(resAfterRule.isError).toBe(true);
+	});
+
+	it("scans visible screen styles with pty_scan_style and validates line targets", async () => {
+		const terminal = await openFromTool(ctx, node);
+		const connection = await connectData(terminal.id);
+		sendText(connection, "\u001b[1;97;44m  > Settings  \u001b[0m\r\nPlain\r\n\u001b[7mSelected\u001b[0m");
+		await waitFor("screen rendered", async () => (await terminals.screen(terminal)).text.includes("Selected"));
+
+		const result = await ptyScanStyle(ctx, {
+			id: terminal.id,
+			lines: [{ row: 1 }, { row: 2 }, { row: 4 }, { col: 1 }],
+		});
+		expect(result.content[0]?.text).toBe(
+			[
+				"row 1:",
+				'  1-2 [bg=blue] "  "',
+				'  3 [fg=bright-white bg=blue bold] ">"',
+				'  4 [bg=blue] " "',
+				'  5-12 [fg=bright-white bg=blue bold] "Settings"',
+				'  13-14 [bg=blue] "  "',
+				"row 2:",
+				'  1-5 [default] "Plain"',
+				"row 4:",
+				"  (empty)",
+				"col 1:",
+				'  1 [bg=blue] " "',
+				'  2 [default] "P"',
+				'  3 [fg=default-bg bg=default-fg] "S"',
+			].join("\n"),
+		);
+
+		// Validation: empty, >4, both row & col, neither, and out-of-range coordinates.
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [] })).rejects.toThrow("between 1 and 4");
+		await expect(
+			ptyScanStyle(ctx, {
+				id: terminal.id,
+				lines: [{ row: 1 }, { row: 2 }, { row: 3 }, { row: 4 }, { row: 5 }],
+			}),
+		).rejects.toThrow("between 1 and 4");
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ row: 1, col: 1 }] })).rejects.toThrow(
+			"either row or col",
+		);
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{}] })).rejects.toThrow("either row or col");
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ row: terminal.rows + 1 }] })).rejects.toThrow(
+			"out of range",
+		);
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ col: terminal.cols + 1 }] })).rejects.toThrow(
+			"out of range",
+		);
 	});
 
 	/** Sends text in data frames the noise cipher accepts (one message is at most 64 KiB). */

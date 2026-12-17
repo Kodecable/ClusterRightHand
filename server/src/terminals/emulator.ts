@@ -16,6 +16,15 @@ import serializeAddon from "@xterm/addon-serialize";
 import type { IMarker, Terminal as TerminalType } from "@xterm/headless";
 import headless from "@xterm/headless";
 import { tailUtf8 } from "../util/text.ts";
+import {
+	type StyleScanLine,
+	type StyleScanResult,
+	type StyleScanTarget,
+	type StyleSpan,
+	scanBufferStyle,
+} from "./style.ts";
+
+export type { StyleScanLine, StyleScanResult, StyleScanTarget, StyleSpan };
 
 // Both packages are CommonJS without an exports map: Node's ESM loader cannot see their named
 // exports, so they are default-imported (module.exports). A plain import also lets the crhs bundle
@@ -316,6 +325,23 @@ export class TerminalScreen {
 			rows: this.#terminal.rows,
 			cols: this.#terminal.cols,
 		};
+	}
+
+	/**
+	 * Scans 1-based rows or columns of the visible screen immediately without waiting for pending
+	 * writes. Callers that already waited for `whenIdle()` can validate bounds and scan atomically.
+	 */
+	scanStyleNow(targets: readonly StyleScanTarget[]): StyleScanResult {
+		return scanBufferStyle(this.#terminal.buffer.active, this.#terminal.rows, this.#terminal.cols, targets);
+	}
+
+	/**
+	 * Scans 1-based rows or columns of the visible screen after pending writes finish parsing,
+	 * merging contiguous cells with the same normalized terminal style into spans.
+	 */
+	async scanStyle(targets: readonly StyleScanTarget[]): Promise<StyleScanResult> {
+		await this.whenIdle();
+		return this.scanStyleNow(targets);
 	}
 
 	/**

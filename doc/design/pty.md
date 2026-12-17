@@ -119,6 +119,7 @@ Offered to all agent sessions while `pty.enabled` is true (never to MCP clients)
 | `pty_open(node, argv?, privileged?, size?, idle_timeout)` | Opens a terminal owned by the session (`idle_timeout` required); replayed calls in the same `crhs` process deduplicate by tool call key. |
 | `pty_list()` | Lists terminals created by or associated with the session (with `title_untrusted`). |
 | `pty_read(id)` | Non-blocking: rendered normal-buffer output since last read (≤ 40 KiB newest kept, oldest dropped) plus current screen with cursor (≤ 8 KiB) and `title_untrusted`. On alternate screen, returns screen only. |
+| `pty_scan_style(id, lines)` | Non-blocking: scans 1–4 visible screen rows (left-to-right) or columns (top-to-bottom), returning merged style spans with 1-based positions (`inverse` resolved; standard 16 colors named, 256/RGB as `#rrggbb`; blank cells drop fg and text styles except `underline`/`strikethrough`, keeping bg). |
 | `pty_watch(id, timeout, keywords?, bell?)` | Blocking wait (not a job) until timeout, plain-text keyword match (across chunks, including output dropped from reads, or live alternate-screen match), standalone BEL (ignoring OSC terminators), exit/close, or session stop; returns reason, match, and a `pty_read` snapshot. |
 | `pty_write(id, text?, keys?)` | Writes text and named keys (cursor keys adapt to application cursor mode). |
 | `pty_resize(id, rows, cols)` | Resizes the terminal for all viewers. |
@@ -133,7 +134,7 @@ cursors prevent missed keywords when reads drop older output.
 Agent terminal calls pass through session rules ([Rules](access-control.md#rules)) under two methods:
 - **`pty.create`** (`pty_open`): target is canonical `argv`, with `privileged` matcher.
 - **`pty.io`** (`pty_write`, `pty_resize`): no target (`exact`/`prefix` never match; keystrokes are not a
-  command boundary), with `privileged` matcher. `pty_read`, `pty_watch`, and `pty_list` require no rule
+  command boundary), with `privileged` matcher. `pty_read`, `pty_scan_style`, `pty_watch`, and `pty_list` require no rule
   decision.
 
 Ask and Auto Review default both methods to `require-approval` (Auto Review receives the current screen
