@@ -1736,11 +1736,11 @@ func TestRunReturnsNodeRejected(t *testing.T) {
 			if !strings.Contains(err.Error(), "denied by admin") {
 				t.Fatalf("Run error %q does not carry crhs's reason", err)
 			}
-			want := []string{"READY=1\nSTATUS=Connecting, 0 task(s) received, 0 task(s) running."}
+			want := []string{"READY=1\nSTATUS=Connecting, 0 task(s) received, 0 task(s) running, 0 pty(s) running."}
 			if state == protocol.NodeActive {
-				want = append(want, "STATUS=Connected, 0 task(s) received, 0 task(s) running.")
+				want = append(want, "STATUS=Connected, 0 task(s) received, 0 task(s) running, 0 pty(s) running.")
 			}
-			want = append(want, "STATUS=Disconnected, 0 task(s) received, 0 task(s) running.", "STOPPING=1")
+			want = append(want, "STATUS=Disconnected, 0 task(s) received, 0 task(s) running, 0 pty(s) running.", "STOPPING=1")
 			if !slices.Equal(notifications, want) {
 				t.Fatalf("notifications = %q, want %q", notifications, want)
 			}

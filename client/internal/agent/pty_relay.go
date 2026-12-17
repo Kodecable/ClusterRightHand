@@ -253,6 +253,7 @@ func (a *Agent) relayedPTY(id string) *relayPTY {
 // onPTYDrop forgets a terminal the manager removed, so a late privileged event cannot revive it.
 func (a *Agent) onPTYDrop(t *pty.Terminal) {
 	a.unregisterRelayPTY(t.ID())
+	a.wakeStatus()
 }
 
 // handlePrivPTYOutput feeds one chunk of a relayed terminal's output to its relay. It is the event

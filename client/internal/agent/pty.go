@@ -105,6 +105,7 @@ func (a *Agent) handlePTYOpen(ctx context.Context, body cbor.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
+	a.wakeStatus()
 	return protocol.Deferred{Body: protocol.Empty{}, After: func() { a.startPTYWorker(t, false) }}, nil
 }
 
@@ -209,6 +210,7 @@ func (a *Agent) startRelayedPTY(ctx context.Context, ch privChannel, req protoco
 	}
 	// Output that arrived before the answer is handed to the terminal here.
 	relay.attach(t)
+	a.wakeStatus()
 	return protocol.Deferred{Body: protocol.Empty{}, After: func() { a.startPTYWorker(t, false) }}, nil
 }
 
@@ -346,6 +348,7 @@ func (a *Agent) endPTY(peer *protocol.Peer) {
 // onPTYExit emits pty.exited once for a terminal whose process ended. If no control connection is
 // up, or crhs did not negotiate the event, the next pty.list carries the exit state instead.
 func (a *Agent) onPTYExit(t *pty.Terminal) {
+	a.wakeStatus()
 	_, code := t.Exit()
 	a.pty.mu.Lock()
 	ctrl, closing := a.pty.ctrl, a.pty.closing

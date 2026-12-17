@@ -17,7 +17,8 @@ func (a *Agent) reportStatus(state string, ready bool) {
 		a.connectionState = state
 	}
 	received, running := a.taskCounts()
-	status := fmt.Sprintf("STATUS=%s, %d task(s) received, %d task(s) running.", a.connectionState, received, running)
+	ptys := a.ptyRunningCount()
+	status := fmt.Sprintf("STATUS=%s, %d task(s) received, %d task(s) running, %d pty(s) running.", a.connectionState, received, running, ptys)
 	if ready {
 		a.opts.Notify("READY=1\n" + status)
 	} else if status != a.reportedStatus {
@@ -35,6 +36,13 @@ func (a *Agent) taskCounts() (received uint64, running int) {
 		}
 	}
 	return a.received, running
+}
+
+func (a *Agent) ptyRunningCount() int {
+	if a.pty.mgr == nil {
+		return 0
+	}
+	return a.pty.mgr.RunningCount()
 }
 
 // wakeStatus asks the watcher to read the current counts. One pending wake is enough to cover

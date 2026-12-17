@@ -360,6 +360,18 @@ func (m *Manager) Count() int {
 	return len(m.terminals)
 }
 
+// RunningCount reports how many held terminals have not yet exited.
+func (m *Manager) RunningCount() int {
+	terms := m.snapshot()
+	running := 0
+	for _, t := range terms {
+		if exited, _ := t.Exit(); !exited {
+			running++
+		}
+	}
+	return running
+}
+
 func (m *Manager) maxTerminals() int {
 	if m.opts.MaxTerminals > 0 {
 		return m.opts.MaxTerminals

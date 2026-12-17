@@ -29,7 +29,7 @@ func TestFromEnvironment(t *testing.T) {
 			if _, ok := os.LookupEnv("NOTIFY_SOCKET"); ok {
 				t.Fatal("NOTIFY_SOCKET would be inherited by child processes")
 			}
-			const want = "READY=1\nSTATUS=Connecting, 0 task(s) received, 0 task(s) running."
+			const want = "READY=1\nSTATUS=Connecting, 0 task(s) received, 0 task(s) running, 0 pty(s) running."
 			notify(want)
 			if err := listener.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 				t.Fatal(err)
