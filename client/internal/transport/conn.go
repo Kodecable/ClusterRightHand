@@ -53,9 +53,10 @@ type wsConn interface {
 
 // Conn is an authenticated, encrypted frame stream. Send is safe for concurrent use; Recv is not.
 type Conn struct {
-	ws       wsConn
-	session  *noise.Session
-	Response *protocol.HandshakeResponse
+	ws            wsConn
+	session       *noise.Session
+	Response      *protocol.HandshakeResponse
+	GuestResponse *protocol.GuestHandshakeResponse
 	// Negotiated is the intersection of both handshakes' command and event names. Only those may be
 	// sent or received.
 	Negotiated protocol.Set
@@ -66,11 +67,150 @@ type Conn struct {
 }
 
 // HandshakeError means crhs rejected us (unknown key, bad token, incompatible protocol, ...) rather
-// than a network failure.
-type HandshakeError struct{ Err error }
+// than a network failure. Reason holds the WebSocket close reason when crhs closed the handshake.
+type HandshakeError struct {
+	Err        error
+	Reason     string
+	StatusCode int
+}
 
 func (e *HandshakeError) Error() string { return "handshake: " + e.Err.Error() }
 func (e *HandshakeError) Unwrap() error { return e.Err }
+
+// DialNode is an alias for Dial (managed node control connection).
+func DialNode(ctx context.Context, opts DialOptions) (*Conn, error) {
+	return Dial(ctx, opts)
+}
+
+// GuestDialOptions configures a guest control connection (/guest).
+type GuestDialOptions struct {
+	URL                string
+	InsecureSkipVerify bool
+	Identity           noise.Keypair
+	ServerPublic       []byte
+	Init               *protocol.GuestHandshakeInit
+}
+
+// DialGuest opens a guest control connection (/guest) with the guest Noise prologue and profile.
+func DialGuest(ctx context.Context, opts GuestDialOptions) (*Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	defer cancel()
+
+	client := http.DefaultClient
+	if opts.InsecureSkipVerify {
+		client = tlsclient.Insecure()
+	}
+	ws, err := dialWebSocket(ctx, opts.URL, client)
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(noise.MaxMessageLen)
+	c, err := guestHandshake(ctx, ws, opts)
+	if err != nil {
+		ws.Close(websocket.StatusPolicyViolation, "handshake failed")
+		return nil, err
+	}
+	return c, nil
+}
+
+func wrapHandshakeReadError(step string, err error) error {
+	var ce websocket.CloseError
+	if errors.As(err, &ce) {
+		return &HandshakeError{
+			Err:    fmt.Errorf("rejected by server: %s", ce.Reason),
+			Reason: ce.Reason,
+		}
+	}
+	return fmt.Errorf("%s: %w", step, err)
+}
+
+func dialNoise(
+	ctx context.Context,
+	ws wsConn,
+	prologuePrefix string,
+	identity noise.Keypair,
+	serverPublic []byte,
+	payload []byte,
+) (respPayload []byte, session *noise.Session, sent, received time.Time, err error) {
+	challenge, err := readBinary(ctx, ws)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, wrapHandshakeReadError("read challenge", err)
+	}
+	if len(challenge) != noise.ChallengeLen {
+		return nil, nil, time.Time{}, time.Time{}, &HandshakeError{Err: fmt.Errorf("challenge of %d bytes", len(challenge))}
+	}
+	ini, err := noise.NewInitiatorWithPrologue(identity, serverPublic, prologuePrefix, challenge)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, err
+	}
+	sent = time.Now()
+	m1, err := ini.WriteInit(payload)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, err
+	}
+	if err := ws.Write(ctx, websocket.MessageBinary, m1); err != nil {
+		return nil, nil, time.Time{}, time.Time{}, wrapHandshakeReadError("send handshake", err)
+	}
+	m2, err := readBinary(ctx, ws)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, wrapHandshakeReadError("read handshake response", err)
+	}
+	received = time.Now()
+	respPayload, session, err = ini.ReadResponse(m2)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, &HandshakeError{Err: err}
+	}
+	major, err := protocol.PeekMajor(respPayload)
+	if err != nil {
+		return nil, nil, time.Time{}, time.Time{}, &HandshakeError{Err: fmt.Errorf("decode response: %w", err)}
+	}
+	if major != protocol.ProtocolMajor {
+		return nil, nil, time.Time{}, time.Time{}, &HandshakeError{
+			Err: fmt.Errorf("protocol_major mismatch: server %d, client %d", major, protocol.ProtocolMajor),
+		}
+	}
+	return respPayload, session, sent, received, nil
+}
+
+func guestHandshake(ctx context.Context, ws wsConn, opts GuestDialOptions) (*Conn, error) {
+	init := protocol.GuestHandshakeInit{}
+	if opts.Init != nil {
+		init = *opts.Init
+	}
+	init.ProtocolMajor = protocol.ProtocolMajor
+	init.ProtocolMinor = protocol.ProtocolMinor
+	init.Commands = protocol.OfferedNamesFor(protocol.ProfileGuest)
+	if len(init.Targets) == 0 {
+		init.Targets = []string{string(protocol.GuestTargetKindPTY)}
+	}
+	init.ClientTimeMs = protocol.Int(time.Now().UnixMilli())
+	payload, err := protocol.Marshal(init)
+	if err != nil {
+		return nil, err
+	}
+	respPayload, session, sent, received, err := dialNoise(
+		ctx, ws, protocol.GuestNoiseProloguePrefix, opts.Identity, opts.ServerPublic, payload,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var resp protocol.GuestHandshakeResponse
+	if err := protocol.Unmarshal(respPayload, &resp); err != nil {
+		return nil, &HandshakeError{Err: fmt.Errorf("decode response: %w", err)}
+	}
+	negotiated := protocol.OfferedSetFor(protocol.ProfileGuest).Intersect(protocol.NewSet(resp.Commands...))
+	for _, name := range protocol.RequiredNamesFor(protocol.ProfileGuest) {
+		if negotiated.Has(name) {
+			continue
+		}
+		reason := "missing required command: " + name
+		_ = ws.Close(websocket.StatusPolicyViolation, reason)
+		return nil, &HandshakeError{Reason: reason, Err: errors.New(reason)}
+	}
+	mid := sent.Add(received.Sub(sent) / 2)
+	offset := mid.Sub(time.UnixMilli(int64(resp.ServerTimeMs)))
+	return &Conn{ws: ws, session: session, GuestResponse: &resp, Negotiated: negotiated, ClockOffset: offset}, nil
+}
 
 func Dial(ctx context.Context, opts DialOptions) (*Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
@@ -94,17 +234,6 @@ func Dial(ctx context.Context, opts DialOptions) (*Conn, error) {
 }
 
 func handshake(ctx context.Context, ws wsConn, opts DialOptions) (*Conn, error) {
-	challenge, err := readBinary(ctx, ws)
-	if err != nil {
-		return nil, fmt.Errorf("read challenge: %w", err)
-	}
-	if len(challenge) != noise.ChallengeLen {
-		return nil, &HandshakeError{fmt.Errorf("challenge of %d bytes", len(challenge))}
-	}
-	ini, err := noise.NewInitiator(opts.Identity, opts.ServerPublic, challenge)
-	if err != nil {
-		return nil, err
-	}
 	init := protocol.HandshakeInit{}
 	if opts.Init != nil {
 		init = *opts.Init
@@ -112,45 +241,19 @@ func handshake(ctx context.Context, ws wsConn, opts DialOptions) (*Conn, error) 
 	init.ProtocolMajor = protocol.ProtocolMajor
 	init.ProtocolMinor = protocol.ProtocolMinor
 	init.Commands = protocol.OfferedNames()
-	sent := time.Now()
-	init.ClientTimeMS = protocol.Int(sent.UnixMilli())
+	init.ClientTimeMS = protocol.Int(time.Now().UnixMilli())
 	payload, err := protocol.Marshal(init)
 	if err != nil {
 		return nil, err
 	}
-	m1, err := ini.WriteInit(payload)
+	prologuePrefix := fmt.Sprintf("crh/%d", protocol.ProtocolMajor)
+	respPayload, session, sent, received, err := dialNoise(ctx, ws, prologuePrefix, opts.Identity, opts.ServerPublic, payload)
 	if err != nil {
 		return nil, err
 	}
-	if err := ws.Write(ctx, websocket.MessageBinary, m1); err != nil {
-		return nil, fmt.Errorf("send handshake: %w", err)
-	}
-	m2, err := readBinary(ctx, ws)
-	if err != nil {
-		// crhs closes the connection instead of answering when it rejects us.
-		var ce websocket.CloseError
-		if errors.As(err, &ce) {
-			return nil, &HandshakeError{fmt.Errorf("rejected by server: %s", ce.Reason)}
-		}
-		return nil, fmt.Errorf("read handshake response: %w", err)
-	}
-	received := time.Now()
-	respPayload, session, err := ini.ReadResponse(m2)
-	if err != nil {
-		return nil, &HandshakeError{err}
-	}
-	// The first element is always protocol_major. A different major version may have a different
-	// schema after it, so it must not be parsed at all.
-	major, err := protocol.PeekMajor(respPayload)
-	if err != nil {
-		return nil, &HandshakeError{fmt.Errorf("decode response: %w", err)}
-	}
-	if major != protocol.ProtocolMajor {
-		return nil, &HandshakeError{fmt.Errorf("protocol_major mismatch: server %d, client %d", major, protocol.ProtocolMajor)}
-	}
 	var resp protocol.HandshakeResponse
 	if err := protocol.Unmarshal(respPayload, &resp); err != nil {
-		return nil, &HandshakeError{fmt.Errorf("decode response: %w", err)}
+		return nil, &HandshakeError{Err: fmt.Errorf("decode response: %w", err)}
 	}
 	// The minor version is not refused: it may only add names, negotiated by intersection. An optional
 	// name is used only when both sides offered it; every required name must be present.
@@ -159,8 +262,9 @@ func handshake(ctx context.Context, ws wsConn, opts DialOptions) (*Conn, error) 
 		if negotiated.Has(name) {
 			continue
 		}
-		_ = ws.Close(websocket.StatusPolicyViolation, "missing required command: "+name)
-		return nil, &HandshakeError{fmt.Errorf("missing required command: %s", name)}
+		reason := "missing required command: " + name
+		_ = ws.Close(websocket.StatusPolicyViolation, reason)
+		return nil, &HandshakeError{Reason: reason, Err: errors.New(reason)}
 	}
 	// Assume the server stamped its time halfway through the round trip.
 	mid := sent.Add(received.Sub(sent) / 2)
@@ -242,6 +346,9 @@ type PTYDialOptions struct {
 	// InputReceived is how many input bytes crha has received for the terminal; crhs continues
 	// its input from there (doc/design/pty.md "crha").
 	InputReceived uint64
+	// ProloguePrefix overrides the default node terminal prologue ("crh-pty/1"). Guest data
+	// connections set protocol.GuestPTYNoiseProloguePrefix.
+	ProloguePrefix string
 }
 
 // DialData opens the data connection of one file.push or file.pull transfer.
@@ -290,17 +397,6 @@ func DialPTY(ctx context.Context, opts PTYDialOptions) (*Conn, uint64, error) {
 }
 
 func dataHandshake(ctx context.Context, ws wsConn, opts DataDialOptions) (*Conn, error) {
-	challenge, err := readBinary(ctx, ws)
-	if err != nil {
-		return nil, fmt.Errorf("read challenge: %w", err)
-	}
-	if len(challenge) != noise.ChallengeLen {
-		return nil, &HandshakeError{fmt.Errorf("challenge of %d bytes", len(challenge))}
-	}
-	ini, err := noise.NewDataInitiator(opts.Identity, opts.ServerPublic, challenge)
-	if err != nil {
-		return nil, err
-	}
 	payload, err := protocol.Marshal(protocol.DataConnectionInit{
 		ProtocolMajor: protocol.ProtocolMajor,
 		TaskID:        opts.TaskID,
@@ -309,35 +405,15 @@ func dataHandshake(ctx context.Context, ws wsConn, opts DataDialOptions) (*Conn,
 	if err != nil {
 		return nil, err
 	}
-	m1, err := ini.WriteInit(payload)
+	respPayload, session, _, _, err := dialNoise(
+		ctx, ws, protocol.DataNoiseProloguePrefix, opts.Identity, opts.ServerPublic, payload,
+	)
 	if err != nil {
 		return nil, err
 	}
-	if err := ws.Write(ctx, websocket.MessageBinary, m1); err != nil {
-		return nil, fmt.Errorf("send handshake: %w", err)
-	}
-	m2, err := readBinary(ctx, ws)
-	if err != nil {
-		var ce websocket.CloseError
-		if errors.As(err, &ce) {
-			return nil, &HandshakeError{fmt.Errorf("rejected by server: %s", ce.Reason)}
-		}
-		return nil, fmt.Errorf("read handshake response: %w", err)
-	}
-	respPayload, session, err := ini.ReadResponse(m2)
-	if err != nil {
-		return nil, &HandshakeError{err}
-	}
-	major, err := protocol.PeekMajor(respPayload)
-	if err != nil {
-		return nil, &HandshakeError{fmt.Errorf("decode response: %w", err)}
-	}
-	if major != protocol.ProtocolMajor {
-		return nil, &HandshakeError{fmt.Errorf("protocol_major mismatch: server %d, client %d", major, protocol.ProtocolMajor)}
-	}
 	var resp protocol.DataConnectionResponse
 	if err := protocol.Unmarshal(respPayload, &resp); err != nil {
-		return nil, &HandshakeError{fmt.Errorf("decode response: %w", err)}
+		return nil, &HandshakeError{Err: fmt.Errorf("decode response: %w", err)}
 	}
 	return &Conn{ws: ws, session: session}, nil
 }
@@ -347,16 +423,9 @@ func dataHandshake(ctx context.Context, ws wsConn, opts DataDialOptions) (*Conn,
 // reverse (doc/design/pty.md "crha"). It returns the output offset crhs reports, where the output
 // stream continues.
 func ptyHandshake(ctx context.Context, ws wsConn, opts PTYDialOptions) (*Conn, uint64, error) {
-	challenge, err := readBinary(ctx, ws)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read challenge: %w", err)
-	}
-	if len(challenge) != noise.ChallengeLen {
-		return nil, 0, &HandshakeError{fmt.Errorf("challenge of %d bytes", len(challenge))}
-	}
-	ini, err := noise.NewPTYInitiator(opts.Identity, opts.ServerPublic, challenge)
-	if err != nil {
-		return nil, 0, err
+	prefix := opts.ProloguePrefix
+	if prefix == "" {
+		prefix = protocol.PTYNoiseProloguePrefix
 	}
 	payload, err := protocol.Marshal(protocol.PTYConnectionInit{
 		ProtocolMajor: protocol.ProtocolMajor,
@@ -366,35 +435,13 @@ func ptyHandshake(ctx context.Context, ws wsConn, opts PTYDialOptions) (*Conn, u
 	if err != nil {
 		return nil, 0, err
 	}
-	m1, err := ini.WriteInit(payload)
+	respPayload, session, _, _, err := dialNoise(ctx, ws, prefix, opts.Identity, opts.ServerPublic, payload)
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := ws.Write(ctx, websocket.MessageBinary, m1); err != nil {
-		return nil, 0, fmt.Errorf("send handshake: %w", err)
-	}
-	m2, err := readBinary(ctx, ws)
-	if err != nil {
-		var ce websocket.CloseError
-		if errors.As(err, &ce) {
-			return nil, 0, &HandshakeError{fmt.Errorf("rejected by server: %s", ce.Reason)}
-		}
-		return nil, 0, fmt.Errorf("read handshake response: %w", err)
-	}
-	respPayload, session, err := ini.ReadResponse(m2)
-	if err != nil {
-		return nil, 0, &HandshakeError{err}
-	}
-	major, err := protocol.PeekMajor(respPayload)
-	if err != nil {
-		return nil, 0, &HandshakeError{fmt.Errorf("decode response: %w", err)}
-	}
-	if major != protocol.ProtocolMajor {
-		return nil, 0, &HandshakeError{fmt.Errorf("protocol_major mismatch: server %d, client %d", major, protocol.ProtocolMajor)}
-	}
 	var resp protocol.PTYConnectionResponse
 	if err := protocol.Unmarshal(respPayload, &resp); err != nil {
-		return nil, 0, &HandshakeError{fmt.Errorf("decode response: %w", err)}
+		return nil, 0, &HandshakeError{Err: fmt.Errorf("decode response: %w", err)}
 	}
 	return &Conn{ws: ws, session: session}, uint64(resp.OutputReceived), nil
 }
@@ -437,8 +484,17 @@ func dialWebSocket(ctx context.Context, url string, client *http.Client) (*webso
 			served = "unknown"
 		}
 		detail := strings.Join(strings.Fields(string(body)), " ")
-		return nil, &HandshakeError{fmt.Errorf("crhs does not serve protocol major %d (it serves %s): %s",
-			protocol.ProtocolMajor, served, detail)}
+		return nil, &HandshakeError{
+			Err: fmt.Errorf("crhs does not serve protocol major %d (it serves %s): %s",
+				protocol.ProtocolMajor, served, detail),
+			StatusCode: resp.StatusCode,
+		}
+	}
+	if resp != nil && resp.StatusCode == http.StatusNotFound {
+		return nil, &HandshakeError{
+			Err:        fmt.Errorf("endpoint not found (HTTP 404): server version may not support this feature"),
+			StatusCode: resp.StatusCode,
+		}
 	}
 	return nil, fmt.Errorf("dial %s: %w", url, err)
 }

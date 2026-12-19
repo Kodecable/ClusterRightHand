@@ -11,6 +11,8 @@
 import {
 	DATA_NOISE_PROLOGUE_PREFIX,
 	factsFromJson,
+	GUEST_NOISE_PROLOGUE_PREFIX,
+	GUEST_PTY_NOISE_PROLOGUE_PREFIX,
 	NOISE_PROLOGUE_PREFIX,
 	PROTOCOL_MAJOR,
 	PTY_NOISE_PROLOGUE_PREFIX,
@@ -29,6 +31,10 @@ export interface ServedMajor {
 	dataPrologue: string;
 	/** A terminal data connection's Noise prologue prefix for this major. */
 	ptyPrologue: string;
+	/** The guest control connection's Noise prologue prefix (only set on the current major). */
+	guestPrologue?: string;
+	/** The guest terminal data connection's Noise prologue prefix (only set on the current major). */
+	guestPtyPrologue?: string;
 }
 
 const CURRENT: ServedMajor = {
@@ -37,6 +43,8 @@ const CURRENT: ServedMajor = {
 	prologue: NOISE_PROLOGUE_PREFIX,
 	dataPrologue: DATA_NOISE_PROLOGUE_PREFIX,
 	ptyPrologue: PTY_NOISE_PROLOGUE_PREFIX,
+	guestPrologue: GUEST_NOISE_PROLOGUE_PREFIX,
+	guestPtyPrologue: GUEST_PTY_NOISE_PROLOGUE_PREFIX,
 };
 
 /** The majors this release serves, current first. Each release's documentation states the same list. */

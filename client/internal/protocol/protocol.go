@@ -27,7 +27,7 @@ const (
 	// names as optional names (doc/design/protocol.md "Version negotiation"), and minor 2 adds
 	// metrics.collect (doc/design/metrics.md "crha nodes").
 	ProtocolMajor = 1
-	ProtocolMinor = 2
+	ProtocolMinor = 3
 	// MaxFrameBytes bounds one encoded frame so that it fits a Noise transport message.
 	MaxFrameBytes = 61440
 	// MaxSafeInteger is the largest integer allowed by the protocol schema: 2^53-1.
@@ -44,6 +44,10 @@ const (
 	// PTYNoiseProloguePrefix starts a terminal data connection's Noise prologue, so a terminal
 	// handshake can never be taken for a transfer's, or the reverse (doc/design/pty.md "crha").
 	PTYNoiseProloguePrefix = "crh-pty/1"
+	// GuestNoiseProloguePrefix starts a guest control connection's Noise prologue.
+	GuestNoiseProloguePrefix = "crh-guest/1"
+	// GuestPTYNoiseProloguePrefix starts a guest terminal data connection's Noise prologue.
+	GuestPTYNoiseProloguePrefix = "crh-guest-pty/1"
 	// SubprotocolPrefix starts the WebSocket subprotocol in which crha names its major
 	// (doc/design/protocol.md "The major in the clear").
 	SubprotocolPrefix = "crh."
@@ -76,6 +80,8 @@ const (
 	// CmdMetricsCollect is optional from minor 2: crhs offers it, and a node offers it once it
 	// implements host metrics (doc/design/metrics.md "crha nodes").
 	CmdMetricsCollect = "metrics.collect"
+	// CmdGuestAccept is required in the guest profile: crhu confirms the local PTY process started.
+	CmdGuestAccept = "guest.accept"
 )
 
 // Event names.
@@ -89,6 +95,8 @@ const (
 	// EventPTYExited and EventPTYList are optional terminal events (doc/design/protocol.md "Version negotiation").
 	EventPTYExited = "pty.exited"
 	EventPTYList   = "pty.list"
+	// EventGuestDecline is required in the guest profile: crhu declined or failed to spawn.
+	EventGuestDecline = "guest.decline"
 )
 
 // Privilege event name (doc/design/protocol.md "Privilege messages"). crhs never queries the
@@ -186,6 +194,10 @@ var commandSchemas = map[string]commandSchema{
 		request:  func() any { return new(Empty) },
 		response: func() any { return new(MetricsSnapshot) },
 	},
+	CmdGuestAccept: {
+		request:  func() any { return new(GuestAccept) },
+		response: func() any { return new(Empty) },
+	},
 }
 
 // validateRequest decodes raw as the command's request body. The body was either encoded by Marshal
@@ -212,6 +224,7 @@ var eventSchemas = map[string]func() any{
 	EventTrustSummary: func() any { return new(TrustReport) },
 	EventPTYExited:    func() any { return new(PTYExited) },
 	EventPTYList:      func() any { return new(PTYList) },
+	EventGuestDecline: func() any { return new(GuestDecline) },
 }
 
 // validateEventBody decodes raw as the named event's body. A name outside the schema is
@@ -224,26 +237,66 @@ func validateEventBody(name string, raw cbor.RawMessage) error {
 	return UnmarshalBody(raw, newBody())
 }
 
-// RequiredNames returns every required command and event name, sorted. It is the list a handshake
-// must contain; a handshake whose intersection lacks one is rejected (doc/design/protocol.md
-// "Version negotiation").
-func RequiredNames() []string {
+// Profile identifies a CRH protocol profile ("crha" or "guest").
+type Profile string
+
+const (
+	ProfileCRHA  Profile = "crha"
+	ProfileGuest Profile = "guest"
+)
+
+var guestRequiredNames = []string{
+	CmdPing,
+	CmdPTYResize,
+	CmdPTYClose,
+	EventPTYExited,
+	CmdGuestAccept,
+	EventGuestDecline,
+}
+
+// RequiredNamesFor returns every required command and event name for profile, sorted.
+func RequiredNamesFor(profile Profile) []string {
+	if profile == ProfileGuest {
+		names := slices.Clone(guestRequiredNames)
+		slices.Sort(names)
+		return names
+	}
 	names := append(slices.Clone(commandNames), eventNames...)
 	slices.Sort(names)
 	return names
 }
 
-// RequiredSet returns RequiredNames as a Set.
-func RequiredSet() Set { return NewSet(RequiredNames()...) }
+// RequiredSetFor returns RequiredNamesFor(profile) as a Set.
+func RequiredSetFor(profile Profile) Set { return NewSet(RequiredNamesFor(profile)...) }
 
-// OptionalNames returns every optional command and event name this implementation knows, sorted. It
-// is the names a peer may offer in addition to the required ones, not a list of what a particular
-// node implements.
-func OptionalNames() []string {
+// OptionalNamesFor returns every optional command and event name for profile, sorted.
+func OptionalNamesFor(profile Profile) []string {
+	if profile == ProfileGuest {
+		return nil
+	}
 	names := append(slices.Clone(optionalCommandNames), optionalEventNames...)
 	slices.Sort(names)
 	return names
 }
+
+// OfferedNamesFor returns every required plus optional name for profile, sorted.
+func OfferedNamesFor(profile Profile) []string {
+	names := append(RequiredNamesFor(profile), OptionalNamesFor(profile)...)
+	slices.Sort(names)
+	return names
+}
+
+// OfferedSetFor returns OfferedNamesFor(profile) as a Set.
+func OfferedSetFor(profile Profile) Set { return NewSet(OfferedNamesFor(profile)...) }
+
+// RequiredNames returns every required command and event name for the crha profile, sorted.
+func RequiredNames() []string { return RequiredNamesFor(ProfileCRHA) }
+
+// RequiredSet returns RequiredNames as a Set.
+func RequiredSet() Set { return NewSet(RequiredNames()...) }
+
+// OptionalNames returns every optional command and event name for the crha profile, sorted.
+func OptionalNames() []string { return OptionalNamesFor(ProfileCRHA) }
 
 // ImplementedOptionalNames returns the optional names crha implements and therefore offers in the
 // handshake. crha speaks the terminal names and metrics.collect; a node that did not implement them
@@ -252,9 +305,8 @@ func ImplementedOptionalNames() []string {
 	return OptionalNames()
 }
 
-// OfferedNames returns the handshake's commands field: every required name plus every optional name
-// crha implements, sorted. A peer missing a required name is refused, while an optional name is used
-// only when both sides offer it (doc/design/protocol.md "Version negotiation").
+// OfferedNames returns the handshake's commands field for crha: every required name plus every
+// optional name crha implements, sorted.
 func OfferedNames() []string {
 	names := append(RequiredNames(), ImplementedOptionalNames()...)
 	slices.Sort(names)

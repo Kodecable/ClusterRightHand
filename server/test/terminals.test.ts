@@ -287,7 +287,7 @@ describe("terminals", () => {
 		expect(open.authorizations).toEqual([]);
 		expect(open.cosign).toBeNull();
 		expect(open).not.toHaveProperty("meta");
-		expect(terminal.nodeName).toBe("node-1");
+		expect(terminal.host.kind === "node" ? terminal.host.nodeName : null).toBe("node-1");
 	});
 
 	it("answers terminal queries from its headless emulator, once for every viewer", async () => {
@@ -456,7 +456,7 @@ describe("terminals", () => {
 		const view = await terminals.view(terminal);
 		expect(view.title).toBe("build log ready");
 		// The trusted label stays the node name.
-		expect(view.nodeName).toBe("node-1");
+		expect(view.host.kind === "node" ? view.host.nodeName : null).toBe("node-1");
 		const frames = socket.sent
 			.filter((frame): frame is string => typeof frame === "string")
 			.map((frame) => JSON.parse(frame) as { type: string; title?: string });
@@ -593,13 +593,13 @@ describe("terminals", () => {
 		const terminal = await openPerson(node);
 		const real = await agents.connectPty(key, terminal.id);
 		await waitFor("real connection", () => terminals.get(terminal.id)?.connection !== null);
-		expect(terminals.get(terminal.id)?.connection?.nodeId).toBe(node.id);
+		expect(terminals.get(terminal.id)?.connection?.hostId).toBe(node.id);
 
 		const { key: strangerKey } = await connect("node-2");
 		// The handshake answers only for a terminal this node holds; a stranger's connection is closed
 		// before it can replace the real one.
 		await expect(agents.connectPty(strangerKey, terminal.id)).rejects.toThrow(/closed: 1008/);
-		expect(terminals.get(terminal.id)?.connection?.nodeId).toBe(node.id);
+		expect(terminals.get(terminal.id)?.connection?.hostId).toBe(node.id);
 		real.close();
 	});
 
@@ -633,7 +633,7 @@ describe("terminals", () => {
 			{
 				method: "pty.io",
 				privileged: false,
-				nodeId: node.id,
+				host: { kind: "node", nodeId: node.id as never, nodeName: node.name },
 				sessionId: "reviewed-session",
 				argv: [],
 				input: "rm -rf /",
@@ -1336,7 +1336,7 @@ describe("terminals", () => {
 			expect(listed.ptys).toHaveLength(1);
 			expect(listed.ptys[0]).toMatchObject({
 				terminalId: terminal.id,
-				nodeName: "node-1",
+				host: { kind: "node", nodeName: "node-1" },
 				rootSessionId: session.id,
 				request: {
 					kind: "pty",
@@ -1460,7 +1460,7 @@ describe("terminals", () => {
 			expect(listed.authorizations.ptys).toHaveLength(1);
 			expect(listed.authorizations.ptys[0]).toMatchObject({
 				terminalId: view.id,
-				nodeName: "node-1",
+				host: { kind: "node", nodeName: "node-1" },
 				rootSessionId: session.id,
 				request: {
 					kind: "pty",
@@ -1931,7 +1931,7 @@ describe("terminals", () => {
 					body: { reason: "too late" },
 				});
 				expect(rejected.status).toBe(409);
-				expect(terminals.get(waiting.id)?.state).toBe("opening");
+				expect(terminals.get(waiting.id)?.state).toBe("pending");
 			} finally {
 				// The held pty.open is still the one that opens it.
 				answer.resolve();
@@ -1965,7 +1965,7 @@ describe("terminals", () => {
 			const response = await call(app, `/api/ptys/${waiting.id}/authorization`, { cookie });
 			expect(response.status).toBe(200);
 			expect(((await response.json()) as { phase: string }).phase).not.toBe("ended");
-			expect(terminals.get(waiting.id)?.state).toBe("opening");
+			expect(terminals.get(waiting.id)?.state).toBe("pending");
 			void opening;
 		});
 

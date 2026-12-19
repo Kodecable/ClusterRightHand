@@ -317,7 +317,7 @@ describe("channels", () => {
 			{
 				method: "pty.io",
 				privileged: false,
-				nodeId,
+				host: { kind: "node", nodeId: nodeId as never, nodeName: null },
 				sessionId: thread.sessionId,
 				argv: [],
 				input: "rm -rf /",

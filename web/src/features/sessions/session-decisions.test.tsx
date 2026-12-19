@@ -94,8 +94,7 @@ const ptyItem = (
 	rootSessionId = "root",
 ): PtyApprovalItem => ({
 	terminalId,
-	nodeId: "node-1",
-	nodeName: "worker-01",
+	host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 	userId: "u1",
 	username: "ops",
 	rootSessionId,

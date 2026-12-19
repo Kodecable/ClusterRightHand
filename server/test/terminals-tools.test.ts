@@ -145,7 +145,7 @@ describe("terminal tools", () => {
 		const terminal = await waitFor("opening terminal", async () => {
 			const views = await terminals.list(user);
 			for (const entry of views.terminals) {
-				if (entry.state === "opening") return terminals.get(entry.id);
+				if (entry.state === "pending") return terminals.get(entry.id);
 			}
 			return undefined;
 		});
@@ -574,7 +574,7 @@ describe("terminal tools", () => {
 		});
 		const opening = await waitFor("opening terminal for rejection", async () => {
 			for (const entry of (await terminals.list(user)).terminals) {
-				if (entry.state === "opening") return terminals.get(entry.id);
+				if (entry.state === "pending") return terminals.get(entry.id);
 			}
 			return undefined;
 		});
@@ -592,7 +592,7 @@ describe("terminal tools", () => {
 		});
 		const openingEmpty = await waitFor("second opening terminal", async () => {
 			for (const entry of (await terminals.list(user)).terminals) {
-				if (entry.state === "opening") return terminals.get(entry.id);
+				if (entry.state === "pending") return terminals.get(entry.id);
 			}
 			return undefined;
 		});
@@ -801,10 +801,10 @@ describe("terminal tools", () => {
 			"either row or col",
 		);
 		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{}] })).rejects.toThrow("either row or col");
-		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ row: terminal.rows + 1 }] })).rejects.toThrow(
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ row: (terminal.rows ?? 0) + 1 }] })).rejects.toThrow(
 			"out of range",
 		);
-		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ col: terminal.cols + 1 }] })).rejects.toThrow(
+		await expect(ptyScanStyle(ctx, { id: terminal.id, lines: [{ col: (terminal.cols ?? 0) + 1 }] })).rejects.toThrow(
 			"out of range",
 		);
 	});

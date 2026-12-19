@@ -119,6 +119,18 @@ func decodeFixtureValue(raw []byte, id string) (any, error) {
 			return nil, err
 		}
 		return response, nil
+	case strings.HasPrefix(id, "guest.handshake.init."):
+		var init GuestHandshakeInit
+		if err := Unmarshal(raw, &init); err != nil {
+			return nil, err
+		}
+		return init, nil
+	case strings.HasPrefix(id, "guest.handshake.response"):
+		var response GuestHandshakeResponse
+		if err := Unmarshal(raw, &response); err != nil {
+			return nil, err
+		}
+		return response, nil
 	case strings.HasPrefix(id, "data.init.pty"):
 		var init PTYConnectionInit
 		if err := Unmarshal(raw, &init); err != nil {
@@ -189,6 +201,9 @@ func decodeFixtureBody(frame *Frame) (any, error) {
 		case CmdMetricsCollect:
 			var v Empty
 			return v, Unmarshal(frame.Body, &v)
+		case CmdGuestAccept:
+			var v GuestAccept
+			return v, Unmarshal(frame.Body, &v)
 		}
 	case FrameResponse:
 		switch frame.Name {
@@ -198,7 +213,7 @@ func decodeFixtureBody(frame *Frame) (any, error) {
 		case CmdPing:
 			var v Ping
 			return v, Unmarshal(frame.Body, &v)
-		case CmdTaskStart, CmdTaskInput, CmdTaskCancel, CmdPTYOpen, CmdPTYResize, CmdPTYClose:
+		case CmdTaskStart, CmdTaskInput, CmdTaskCancel, CmdPTYOpen, CmdPTYResize, CmdPTYClose, CmdGuestAccept:
 			var v Empty
 			return v, Unmarshal(frame.Body, &v)
 		case CmdTaskQuery:
@@ -237,6 +252,9 @@ func decodeFixtureBody(frame *Frame) (any, error) {
 		case EventPTYList:
 			var v PTYList
 			return v, Unmarshal(frame.Body, &v)
+		case EventGuestDecline:
+			var v GuestDecline
+			return v, Unmarshal(frame.Body, &v)
 		}
 	}
 	return nil, fmt.Errorf("no body type for frame kind %d name %q", frame.Kind, frame.Name)
@@ -274,6 +292,10 @@ func encodeFixtureValue(value any) ([]byte, error) {
 	case HandshakeInit:
 		return Marshal(v)
 	case HandshakeResponse:
+		return Marshal(v)
+	case GuestHandshakeInit:
+		return Marshal(v)
+	case GuestHandshakeResponse:
 		return Marshal(v)
 	case PTYConnectionInit:
 		return Marshal(v)
@@ -977,6 +999,62 @@ func expectedFixtureValue(id string) (any, bool) {
 				Disks:      []MetricsDisk{},
 				Interfaces: []MetricsInterface{},
 			},
+		}, true
+	case "guest.handshake.init.claim":
+		secret := bytes.Repeat([]byte{0xab}, 32)
+		return GuestHandshakeInit{
+			ProtocolMajor: ProtocolMajor,
+			ProtocolMinor: ProtocolMinor,
+			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			Targets:       []string{"pty"},
+			CrhuVersion:   "0.5.0",
+			ClientTimeMs:  1700000001000,
+			Secret:        &secret,
+			Hostname:      "laptop-1",
+		}, true
+	case "guest.handshake.init.reconnect":
+		return GuestHandshakeInit{
+			ProtocolMajor: ProtocolMajor,
+			ProtocolMinor: ProtocolMinor,
+			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			Targets:       []string{"pty"},
+			CrhuVersion:   "0.5.0",
+			ClientTimeMs:  1700000001000,
+			Secret:        nil,
+			Hostname:      "laptop-1",
+		}, true
+	case "guest.handshake.response":
+		rows24 := Uint(24)
+		cols80 := Uint(80)
+		return GuestHandshakeResponse{
+			ProtocolMajor:     ProtocolMajor,
+			ProtocolMinor:     ProtocolMinor,
+			Commands:          []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			ConnectionID:      "gconn-1",
+			ServerTimeMs:      1700000001234,
+			GuestID:           "0192f000-0000-7000-8000-0000000000f2",
+			DisconnectGraceMs: 300000,
+			Target: GuestTarget{
+				Kind: GuestTargetKindPTY,
+				PTY: &GuestTargetPTY{
+					PTYID:           "0192f000-0000-7000-8000-0000000000f1",
+					Rows:            &rows24,
+					Cols:            &cols80,
+					ScrollbackBytes: 1048576,
+				},
+			},
+		}, true
+	case "request.guest.accept":
+		return fixtureFrame{
+			Kind: FrameRequest, ID: 41, Name: CmdGuestAccept,
+			Body: GuestAccept{TargetID: "0192f000-0000-7000-8000-0000000000f1", Rows: 24, Cols: 80},
+		}, true
+	case "response.guest.accept":
+		return fixtureFrame{Kind: FrameResponse, ID: 41, Name: CmdGuestAccept, OK: true, Body: Empty{}}, true
+	case "event.guest.decline":
+		return fixtureFrame{
+			Kind: FrameEvent, Name: EventGuestDecline,
+			Body: GuestDecline{Reason: GuestDeclineUserDeclined},
 		}, true
 
 	case "event.trust.summary":

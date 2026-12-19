@@ -27,7 +27,8 @@ import { parseTrustReport } from "../cluster/trust.ts";
 import type { ApprovalDecision } from "../cluster/types.ts";
 import { getServerLogger } from "../logging/logging.ts";
 import { parseRulesForWrite } from "../policy/refs.ts";
-import { appendRule, type RuleRef } from "../policy/store.ts";
+import { evaluate } from "../policy/rules.ts";
+import { appendRule, loadChain, type RuleRef } from "../policy/store.ts";
 import { windowIdentity } from "../privilege/planner.ts";
 import type { SettingsStore } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
@@ -45,16 +46,23 @@ import {
 } from "./approval.ts";
 import { PtyWire } from "./connection.ts";
 import { START_CURSOR, type StyleScanResult, type StyleScanTarget, TerminalScreen } from "./emulator.ts";
+import { buildGuestInviteUrl, GUEST_INVITE_TIMEOUT_MS, type GuestHub, type GuestTerminalSink } from "./guest-hub.ts";
 import {
 	type ApprovalOutcome,
 	type ApprovalPhase,
+	asGuestId,
+	asNodeId,
+	type GuestId,
+	type NodeId,
 	type Terminal,
 	type TerminalApproval,
 	type TerminalApprovalDecision,
 	type TerminalCloseReason,
 	type TerminalDataConnection,
 	TerminalError,
+	type TerminalHost,
 	type TerminalRead,
+	type TerminalState,
 	type Viewer,
 } from "./types.ts";
 
@@ -90,7 +98,8 @@ export const IDLE_SWEEP_MS = 1_000;
  */
 export function awaitingSignature(terminal: Terminal): boolean {
 	return (
-		terminal.state === "opening" &&
+		terminal.state === "pending" &&
+		terminal.host.kind === "node" &&
 		terminal.approval === null &&
 		terminal.authorization !== null &&
 		terminal.authorization.path === null
@@ -188,7 +197,7 @@ interface ApprovedOpen {
  * The terminal subsystem. One instance per crhs process; it installs itself as the cluster's
  * terminal sink and is closed before the database is destroyed.
  */
-export class TerminalService implements TerminalSink {
+export class TerminalService implements TerminalSink, GuestTerminalSink {
 	readonly #db: Db;
 	readonly #cluster: Cluster;
 	readonly #settings: SettingsStore;
@@ -198,6 +207,8 @@ export class TerminalService implements TerminalSink {
 	readonly #sessionState: (sessionId: string) => Promise<"idle" | "running" | "awaiting" | undefined>;
 	#onApprovalChanged: (sessionId: string) => void;
 	#onAuthorizationChanged: (sessionId: string) => void;
+	#guestHub: GuestHub | undefined;
+	#serverPublicKey: Uint8Array | undefined;
 	readonly #terminals = new Map<string, Terminal>();
 	readonly #retention = new Map<string, NodeJS.Timeout>();
 	readonly #nodeNames = new Map<string, string>();
@@ -237,6 +248,12 @@ export class TerminalService implements TerminalSink {
 		this.#onAuthorizationChanged = listener ?? (() => {});
 	}
 
+	/** Installs the GuestHub and server Noise static public key for creating guest invites. */
+	setGuestHub(hub: GuestHub | undefined, serverPublicKey?: Uint8Array): void {
+		this.#guestHub = hub;
+		this.#serverPublicKey = serverPublicKey;
+	}
+
 	/** Installs the sink and starts the idle sweep. */
 	start(): void {
 		this.#cluster.setTerminalSink(this);
@@ -268,6 +285,12 @@ export class TerminalService implements TerminalSink {
 		return this.#settings.current().pty.enabled;
 	}
 
+	/** Whether guest terminals are enabled (gated by pty.enabled). */
+	get guestEnabled(): boolean {
+		const pty = this.#settings.current().pty;
+		return pty.enabled && pty.guestEnabled;
+	}
+
 	/** The longest `pty_watch` an agent may ask for, in milliseconds. */
 	get watchTimeoutMaxMs(): number {
 		return this.#settings.current().pty.watchTimeoutMaxMs;
@@ -278,9 +301,10 @@ export class TerminalService implements TerminalSink {
 		return this.#terminals.get(id);
 	}
 
-	/** Applies a settings change: turning the subsystem off closes every terminal. */
+	/** Applies a settings change: turning the subsystem or guest terminals off closes matching terminals. */
 	applySettings(): void {
 		if (!this.enabled) this.closeAll("disabled");
+		else if (!this.guestEnabled) this.closeAllGuests("disabled");
 	}
 
 	/** Every registered terminal the user may see, using the same access rules as requireTerminal. */
@@ -296,12 +320,32 @@ export class TerminalService implements TerminalSink {
 		return (await this.list(user)).terminals;
 	}
 
-	/** A terminal's view, with its node/user names, its authorization wait and its approval. */
+	/** A terminal's view, with its host info, user name, authorization wait and approval. */
 	async view(terminal: Terminal): Promise<PtyView> {
-		const [nodeName, username] = await Promise.all([this.#nodeName(terminal.nodeId), this.#username(terminal.userId)]);
+		const username = await this.#username(terminal.userId);
+		const host: PtyView["host"] =
+			terminal.host.kind === "node"
+				? {
+						kind: "node",
+						nodeId: terminal.host.nodeId,
+						nodeName: await this.#nodeName(terminal.host.nodeId),
+					}
+				: {
+						kind: "guest",
+						guestId: terminal.host.guestId,
+						phase: terminal.host.phase,
+						inviteExpiresAt: new Date(terminal.host.inviteExpiresAt).toISOString(),
+						claimDeadline:
+							terminal.host.claimDeadline === null ? null : new Date(terminal.host.claimDeadline).toISOString(),
+						connected: terminal.host.connected,
+						hostname: terminal.host.hostname,
+						clientAddress: terminal.host.clientAddress,
+						crhuVersion: terminal.host.crhuVersion,
+						claimConflict: terminal.host.claimConflict,
+					};
 		let authorization: PtyView["authorization"] = null;
 		let authorizationPhase: PtyView["authorizationPhase"] = null;
-		if (awaitingSignature(terminal) && terminal.authorization !== null) {
+		if (awaitingSignature(terminal) && terminal.authorization !== null && terminal.host.kind === "node") {
 			const record: TaskAuthorizationRecord = {
 				options: terminal.authorization.options,
 				crhsRejected: terminal.authorization.crhsRejected,
@@ -313,7 +357,7 @@ export class TerminalService implements TerminalSink {
 				lastRejection: terminal.authorization.lastRejection,
 				updatedAt: terminal.authorization.updatedAt,
 			};
-			const options = await pendingAuthorizationOptions(this.#db, terminal.userId, terminal.nodeId, record);
+			const options = await pendingAuthorizationOptions(this.#db, terminal.userId, terminal.host.nodeId, record);
 			if (options.length > 0) {
 				authorization = { options, lastRejection: terminal.authorization.lastRejection };
 				authorizationPhase = "waiting";
@@ -322,10 +366,10 @@ export class TerminalService implements TerminalSink {
 			}
 		} else if (
 			terminal.authorization !== null &&
-			(terminal.authorization.path !== null || terminal.state !== "opening")
+			(terminal.authorization.path !== null || terminal.state !== "pending")
 		) {
-			// A planned path (or a terminal past `opening`) means the signature wait ended; while a rule
-			// approval still holds an opening terminal, signature planning has not started yet.
+			// A planned path (or a terminal past `pending`) means the signature wait ended; while a rule
+			// approval still holds a pending terminal, signature planning has not started yet.
 			authorizationPhase = "ended";
 		}
 		const approval = terminal.approval;
@@ -336,13 +380,12 @@ export class TerminalService implements TerminalSink {
 		const approvalRequest = waiting ? await approvalRequestForPty(this.#db, terminal, approval) : null;
 		return {
 			id: terminal.id,
-			nodeId: terminal.nodeId,
-			nodeName,
+			host,
 			userId: terminal.userId,
 			username,
 			privileged: terminal.privileged,
 			argv: [...terminal.argv],
-			size: { rows: terminal.rows, cols: terminal.cols },
+			size: terminal.rows !== null && terminal.cols !== null ? { rows: terminal.rows, cols: terminal.cols } : null,
 			title: terminal.title,
 			state: terminal.state,
 			exitCode: terminal.exitCode,
@@ -392,10 +435,18 @@ export class TerminalService implements TerminalSink {
 		return terminal;
 	}
 
-	/** A terminal can run only while its owner can reach the node. */
+	/** Host-aware access check: node terminals require node access; guest terminals are governed by canSee. */
+	async checkHostAccess(terminal: Terminal): Promise<boolean> {
+		if (terminal.closing) return false;
+		if (terminal.host.kind === "guest") return true;
+		return this.checkNodeAccess(terminal);
+	}
+
+	/** A node terminal can run only while its owner can reach the node. */
 	async checkNodeAccess(terminal: Terminal): Promise<boolean> {
 		if (terminal.closing) return false;
-		const allowed = await userCanAccessNode(this.#db, terminal.userId, terminal.nodeId);
+		if (terminal.host.kind !== "node") return true;
+		const allowed = await userCanAccessNode(this.#db, terminal.userId, terminal.host.nodeId);
 		return this.#applyNodeAccess(terminal, allowed);
 	}
 
@@ -408,10 +459,16 @@ export class TerminalService implements TerminalSink {
 	}
 
 	async revalidateNodeAccess(): Promise<void> {
-		const live = [...this.#terminals.values()].filter((terminal) => !terminal.closing);
-		const allowed = await checkUserNodeAccess(this.#db, live);
+		const live = [...this.#terminals.values()].filter(
+			(terminal): terminal is Terminal & { host: { kind: "node"; nodeId: NodeId; nodeName: string | null } } =>
+				!terminal.closing && terminal.host.kind === "node",
+		);
+		const allowed = await checkUserNodeAccess(
+			this.#db,
+			live.map((terminal) => ({ userId: terminal.userId, nodeId: terminal.host.nodeId })),
+		);
 		for (const terminal of live) {
-			this.#applyNodeAccess(terminal, allowed(terminal.userId, terminal.nodeId));
+			this.#applyNodeAccess(terminal, allowed(terminal.userId, terminal.host.nodeId));
 		}
 	}
 
@@ -500,10 +557,11 @@ export class TerminalService implements TerminalSink {
 		});
 		try {
 			if (evaluation.result === "require-approval") {
+				if (terminal.host.kind !== "node") throw new Error("expected node terminal");
 				const request: RuleApprovalRequest = {
 					method: "pty.create",
 					privileged: terminal.privileged,
-					nodeId: terminal.nodeId,
+					host: { kind: "node", nodeId: terminal.host.nodeId, nodeName: terminal.host.nodeName },
 					sessionId: input.sessionId,
 					argv: [...terminal.argv],
 					input: null,
@@ -535,6 +593,368 @@ export class TerminalService implements TerminalSink {
 			this.#discardOpening(terminal);
 			throw err;
 		}
+	}
+
+	/** A person creates a guest terminal invite from the WebUI or API. */
+	async openGuestForPerson(input: {
+		user: SessionUser;
+		rows?: number;
+		cols?: number;
+		fallbackOrigin?: string;
+	}): Promise<{ terminal: Terminal; inviteUrl: string; inviteExpiresAt: string }> {
+		this.#requireGuestEnabled();
+		const hasSize = input.rows !== undefined || input.cols !== undefined;
+		const rows = hasSize ? (input.rows ?? DEFAULT_ROWS) : null;
+		const cols = hasSize ? (input.cols ?? DEFAULT_COLS) : null;
+		if (rows !== null && cols !== null) this.#validateSize(rows, cols);
+		const baseUrl = this.#resolveGuestBaseUrl(input.fallbackOrigin);
+		this.#checkGuestLimits(input.user.userId, null);
+		return this.#createGuestTerminal({
+			user: input.user,
+			rows,
+			cols,
+			creatingSessionId: null,
+			idleTimeoutMs: null,
+			callKey: null,
+			baseUrl,
+		});
+	}
+
+	/** An agent creates a guest terminal invite via `pty_open(guest: true)`. */
+	async openGuestForAgent(input: {
+		user: SessionUser;
+		sessionId: string;
+		chain: RuleRef[];
+		rows?: number;
+		cols?: number;
+		idleTimeoutMs: number;
+		callKey?: string;
+		signal?: AbortSignal;
+		authorize?: (terminal: Terminal, request: RuleApprovalRequest) => Promise<ApprovalOutcome>;
+	}): Promise<{ terminal: Terminal; inviteUrl: string; inviteExpiresAt: string }> {
+		this.#requireGuestEnabled();
+		const idleMax = this.#settings.current().pty.agentIdleTimeoutMaxMs;
+		if (!Number.isFinite(input.idleTimeoutMs) || input.idleTimeoutMs <= 0) {
+			throw new TerminalError("idle_timeout_required", "an agent-opened terminal needs a positive idle_timeout");
+		}
+		if (input.idleTimeoutMs > idleMax) {
+			throw new TerminalError(
+				"idle_timeout_too_large",
+				`idle_timeout must be at most ${Math.floor(idleMax / 1000)} seconds`,
+			);
+		}
+		const hasSize = input.rows !== undefined || input.cols !== undefined;
+		const rows = hasSize ? (input.rows ?? DEFAULT_ROWS) : null;
+		const cols = hasSize ? (input.cols ?? DEFAULT_COLS) : null;
+		if (rows !== null && cols !== null) this.#validateSize(rows, cols);
+		// Agent calls must have public_url configured (no HTTP request origin fallback).
+		const baseUrl = this.#resolveGuestBaseUrl(undefined);
+		this.#checkGuestLimits(input.user.userId, input.sessionId);
+
+		const chain = await loadChain(this.#db, input.chain);
+		const evaluation = evaluate(chain, {
+			method: "guest.pty.create",
+			target: "",
+			privileged: false,
+		});
+		if (evaluation.result === "deny") {
+			throw new TerminalError("rule_denied", "the session's rules deny creating a guest terminal");
+		}
+
+		// Re-check feature toggle and quotas synchronously right before registering into `#terminals`
+		// so concurrent async `loadChain` calls cannot exceed global/user/session limits.
+		this.#requireGuestEnabled();
+		this.#checkGuestLimits(input.user.userId, input.sessionId);
+
+		if (evaluation.result === "require-approval") {
+			const guestId = asGuestId(newId());
+			const pendingTerminal = this.#registerTerminal(
+				this.#buildTerminal({
+					host: {
+						kind: "guest",
+						guestId,
+						phase: "invited",
+						inviteExpiresAt: Date.now(),
+						claimDeadline: null,
+						connected: false,
+						hostname: null,
+						clientAddress: null,
+						crhuVersion: null,
+						claimConflict: false,
+					},
+					userId: input.user.userId,
+					username: input.user.username,
+					privileged: false,
+					argv: [],
+					rows,
+					cols,
+					creatingSessionId: input.sessionId,
+					idleTimeoutMs: input.idleTimeoutMs,
+					callKey: input.callKey ?? null,
+					state: "pending",
+				}),
+			);
+			try {
+				const request: RuleApprovalRequest = {
+					method: "guest.pty.create",
+					privileged: false,
+					host: { kind: "guest", guestId, hostname: null },
+					sessionId: input.sessionId,
+					argv: [],
+					input: null,
+					keys: [],
+					screen: "",
+					chain: [...input.chain],
+					attempt: 0,
+				};
+				const outcome = await this.#ruleOutcome(pendingTerminal, request, input.authorize, input.signal);
+				if (outcome.decision !== "approved") {
+					const reason = outcome.reason?.trim() || undefined;
+					throw (
+						pendingTerminal.openError ??
+						new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
+							...(outcome.by ? { by: outcome.by } : {}),
+							...(reason ? { reason } : {}),
+						})
+					);
+				}
+				this.#requireGuestEnabled();
+				return this.#issueInviteForTerminal(pendingTerminal, baseUrl, false);
+			} catch (err) {
+				this.#discardOpening(pendingTerminal);
+				throw err;
+			}
+		}
+
+		return this.#createGuestTerminal({
+			user: input.user,
+			rows,
+			cols,
+			creatingSessionId: input.sessionId,
+			idleTimeoutMs: input.idleTimeoutMs,
+			callKey: input.callKey ?? null,
+			baseUrl,
+		});
+	}
+
+	/** Reissues a guest terminal's one-time invite URL (only in `awaiting_guest/invited` phase). */
+	reissueGuestInvite(
+		terminal: Terminal,
+		user: SessionUser,
+		fallbackOrigin?: string,
+	): { terminal: Terminal; inviteUrl: string; inviteExpiresAt: string } {
+		this.#requireGuestEnabled();
+		if (!this.canSee(user, terminal)) {
+			throw new TerminalError("not_found", "no such terminal");
+		}
+		if (terminal.host.kind !== "guest") {
+			throw new TerminalError("not_guest", "this terminal is not a guest terminal");
+		}
+		if (terminal.state !== "awaiting_guest" || terminal.host.phase !== "invited") {
+			throw new TerminalError("not_invited", "the guest invite can only be reissued while unclaimed");
+		}
+		const baseUrl = this.#resolveGuestBaseUrl(fallbackOrigin);
+		return this.#issueInviteForTerminal(terminal, baseUrl, true);
+	}
+
+	#requireGuestEnabled(): void {
+		this.#requireEnabled();
+		if (!this.guestEnabled) {
+			throw new TerminalError("guest_disabled", "guest terminals are turned off");
+		}
+		if (!this.#guestHub || !this.#serverPublicKey) {
+			throw new TerminalError("guest_disabled", "guest terminal service is not configured");
+		}
+	}
+
+	#validateSize(rows: number, cols: number): void {
+		if (rows < 1 || cols < 1 || rows > 1000 || cols > 1000) {
+			throw new TerminalError("invalid_size", "rows and cols must be between 1 and 1000");
+		}
+	}
+
+	#resolveGuestBaseUrl(fallbackOrigin?: string): string {
+		const publicUrl = this.#settings.current().publicUrl;
+		if (publicUrl) return publicUrl;
+		if (fallbackOrigin) return fallbackOrigin;
+		throw new TerminalError(
+			"public_url_required",
+			"public_url must be configured in System settings before creating a guest terminal from an agent session",
+		);
+	}
+
+	#checkGuestLimits(userId: string, sessionId: string | null): void {
+		const settings = this.#settings.current().pty;
+		let totalGuests = 0;
+		let userGuests = 0;
+		for (const terminal of this.#terminals.values()) {
+			if (terminal.host.kind !== "guest") continue;
+			totalGuests++;
+			if (terminal.userId === userId) userGuests++;
+		}
+		if (totalGuests >= settings.maxGuests) {
+			throw new TerminalError("limit_guests", `at most ${settings.maxGuests} guest terminals can be held`);
+		}
+		if (userGuests >= settings.maxGuestsPerUser) {
+			throw new TerminalError(
+				"limit_guests_user",
+				`at most ${settings.maxGuestsPerUser} guest terminals can be held per user`,
+			);
+		}
+		if (this.#terminals.size >= settings.maxTotal) {
+			throw new TerminalError("limit_total", `at most ${settings.maxTotal} terminals can be held`);
+		}
+		if (sessionId !== null && this.#sessionCount(sessionId) >= settings.maxPerSession) {
+			throw new TerminalError(
+				"limit_session",
+				`a session may create or be associated with at most ${settings.maxPerSession} terminals`,
+			);
+		}
+	}
+
+	#buildTerminal(input: {
+		host: TerminalHost;
+		userId: string;
+		username: string;
+		privileged: boolean;
+		argv: readonly string[];
+		rows: number | null;
+		cols: number | null;
+		creatingSessionId: string | null;
+		idleTimeoutMs: number | null;
+		callKey: string | null;
+		state: TerminalState;
+	}): Terminal {
+		const now = Date.now();
+		const terminal: Terminal = {
+			id: newId(),
+			host: input.host,
+			userId: input.userId,
+			username: input.username,
+			privileged: input.privileged,
+			argv: [...input.argv],
+			rows: input.rows,
+			cols: input.cols,
+			title: "",
+			createdBySessionId: input.creatingSessionId,
+			sessionIds: [],
+			idleTimeoutMs: input.idleTimeoutMs,
+			openedAt: now,
+			state: input.state,
+			exitCode: null,
+			exitReason: null,
+			endedAt: null,
+			lastActivityAt: now,
+			idleSince: null,
+			scrollbackBytes: this.#settings.current().pty.scrollbackBytes,
+			screen: input.rows !== null && input.cols !== null ? new TerminalScreen(input.rows, input.cols) : null,
+			connection: null,
+			viewers: new Map(),
+			bytesIn: 0,
+			bytesOut: 0,
+			outputReceived: 0,
+			inputSent: 0,
+			inputStart: 0,
+			inputBuffer: new Uint8Array(0),
+			// Populated by #beginAuthorization once any pty.create rule approval has passed, so a pending
+			// rule approval (or its async setup) can never expose or trigger signature planning early.
+			authorization: null,
+			approval: null,
+			approvalDecision: null,
+			watches: new Map(),
+			cursors: new Map(),
+			openWaiter: null,
+			callKey: input.callKey,
+			openError: null,
+			closing: false,
+		};
+		// The creating session reads the terminal from its first byte: everything the open printed is its output.
+		if (input.creatingSessionId !== null) {
+			terminal.cursors.set(input.creatingSessionId, { read: START_CURSOR, scan: START_CURSOR });
+		}
+		return terminal;
+	}
+
+	#registerTerminal(terminal: Terminal): Terminal {
+		this.#terminals.set(terminal.id, terminal);
+		if (terminal.screen) this.#wireEmulatorAnswers(terminal);
+		if (terminal.host.kind === "node" && terminal.host.nodeName !== null) {
+			this.#nodeNames.set(terminal.host.nodeId, terminal.host.nodeName);
+		}
+		this.#usernames.set(terminal.userId, terminal.username);
+		return terminal;
+	}
+
+	#createGuestTerminal(input: {
+		user: SessionUser;
+		rows: number | null;
+		cols: number | null;
+		creatingSessionId: string | null;
+		idleTimeoutMs: number | null;
+		callKey: string | null;
+		baseUrl: string;
+	}): { terminal: Terminal; inviteUrl: string; inviteExpiresAt: string } {
+		const guestId = asGuestId(newId());
+		const terminal = this.#registerTerminal(
+			this.#buildTerminal({
+				host: {
+					kind: "guest",
+					guestId,
+					phase: "invited",
+					inviteExpiresAt: Date.now(),
+					claimDeadline: null,
+					connected: false,
+					hostname: null,
+					clientAddress: null,
+					crhuVersion: null,
+					claimConflict: false,
+				},
+				userId: input.user.userId,
+				username: input.user.username,
+				privileged: false,
+				argv: [],
+				rows: input.rows,
+				cols: input.cols,
+				creatingSessionId: input.creatingSessionId,
+				idleTimeoutMs: input.idleTimeoutMs,
+				callKey: input.callKey,
+				state: "awaiting_guest",
+			}),
+		);
+		return this.#issueInviteForTerminal(terminal, input.baseUrl, false);
+	}
+
+	#issueInviteForTerminal(
+		terminal: Terminal,
+		baseUrl: string,
+		reissue: boolean,
+	): { terminal: Terminal; inviteUrl: string; inviteExpiresAt: string } {
+		if (!this.#guestHub || !this.#serverPublicKey || terminal.host.kind !== "guest") {
+			throw new TerminalError("guest_disabled", "guest terminal service is not configured");
+		}
+		const ttlMs = GUEST_INVITE_TIMEOUT_MS;
+		const { secret, expiresAt } = reissue
+			? this.#guestHub.reissueInvite(terminal.id, terminal.host.guestId, ttlMs)
+			: this.#guestHub.registerInvite(terminal.id, terminal.host.guestId, ttlMs);
+		terminal.state = "awaiting_guest";
+		terminal.host.phase = "invited";
+		terminal.host.inviteExpiresAt = expiresAt;
+		const inviteUrl = buildGuestInviteUrl(baseUrl, this.#serverPublicKey, secret);
+		const inviteExpiresAt = new Date(expiresAt).toISOString();
+		if (!reissue) {
+			this.#auditOpen(terminal, null);
+		}
+		this.#audit?.record({
+			actor: this.#actorOf(terminal),
+			action: "pty.guest_invited",
+			target: { type: "pty", id: terminal.id },
+			detail: {
+				guestId: terminal.host.guestId,
+				reissue,
+				expiresAt: inviteExpiresAt,
+			},
+		});
+		return { terminal, inviteUrl, inviteExpiresAt };
 	}
 
 	/** Validates an open: node access, transport, connectivity, size and limits. */
@@ -589,59 +1009,22 @@ export class TerminalService implements TerminalSink {
 	}
 
 	#createTerminal(prepared: PreparedOpen, context: { actor: AuditActor; username: string }): Terminal {
-		const now = Date.now();
-		const terminal: Terminal = {
-			id: newId(),
-			nodeId: prepared.node.id,
-			nodeName: prepared.node.name,
-			userId: prepared.user.userId,
-			username: context.username,
-			privileged: prepared.privileged,
-			argv: [...prepared.argv],
-			rows: prepared.rows,
-			cols: prepared.cols,
-			title: "",
-			createdBySessionId: prepared.creatingSessionId,
-			sessionIds: [],
-			idleTimeoutMs: prepared.idleTimeoutMs,
-			openedAt: now,
-			state: "opening",
-			exitCode: null,
-			exitReason: null,
-			endedAt: null,
-			lastActivityAt: now,
-			idleSince: null,
-			scrollbackBytes: this.#settings.current().pty.scrollbackBytes,
-			screen: new TerminalScreen(prepared.rows, prepared.cols),
-			connection: null,
-			viewers: new Map(),
-			bytesIn: 0,
-			bytesOut: 0,
-			outputReceived: 0,
-			inputSent: 0,
-			inputStart: 0,
-			inputBuffer: new Uint8Array(0),
-			// Populated by #beginAuthorization once any pty.create rule approval has passed, so a pending
-			// rule approval (or its async setup) can never expose or trigger signature planning early.
-			authorization: null,
-			approval: null,
-			approvalDecision: null,
-			watches: new Map(),
-			cursors: new Map(),
-			openWaiter: null,
-			callKey: prepared.callKey,
-			openError: null,
-			closing: false,
-		};
-		// The creating session reads the terminal from its first byte: everything the open printed is its output.
-		if (prepared.creatingSessionId !== null) {
-			terminal.cursors.set(prepared.creatingSessionId, { read: START_CURSOR, scan: START_CURSOR });
-		}
-		this.#terminals.set(terminal.id, terminal);
-		this.#wireEmulatorAnswers(terminal);
-		this.#nodeNames.set(prepared.node.id, prepared.node.name);
-		this.#usernames.set(prepared.user.userId, context.username);
-		return terminal;
+		const nodeId = asNodeId(prepared.node.id);
+		return this.#registerTerminal(
+			this.#buildTerminal({
+				host: { kind: "node", nodeId, nodeName: prepared.node.name },
+				userId: prepared.user.userId,
+				username: context.username,
+				privileged: prepared.privileged,
+				argv: prepared.argv,
+				rows: prepared.rows,
+				cols: prepared.cols,
+				creatingSessionId: prepared.creatingSessionId,
+				idleTimeoutMs: prepared.idleTimeoutMs,
+				callKey: prepared.callKey,
+				state: "pending",
+			}),
+		);
 	}
 
 	/**
@@ -675,7 +1058,9 @@ export class TerminalService implements TerminalSink {
 
 	#checkLimits(nodeId: string, sessionId: string | null): void {
 		const settings = this.#settings.current().pty;
-		const nodeCount = [...this.#terminals.values()].filter((terminal) => terminal.nodeId === nodeId).length;
+		const nodeCount = [...this.#terminals.values()].filter(
+			(terminal) => terminal.host.kind === "node" && terminal.host.nodeId === nodeId,
+		).length;
 		if (nodeCount >= settings.maxPerNode) {
 			throw new TerminalError("limit_node", `at most ${settings.maxPerNode} terminals can be held on one node`);
 		}
@@ -707,7 +1092,7 @@ export class TerminalService implements TerminalSink {
 	 */
 	#beginAuthorization(terminal: Terminal, prepared: PreparedOpen): boolean {
 		if (!prepared.privileged || prepared.node.privileged_mode !== "forward") return false;
-		if (terminal.closing || terminal.state !== "opening" || this.#terminals.get(terminal.id) !== terminal) {
+		if (terminal.closing || terminal.state !== "pending" || this.#terminals.get(terminal.id) !== terminal) {
 			return true;
 		}
 		terminal.authorization = {
@@ -728,13 +1113,13 @@ export class TerminalService implements TerminalSink {
 	}
 
 	async #planAndOpen(terminal: Terminal): Promise<void> {
-		if (terminal.closing || !awaitingSignature(terminal)) return;
+		if (terminal.closing || !awaitingSignature(terminal) || terminal.host.kind !== "node") return;
 		const auth = terminal.authorization;
 		if (auth === null) return;
 		const plan = await this.#cluster.planTerminalAuthorization({
 			ptyId: terminal.id,
 			userId: terminal.userId,
-			nodeId: terminal.nodeId,
+			nodeId: terminal.host.nodeId,
 			argv: terminal.argv,
 			attempt: auth.attempt,
 			since: terminal.openedAt,
@@ -749,7 +1134,7 @@ export class TerminalService implements TerminalSink {
 		}
 		if (plan.kind === "options") {
 			// The send path checks separately, just before dispatch. This branch only publishes a wait.
-			if (!(await this.checkNodeAccess(terminal)) || terminal.state !== "opening") return;
+			if (!(await this.checkNodeAccess(terminal)) || terminal.state !== "pending") return;
 			auth.options = plan.options;
 			auth.updatedAt = new Date().toISOString();
 			this.#notifyAuthorization(terminal);
@@ -764,12 +1149,14 @@ export class TerminalService implements TerminalSink {
 		await this.#sendOpenOrFail(terminal, plan);
 	}
 
-	/** Sends `pty.open`; a failure removes the opening terminal and throws. */
+	/** Sends `pty.open`; a failure removes the pending terminal and throws. */
 	async #sendOpenOrFail(terminal: Terminal, plan: ApprovedOpen | null): Promise<void> {
+		if (terminal.host.kind !== "node") throw new Error("expected node terminal");
+		const nodeId = terminal.host.nodeId;
 		if (!(await this.checkNodeAccess(terminal))) {
 			throw terminal.openError ?? new TerminalError("closed", "the terminal was closed");
 		}
-		const link = this.#cluster.terminalNodeLink(terminal.nodeId);
+		const link = this.#cluster.terminalNodeLink(nodeId);
 		if (!link) {
 			const error = new TerminalError("node_offline", "the node is offline");
 			this.#failOpen(terminal, error);
@@ -782,8 +1169,8 @@ export class TerminalService implements TerminalSink {
 				{
 					ptyId: terminal.id,
 					argv: [...terminal.argv],
-					rows: terminal.rows,
-					cols: terminal.cols,
+					rows: terminal.rows ?? DEFAULT_ROWS,
+					cols: terminal.cols ?? DEFAULT_COLS,
 					privileged: terminal.privileged,
 					scrollbackBytes: terminal.scrollbackBytes,
 					attempt,
@@ -799,7 +1186,7 @@ export class TerminalService implements TerminalSink {
 				return;
 			}
 			if (isTimeout(err)) {
-				await linkRequest(this.#cluster, terminal.nodeId, "pty.close", { ptyId: terminal.id, reason: "manual" });
+				await linkRequest(this.#cluster, nodeId, "pty.close", { ptyId: terminal.id, reason: "manual" });
 			}
 			const error = new TerminalError(mapOpenErrorCode(code), openErrorMessage(code, err));
 			this.#failOpen(terminal, error);
@@ -808,7 +1195,7 @@ export class TerminalService implements TerminalSink {
 		if (terminal.closing || this.#terminals.get(terminal.id) !== terminal) {
 			// Close promptly on revocation, then close again if the in-flight open succeeds: the first
 			// request can reach the node before it creates the PTY and succeed without closing anything.
-			await linkRequest(this.#cluster, terminal.nodeId, "pty.close", {
+			await linkRequest(this.#cluster, nodeId, "pty.close", {
 				ptyId: terminal.id,
 				reason: terminal.openError instanceof TerminalError ? terminal.openError.code : "manual",
 			});
@@ -843,8 +1230,8 @@ export class TerminalService implements TerminalSink {
 			(async () => {
 				// crhs's own signature is only ruled out under the node's current local window; read the
 				// report before the next plan decides whether the path is available again.
-				if (plan?.via !== "user") {
-					const node = await getNode(this.#db, terminal.nodeId);
+				if (plan?.via !== "user" && terminal.host.kind === "node") {
+					const node = await getNode(this.#db, terminal.host.nodeId);
 					if (node) auth.crhsRejected = { window: trustWindowOf(node) };
 				}
 				await this.#planAndOpen(terminal);
@@ -895,10 +1282,11 @@ export class TerminalService implements TerminalSink {
 			action: "pty.opened",
 			target: { type: "pty", id: terminal.id },
 			detail: {
-				node: terminal.nodeId,
+				hostKind: terminal.host.kind,
+				...(terminal.host.kind === "node" ? { node: terminal.host.nodeId } : { guestId: terminal.host.guestId }),
 				privileged: terminal.privileged,
 				argv: terminal.argv,
-				size: { rows: terminal.rows, cols: terminal.cols },
+				size: terminal.rows !== null && terminal.cols !== null ? { rows: terminal.rows, cols: terminal.cols } : null,
 				creating_session: terminal.createdBySessionId,
 				authorization: plan?.via ?? "none",
 				attempt: terminal.authorization?.attempt ?? 0,
@@ -924,13 +1312,26 @@ export class TerminalService implements TerminalSink {
 		if (terminal.rows === rows && terminal.cols === cols) return;
 		terminal.rows = rows;
 		terminal.cols = cols;
-		terminal.screen?.resize(rows, cols);
+		if (terminal.screen) {
+			terminal.screen.resize(rows, cols);
+		} else {
+			terminal.screen = new TerminalScreen(rows, cols);
+			this.#wireEmulatorAnswers(terminal);
+		}
 		terminal.lastActivityAt = Date.now();
 		if (terminal.state === "running") {
-			const link = this.#cluster.terminalNodeLink(terminal.nodeId);
-			if (link) {
+			if (terminal.host.kind === "node") {
+				const link = this.#cluster.terminalNodeLink(terminal.host.nodeId);
+				if (link) {
+					try {
+						await link.peer.request("pty.resize", { ptyId: terminal.id, rows, cols }, { timeoutMs: 10_000 });
+					} catch (err) {
+						if (!isConnectionError(err)) throw err;
+					}
+				}
+			} else if (this.#guestHub) {
 				try {
-					await link.peer.request("pty.resize", { ptyId: terminal.id, rows, cols }, { timeoutMs: 10_000 });
+					await this.#guestHub.resize(terminal.host.guestId, terminal.id, rows, cols);
 				} catch (err) {
 					if (!isConnectionError(err)) throw err;
 				}
@@ -1277,7 +1678,11 @@ export class TerminalService implements TerminalSink {
 	 * Removes a terminal and tells the node to drop it. `pty.close` is best effort: a node that is
 	 * already gone has nothing left to close, and crha drops terminals it does not know as a success.
 	 */
-	#closeTerminal(terminal: Terminal, reason: TerminalCloseReason, options: { send: boolean; audit: boolean }): void {
+	#closeTerminal(
+		terminal: Terminal,
+		reason: TerminalCloseReason,
+		options: { send: boolean; audit: boolean; declineReason?: string },
+	): void {
 		if (terminal.closing) return;
 		terminal.closing = true;
 		if (this.#terminals.get(terminal.id) === terminal) this.#terminals.delete(terminal.id);
@@ -1300,11 +1705,18 @@ export class TerminalService implements TerminalSink {
 		terminal.connection = null;
 		terminal.screen?.dispose();
 		terminal.screen = null;
-		if (options.send) {
-			void linkRequest(this.#cluster, terminal.nodeId, "pty.close", {
-				ptyId: terminal.id,
-				reason,
-			});
+		if (terminal.host.kind === "node") {
+			if (options.send) {
+				void linkRequest(this.#cluster, terminal.host.nodeId, "pty.close", {
+					ptyId: terminal.id,
+					reason,
+				});
+			}
+		} else {
+			if (options.send) {
+				this.#guestHub?.close(terminal.host.guestId, terminal.id, reason);
+			}
+			this.#guestHub?.cleanup(terminal.id, terminal.host.guestId);
 		}
 		if (options.audit) {
 			this.#audit?.record({
@@ -1312,7 +1724,9 @@ export class TerminalService implements TerminalSink {
 				action: "pty.closed",
 				target: { type: "pty", id: terminal.id },
 				detail: {
+					hostKind: terminal.host.kind,
 					reason,
+					...(options.declineReason ? { declineReason: options.declineReason } : {}),
 					exit_code: terminal.exitCode,
 					duration_ms: Date.now() - terminal.openedAt,
 					bytes_in: terminal.bytesIn,
@@ -1325,7 +1739,15 @@ export class TerminalService implements TerminalSink {
 	/** Closes every terminal with a reason (subsystem off, node removed). */
 	closeAll(reason: TerminalCloseReason, nodeId?: string): void {
 		for (const terminal of [...this.#terminals.values()]) {
-			if (nodeId !== undefined && terminal.nodeId !== nodeId) continue;
+			if (nodeId !== undefined && (terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId)) continue;
+			this.#closeTerminal(terminal, reason, { send: true, audit: true });
+		}
+	}
+
+	/** Closes every guest terminal with a reason (e.g. `pty.guest_enabled` turned off). */
+	closeAllGuests(reason: TerminalCloseReason): void {
+		for (const terminal of [...this.#terminals.values()]) {
+			if (terminal.host.kind !== "guest") continue;
 			this.#closeTerminal(terminal, reason, { send: true, audit: true });
 		}
 	}
@@ -1432,7 +1854,7 @@ export class TerminalService implements TerminalSink {
 				approval.chain,
 				approvalOperation(approval),
 				approval.privileged,
-				[terminal.nodeId],
+				terminal.host.kind === "node" ? [terminal.host.nodeId] : null,
 				parsed,
 			);
 			if (!lifts) {
@@ -1625,7 +2047,7 @@ export class TerminalService implements TerminalSink {
 
 	onTrustSummary(nodeId: string): void {
 		for (const terminal of [...this.#terminals.values()]) {
-			if (terminal.nodeId !== nodeId || !awaitingSignature(terminal)) continue;
+			if (terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || !awaitingSignature(terminal)) continue;
 			this.#background("planning a terminal authorization failed", this.#planAndOpen(terminal));
 		}
 	}
@@ -1641,7 +2063,7 @@ export class TerminalService implements TerminalSink {
 	onLinkLost(nodeId: string): void {
 		// The terminals stay; only their data connections died with the control connection.
 		for (const terminal of this.#terminals.values()) {
-			if (terminal.nodeId !== nodeId) continue;
+			if (terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId) continue;
 			terminal.connection?.close();
 			terminal.connection = null;
 		}
@@ -1682,7 +2104,7 @@ export class TerminalService implements TerminalSink {
 		for (const status of statuses) {
 			seen.add(status.ptyId);
 			const existing = this.#terminals.get(status.ptyId);
-			if (existing && existing.nodeId === nodeId && !existing.closing) {
+			if (existing && existing.host.kind === "node" && existing.host.nodeId === nodeId && !existing.closing) {
 				if (status.exited && existing.state !== "exited") this.#markExited(existing, status.exitCode, "exited");
 				continue;
 			}
@@ -1691,7 +2113,8 @@ export class TerminalService implements TerminalSink {
 			this.#rejectListed(nodeId, status.ptyId, "crhs_restarted");
 		}
 		for (const terminal of [...this.#terminals.values()]) {
-			if (terminal.nodeId !== nodeId || seen.has(terminal.id) || terminal.closing) continue;
+			if (terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || seen.has(terminal.id) || terminal.closing)
+				continue;
 			this.#closeTerminal(terminal, "crha_restarted", { send: false, audit: true });
 		}
 	}
@@ -1714,13 +2137,15 @@ export class TerminalService implements TerminalSink {
 	 */
 	ptyConnectionOffset(nodeId: string, ptyId: string): number | undefined {
 		const terminal = this.#terminals.get(ptyId);
-		if (!terminal || terminal.nodeId !== nodeId || terminal.closing) return undefined;
+		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
+			return undefined;
+		}
 		return terminal.outputReceived;
 	}
 
 	onPtyExited(nodeId: string, exit: { ptyId: string; exitCode: number; reason: string }): void {
 		const terminal = this.#terminals.get(exit.ptyId);
-		if (!terminal || terminal.nodeId !== nodeId) return;
+		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId) return;
 		this.#markExited(terminal, exit.exitCode, exit.reason === "helper_lost" ? "helper_lost" : "exited");
 	}
 
@@ -1779,12 +2204,164 @@ export class TerminalService implements TerminalSink {
 			return;
 		}
 		const terminal = this.#terminals.get(init.ptyId);
-		if (!terminal || terminal.nodeId !== nodeId || terminal.closing) {
+		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
 			try {
 				ws.close(1008, "unknown terminal");
 			} catch {}
 			return;
 		}
+		this.#acceptDataConnection(terminal, asNodeId(nodeId), ws, ciphers, init);
+	}
+
+	#getGuestTerminal(
+		guestId: GuestId,
+		terminalId: string,
+	): (Terminal & { host: Extract<TerminalHost, { kind: "guest" }> }) | undefined {
+		const terminal = this.#terminals.get(terminalId);
+		if (!terminal || terminal.host.kind !== "guest" || terminal.host.guestId !== guestId || terminal.closing) {
+			return undefined;
+		}
+		return terminal as Terminal & { host: Extract<TerminalHost, { kind: "guest" }> };
+	}
+
+	/** Accepts a guest terminal's data connection (`/guest/pty`). */
+	onGuestDataConnection(
+		guestId: GuestId,
+		ws: WebSocket,
+		ciphers: TransportCiphers,
+		init: { ptyId: string; inputReceived: number },
+	): void {
+		const terminal = this.#getGuestTerminal(guestId, init.ptyId);
+		if (!terminal || (terminal.state !== "running" && terminal.state !== "exited")) {
+			try {
+				ws.close(1008, "unknown terminal");
+			} catch {}
+			return;
+		}
+		this.#acceptDataConnection(terminal, guestId, ws, ciphers, init);
+	}
+
+	// ---- GuestTerminalSink ----
+
+	onGuestClaimed(
+		guestId: GuestId,
+		terminalId: string,
+		meta: { claimDeadline: number; hostname: string | null; clientAddress: string | null; crhuVersion: string | null },
+	): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		terminal.host.phase = "claimed";
+		terminal.host.claimDeadline = meta.claimDeadline;
+		terminal.host.connected = true;
+		terminal.host.hostname = meta.hostname;
+		terminal.host.clientAddress = meta.clientAddress;
+		terminal.host.crhuVersion = meta.crhuVersion;
+		terminal.lastActivityAt = Date.now();
+		this.#broadcastState(terminal);
+	}
+
+	onGuestClaimConflict(guestId: GuestId, terminalId: string, clientAddress: string | null): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		terminal.host.claimConflict = true;
+		this.#audit?.record({
+			actor: { type: "system", id: "guest" },
+			action: "pty.guest_claim_conflict",
+			target: { type: "pty", id: terminal.id },
+			detail: {
+				guestId,
+				clientAddress,
+			},
+		});
+		this.#broadcastState(terminal);
+	}
+
+	onGuestConnected(guestId: GuestId, terminalId: string, connected: boolean): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		terminal.host.connected = connected;
+		if (!connected) {
+			terminal.connection?.close();
+			terminal.connection = null;
+		}
+		this.#broadcastState(terminal);
+	}
+
+	onGuestAccepted(guestId: GuestId, terminalId: string, size: { rows: number; cols: number }): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		if (terminal.state === "running" || terminal.state === "exited") return;
+		if (terminal.state !== "awaiting_guest") return;
+		if (terminal.rows === null || terminal.cols === null) {
+			if (size.rows >= 1 && size.cols >= 1 && size.rows <= 1000 && size.cols <= 1000) {
+				terminal.rows = size.rows;
+				terminal.cols = size.cols;
+			} else {
+				terminal.rows = DEFAULT_ROWS;
+				terminal.cols = DEFAULT_COLS;
+			}
+		}
+		if (terminal.screen === null) {
+			terminal.screen = new TerminalScreen(terminal.rows, terminal.cols);
+			this.#wireEmulatorAnswers(terminal);
+		}
+		terminal.state = "running";
+		terminal.host.phase = "joined";
+		terminal.idleSince = null;
+		terminal.lastActivityAt = Date.now();
+		this.#audit?.record({
+			actor: { type: "system", id: "guest" },
+			action: "pty.guest_joined",
+			target: { type: "pty", id: terminal.id },
+			detail: {
+				guestId,
+				clientAddress: terminal.host.clientAddress,
+				hostname: terminal.host.hostname,
+				hostname_untrusted: true,
+				crhuVersion: terminal.host.crhuVersion,
+			},
+		});
+		this.#broadcastState(terminal);
+	}
+
+	onGuestDeclined(guestId: GuestId, terminalId: string, reason: string): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		this.#closeTerminal(terminal, "guest_declined", { send: false, audit: true, declineReason: reason });
+	}
+
+	onGuestExited(guestId: GuestId, terminalId: string, exitCode: number, reason: string): boolean {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return true;
+		// Protocol rule: guest.accept must precede pty.exited.
+		if (terminal.state === "awaiting_guest" || terminal.state === "pending") {
+			return false;
+		}
+		this.#markExited(terminal, exitCode, reason === "helper_lost" ? "helper_lost" : "exited");
+		return true;
+	}
+
+	onGuestTimeout(guestId: GuestId, terminalId: string, reason: "guest_expired" | "guest_aborted" | "guest_lost"): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal) return;
+		this.#closeTerminal(terminal, reason, { send: true, audit: true });
+	}
+
+	guestConnectionOffset(guestId: GuestId, ptyId: string): number | undefined {
+		const terminal = this.#getGuestTerminal(guestId, ptyId);
+		if (!terminal || (terminal.state !== "running" && terminal.state !== "exited")) {
+			return undefined;
+		}
+		return terminal.outputReceived;
+	}
+
+	#acceptDataConnection(
+		terminal: Terminal,
+		hostId: NodeId | GuestId,
+		ws: WebSocket,
+		ciphers: TransportCiphers,
+		init: { ptyId: string; inputReceived: number },
+	): void {
 		const screen = terminal.screen;
 		if (!screen) {
 			try {
@@ -1793,8 +2370,8 @@ export class TerminalService implements TerminalSink {
 			return;
 		}
 		if (init.inputReceived < terminal.inputStart || init.inputReceived > terminal.inputSent) {
-			// crha reports input this side can no longer resend: its stream cannot continue. Answer
-			// with the abort, then close the terminal locally and on the node.
+			// Host reports input this side can no longer resend: its stream cannot continue. Answer
+			// with the abort, then close the terminal locally and on the host.
 			this.#abortStream(terminal, ws, ciphers);
 			return;
 		}
@@ -1803,7 +2380,7 @@ export class TerminalService implements TerminalSink {
 		terminal.connection?.close();
 		let wire: PtyWire | null = null;
 		const connection: TerminalDataConnection = {
-			nodeId,
+			hostId,
 			ptyId: terminal.id,
 			close: () => {
 				wire?.close("closed");

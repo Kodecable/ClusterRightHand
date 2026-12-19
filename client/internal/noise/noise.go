@@ -63,6 +63,12 @@ func PTYPrologue(challenge []byte) []byte {
 	return append([]byte(protocol.PTYNoiseProloguePrefix), challenge...)
 }
 
+// NewInitiatorWithPrologue runs the client side of an IK handshake using prologuePrefix || challenge.
+func NewInitiatorWithPrologue(static Keypair, serverPublic []byte, prologuePrefix string, challenge []byte) (*Initiator, error) {
+	prologue := append([]byte(prologuePrefix), challenge...)
+	return newInitiatorPrologue(static, serverPublic, prologue, nil)
+}
+
 // NewDataInitiator runs the client side of a data connection's IK handshake.
 func NewDataInitiator(static Keypair, serverPublic, challenge []byte) (*Initiator, error) {
 	return newInitiatorPrologue(static, serverPublic, DataPrologue(challenge), nil)

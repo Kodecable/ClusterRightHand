@@ -33,10 +33,10 @@ export const PROTOCOL_MAJOR = 1;
  * kinds through `hello.taskKinds`, and new methods, match types, roles and capabilities are open names.
  * Major 1 is the protocol of v0.4.0-rc.1, the first release under the compatibility rules
  * (doc/design/compatibility.md "Protocol"). Minor 1 adds the terminal names as optional names
- * (doc/design/protocol.md "Version negotiation"), and minor 2 adds `metrics.collect`
- * (doc/design/metrics.md "crha nodes").
+ * (doc/design/protocol.md "Version negotiation"), minor 2 adds `metrics.collect`
+ * (doc/design/metrics.md "crha nodes"), and minor 3 adds the guest terminal profile.
  */
-export const PROTOCOL_MINOR = 2;
+export const PROTOCOL_MINOR = 3;
 
 /**
  * The Noise prologue's version prefix, `"crh/"` followed by the major version
@@ -85,6 +85,19 @@ export const DATA_NOISE_PROLOGUE_PREFIX = "crh-data/1";
  * never be taken for a transfer's, or the reverse (doc/design/pty.md "crha").
  */
 export const PTY_NOISE_PROLOGUE_PREFIX = "crh-pty/1";
+
+/** Guest control connection Noise prologue prefix (`crh-guest/<major>`). */
+export const GUEST_NOISE_PROLOGUE_PREFIX = `crh-guest/${PROTOCOL_MAJOR}`;
+
+/** Guest terminal data connection Noise prologue prefix (`crh-guest-pty/<major>`). */
+export const GUEST_PTY_NOISE_PROLOGUE_PREFIX = `crh-guest-pty/${PROTOCOL_MAJOR}`;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Whether `s` is a canonical lowercase UUID. */
+export function isUuid(s: string): boolean {
+	return UUID_RE.test(s);
+}
 
 /** One data frame is at most this many bytes, so it fits a Noise message (doc/design/protocol.md "Data connections"). */
 export const DATA_CHUNK_BYTES = 32 * 1024;
@@ -634,6 +647,143 @@ export type PtyStatus = Infer<typeof ptyStatusCodec>;
  */
 export const ptyListCodec = tuple([["terminals", list(ptyStatusCodec)]]);
 export type PtyList = Infer<typeof ptyListCodec>;
+
+// ---------------------------------------------------------------------------
+// Guest PTY profile (doc/proposals/guest-pty.md)
+// ---------------------------------------------------------------------------
+
+export const MAX_GUEST_COMMANDS = 64;
+export const MAX_GUEST_TARGETS = 8;
+export const MAX_CRHU_VERSION_BYTES = 64;
+export const GUEST_SECRET_BYTES = 32;
+export const MAX_GUEST_HOSTNAME_BYTES = 255;
+
+export const GUEST_DECLINE_REASONS = ["user_declined", "spawn_failed", "no_tty"] as const;
+
+const uuidText: Codec<string> = {
+	name: "uuid",
+	encode(value) {
+		const encoded = text.encode(value);
+		if (!isUuid(value)) throw new SchemaError(`uuid: invalid UUID ${JSON.stringify(value)}`);
+		return encoded;
+	},
+	decode(value) {
+		const decoded = text.decode(value);
+		if (!isUuid(decoded)) throw new SchemaError(`uuid: invalid UUID ${JSON.stringify(decoded)}`);
+		return decoded;
+	},
+};
+
+function boundedText(maxBytes: number, label: string): Codec<string> {
+	return {
+		name: label,
+		encode(value) {
+			const encoded = text.encode(value);
+			if (UTF8_ENCODER.encode(value).length > maxBytes) {
+				throw new SchemaError(`${label}: exceeds ${maxBytes} bytes`);
+			}
+			return encoded;
+		},
+		decode(value) {
+			const decoded = text.decode(value);
+			if (UTF8_ENCODER.encode(decoded).length > maxBytes) {
+				throw new SchemaError(`${label}: exceeds ${maxBytes} bytes`);
+			}
+			return decoded;
+		},
+	};
+}
+
+function boundedList<T>(inner: Codec<T>, max: number, label: string): Codec<T[]> {
+	const items = list(inner);
+	return {
+		name: label,
+		encode(value) {
+			if (Array.isArray(value) && value.length > max) {
+				throw new SchemaError(`${label}: ${value.length} items, at most ${max} allowed`);
+			}
+			return items.encode(value);
+		},
+		decode(value) {
+			const decoded = items.decode(value);
+			if (decoded.length > max) {
+				throw new SchemaError(`${label}: ${decoded.length} items, at most ${max} allowed`);
+			}
+			return decoded;
+		},
+	};
+}
+
+const guestSecretCodec: Codec<Uint8Array | null> = {
+	name: "guest_secret",
+	encode(value) {
+		if (value === null) return null;
+		const encoded = bytes.encode(value);
+		if (value.length !== GUEST_SECRET_BYTES) {
+			throw new SchemaError(`guest_secret: expected ${GUEST_SECRET_BYTES} bytes, got ${value.length}`);
+		}
+		return encoded;
+	},
+	decode(value) {
+		const decoded = nullable(bytes).decode(value);
+		if (decoded !== null && decoded.length !== GUEST_SECRET_BYTES) {
+			throw new SchemaError(`guest_secret: expected ${GUEST_SECRET_BYTES} bytes, got ${decoded.length}`);
+		}
+		return decoded;
+	},
+};
+
+/** Body of `guest.accept` command (client -> crhs): local PTY process spawned with actual dimensions. */
+export const guestAcceptCodec = tuple([
+	["targetId", uuidText],
+	["rows", uint],
+	["cols", uint],
+]);
+export type GuestAccept = Infer<typeof guestAcceptCodec>;
+
+/** Body of `guest.decline` event (client -> crhs): user declined or spawn failed. */
+export const guestDeclineCodec = tuple([["reason", openName("guest.decline.reason")]]);
+export type GuestDecline = Infer<typeof guestDeclineCodec>;
+
+/** GuestTarget discriminated union; currently only `"pty"`. Null rows/cols let crhu pick its local TTY size. */
+export const guestTargetPtyCodec = tuple([
+	["ptyId", uuidText],
+	["rows", nullable(uint)],
+	["cols", nullable(uint)],
+	["scrollbackBytes", uint],
+]);
+export type GuestTargetPty = Infer<typeof guestTargetPtyCodec>;
+
+export const guestTargetCodec = union({
+	pty: guestTargetPtyCodec,
+});
+export type GuestTarget = Infer<typeof guestTargetCodec>;
+
+/** Payload of Noise IK message 1 on `/guest` (crhu -> crhs). */
+export const guestHandshakeInitCodec = tuple([
+	["protocolMajor", uint],
+	["protocolMinor", uint],
+	["commands", boundedList(openName("command"), MAX_GUEST_COMMANDS, "guest.commands")],
+	["targets", boundedList(openName("target"), MAX_GUEST_TARGETS, "guest.targets")],
+	["crhuVersion", boundedText(MAX_CRHU_VERSION_BYTES, "guest.crhu_version")],
+	["clientTimeMs", int],
+	["secret", guestSecretCodec],
+	["hostname", boundedText(MAX_GUEST_HOSTNAME_BYTES, "guest.hostname")],
+]);
+export type GuestHandshakeInit = Infer<typeof guestHandshakeInitCodec>;
+
+/** Payload of Noise IK message 2 on `/guest` (crhs -> crhu). */
+export const guestHandshakeResponseCodec = tuple([
+	["protocolMajor", uint],
+	["protocolMinor", uint],
+	["commands", list(openName("command"))],
+	["connectionId", text],
+	["serverTimeMs", int],
+	["guestId", text],
+	["disconnectGraceMs", uint],
+	["target", guestTargetCodec],
+]);
+export type GuestHandshakeResponse = Infer<typeof guestHandshakeResponseCodec>;
 
 // ---------------------------------------------------------------------------
 // Host metrics (doc/design/metrics.md "crha nodes")

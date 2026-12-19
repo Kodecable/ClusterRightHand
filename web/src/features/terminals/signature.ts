@@ -8,13 +8,14 @@ import { terminalCommand } from "@/lib/terminal-format";
  */
 export function terminalSignatureRequest(view: PtyView, loginShell: string): ApprovalRequest | undefined {
 	if (view.authorizationPhase !== "preparing" && view.authorizationPhase !== "waiting") return undefined;
+	const nodeName = view.host.kind === "node" ? view.host.nodeName : null;
 	return {
 		kind: "task",
 		id: view.id,
 		phase: "awaiting_signature",
 		source: { type: "user", userId: view.userId, username: view.username ?? "" },
 		action: { type: "exec", command: terminalCommand(view.argv, loginShell) },
-		...(view.nodeName === null ? {} : { nodes: [view.nodeName] }),
+		...(nodeName === null ? {} : { nodes: [nodeName] }),
 		privileged: view.privileged,
 		alwaysAllow: [],
 	};

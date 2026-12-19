@@ -17,6 +17,8 @@ import { SettingsSection } from "./section-form";
 /** crha's scrollback bounds (doc/design/pty.md "Settings and limits"). */
 const MIN_SCROLLBACK_BYTES = 64 * 1024;
 const MAX_SCROLLBACK_BYTES = 16 * 1024 * 1024;
+/** Upper bound for PTY timeouts so Node.js 32-bit setTimeout delays never overflow. */
+const MAX_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 
 /**
  * The terminal subsystem's settings (doc/design/pty.md "Settings and limits"): the switch, the limits on
@@ -31,10 +33,10 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 	const schema = useMemo(() => {
 		const countMessage = t`Enter a whole number, 0 or more.`;
 		const count = z.number(countMessage).int(countMessage).min(0, countMessage);
-		const durationMessage = t`Enter a duration such as 1h or 10m.`;
+		const durationMessage = t`Enter a duration up to 24d, such as 1h or 10m.`;
 		const duration = z.string().refine((value) => {
 			const ms = durationMs(value);
-			return ms !== null && ms > 0;
+			return ms !== null && ms > 0 && ms <= MAX_TIMEOUT_MS;
 		}, durationMessage);
 		const bytesMessage = t`Enter a size from 64K to 16M, such as 1M.`;
 		const bytes = z
@@ -50,6 +52,9 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 			agentIdleTimeoutMax: duration,
 			watchTimeoutMax: duration,
 			scrollbackBytes: bytes,
+			guestEnabled: z.boolean(),
+			maxGuests: count,
+			maxGuestsPerUser: count,
 		});
 	}, [t]);
 	type Values = z.infer<typeof schema>;
@@ -64,6 +69,9 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 			agentIdleTimeoutMax: settings.pty.agentIdleTimeoutMax,
 			watchTimeoutMax: settings.pty.watchTimeoutMax,
 			scrollbackBytes: settings.pty.scrollbackBytes,
+			guestEnabled: settings.pty.guestEnabled,
+			maxGuests: settings.pty.maxGuests,
+			maxGuestsPerUser: settings.pty.maxGuestsPerUser,
 		},
 	});
 
@@ -79,6 +87,9 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 					agentIdleTimeoutMax: values.agentIdleTimeoutMax.trim(),
 					watchTimeoutMax: values.watchTimeoutMax.trim(),
 					scrollbackBytes: values.scrollbackBytes,
+					guestEnabled: values.guestEnabled,
+					maxGuests: values.maxGuests,
+					maxGuestsPerUser: values.maxGuestsPerUser,
 				},
 			});
 			form.reset(next.pty);
@@ -95,6 +106,9 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 					"pty.agentIdleTimeoutMax": "agentIdleTimeoutMax",
 					"pty.watchTimeoutMax": "watchTimeoutMax",
 					"pty.scrollbackBytes": "scrollbackBytes",
+					"pty.guestEnabled": "guestEnabled",
+					"pty.maxGuests": "maxGuests",
+					"pty.maxGuestsPerUser": "maxGuestsPerUser",
 				}),
 			);
 		}
@@ -213,6 +227,47 @@ export function TerminalsSection({ settings, defaults }: { settings: SystemSetti
 					)}
 				/>
 			</FieldShell>
+			<CheckboxField
+				control={form.control}
+				name="guestEnabled"
+				label={<Trans>Enable guest terminals</Trans>}
+				description={
+					<Trans>
+						Allow attaching local terminals via crhu one-time invites. Default:{" "}
+						{defaults.pty.guestEnabled ? t`on` : t`off`}.
+					</Trans>
+				}
+			/>
+			<div className="grid gap-3 sm:grid-cols-2">
+				<FieldShell
+					id="pty-max-guests"
+					label={t`Guest terminals in total`}
+					description={<Trans>Default: {defaults.pty.maxGuests}.</Trans>}
+					error={form.formState.errors.maxGuests?.message}
+				>
+					<Input
+						id="pty-max-guests"
+						type="number"
+						min={0}
+						aria-invalid={form.formState.errors.maxGuests !== undefined || undefined}
+						{...form.register("maxGuests", { valueAsNumber: true })}
+					/>
+				</FieldShell>
+				<FieldShell
+					id="pty-max-guests-per-user"
+					label={t`Guest terminals per user`}
+					description={<Trans>Default: {defaults.pty.maxGuestsPerUser}.</Trans>}
+					error={form.formState.errors.maxGuestsPerUser?.message}
+				>
+					<Input
+						id="pty-max-guests-per-user"
+						type="number"
+						min={0}
+						aria-invalid={form.formState.errors.maxGuestsPerUser !== undefined || undefined}
+						{...form.register("maxGuestsPerUser", { valueAsNumber: true })}
+					/>
+				</FieldShell>
+			</div>
 		</SettingsSection>
 	);
 }

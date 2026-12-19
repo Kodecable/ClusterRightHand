@@ -8,9 +8,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter, DialogScrollArea } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorMessage } from "@/lib/api/client";
 import { splitArgv } from "@/lib/argv";
 import { useCreateTerminal } from "./api";
+import { saveGuestInviteUrl } from "./guest-invite-storage";
 
 /** crha's largest accepted rows or columns (doc/design/pty.md "The terminal object"). */
 const MAX_DIMENSION = 1000;
@@ -41,6 +43,7 @@ export function NewTerminalPanel({
 }) {
 	const { t } = useLingui();
 	const create = useCreateTerminal();
+	const [target, setTarget] = useState<"node" | "guest">("node");
 	const [nodeId, setNodeId] = useState("");
 	const [command, setCommand] = useState("");
 	const [privileged, setPrivileged] = useState(false);
@@ -53,39 +56,52 @@ export function NewTerminalPanel({
 		setError(undefined);
 		setFieldErrors({});
 		const nextErrors: { command?: string; size?: string } = {};
-		if (nodeId === "") {
+		if (target === "node" && nodeId === "") {
 			setError(t`Choose a node.`);
 			return;
 		}
-		const argv = splitArgv(command);
-		if (argv.length > MAX_ARGV) {
-			nextErrors.command = t`A command has at most ${MAX_ARGV} arguments.`;
-		} else if (argv.some((argument) => argument === "")) {
-			nextErrors.command = t`Remove the empty argument.`;
+		const argv = target === "node" ? splitArgv(command) : [];
+		if (target === "node") {
+			if (argv.length > MAX_ARGV) {
+				nextErrors.command = t`A command has at most ${MAX_ARGV} arguments.`;
+			} else if (argv.some((argument) => argument === "")) {
+				nextErrors.command = t`Remove the empty argument.`;
+			}
 		}
-		const parsedRows = parseDimension(rows);
-		const parsedCols = parseDimension(cols);
-		if (Number.isNaN(parsedRows) || Number.isNaN(parsedCols)) {
-			nextErrors.size = t`Enter whole numbers from 1 to ${MAX_DIMENSION}.`;
-		} else if ((parsedRows === undefined) !== (parsedCols === undefined)) {
-			nextErrors.size = t`Give both rows and columns, or neither.`;
+		let size: PtySize | undefined;
+		if (target === "node") {
+			const parsedRows = parseDimension(rows);
+			const parsedCols = parseDimension(cols);
+			if (Number.isNaN(parsedRows) || Number.isNaN(parsedCols)) {
+				nextErrors.size = t`Enter whole numbers from 1 to ${MAX_DIMENSION}.`;
+			} else if ((parsedRows === undefined) !== (parsedCols === undefined)) {
+				nextErrors.size = t`Give both rows and columns, or neither.`;
+			}
+			if (parsedRows !== undefined && parsedCols !== undefined) {
+				size = { rows: parsedRows, cols: parsedCols };
+			}
 		}
 		if (Object.keys(nextErrors).length > 0) {
 			setFieldErrors(nextErrors);
 			return;
 		}
-		const size: PtySize | undefined =
-			parsedRows !== undefined && parsedCols !== undefined ? { rows: parsedRows, cols: parsedCols } : undefined;
-		const body: PtyCreateBody = {
-			node: nodeId,
-			...(argv.length > 0 ? { argv } : {}),
-			...(privileged ? { privileged: true } : {}),
-			...(size === undefined ? {} : { size }),
-		};
+		const body: PtyCreateBody =
+			target === "guest"
+				? { target: "guest" }
+				: {
+						target: "node",
+						node: nodeId,
+						...(argv.length > 0 ? { argv } : {}),
+						...(privileged ? { privileged: true } : {}),
+						...(size === undefined ? {} : { size }),
+					};
 		try {
-			const terminal = await create.mutateAsync(body);
+			const result = await create.mutateAsync(body);
+			if (result.inviteUrl) {
+				saveGuestInviteUrl(result.terminal.id, result.inviteUrl);
+			}
 			onClose();
-			onCreated(terminal, size !== undefined);
+			onCreated(result.terminal, size !== undefined);
 		} catch (caught) {
 			setError(errorMessage(caught));
 		}
@@ -102,68 +118,93 @@ export function NewTerminalPanel({
 			}}
 		>
 			<DialogScrollArea className="mx-0 my-0 grid flex-1 content-start gap-3 px-4 py-4">
-				<FieldShell id="new-terminal-node" label={<Trans>Node</Trans>}>
-					<EntityPicker
-						kind="terminalNode"
-						id="new-terminal-node"
-						label={t`Node`}
-						includeDisabled={false}
-						value={nodeId === "" ? null : nodeId}
-						onChange={(id) => setNodeId(id ?? "")}
-						disabled={create.isPending}
-						testId="new-terminal-node-picker"
-					/>
-				</FieldShell>
-				<FieldShell
-					id="new-terminal-command"
-					label={<Trans>Command</Trans>}
-					description={
-						<Trans>Leave empty for the login shell. Arguments are split like a shell line; quotes group words.</Trans>
-					}
-					error={fieldErrors.command}
+				<Tabs
+					value={target}
+					onValueChange={(value) => {
+						if (value === "node" || value === "guest") setTarget(value);
+					}}
 				>
-					<Input
-						id="new-terminal-command"
-						value={command}
-						disabled={create.isPending}
-						placeholder={t`e.g. top -d 5`}
-						onChange={(event) => setCommand(event.target.value)}
-					/>
-				</FieldShell>
-				<div className="flex items-start gap-2">
-					<Checkbox
-						id="new-terminal-privileged"
-						className="mt-0.5"
-						checked={privileged}
-						disabled={create.isPending}
-						onCheckedChange={(checked) => setPrivileged(Boolean(checked))}
-					/>
-					<Label htmlFor="new-terminal-privileged">
-						<Trans>Run in the privileged mode</Trans>
-					</Label>
-				</div>
-				<div className="flex flex-wrap items-start gap-3">
-					<FieldShell id="new-terminal-rows" label={<Trans>Rows</Trans>} error={fieldErrors.size} className="w-28">
-						<Input
-							id="new-terminal-rows"
-							inputMode="numeric"
-							value={rows}
-							disabled={create.isPending}
-							placeholder={t`Default`}
-							onChange={(event) => setRows(event.target.value)}
-						/>
-					</FieldShell>
-					<FieldShell id="new-terminal-cols" label={<Trans>Columns</Trans>} className="w-28">
-						<Input
-							id="new-terminal-cols"
-							inputMode="numeric"
-							value={cols}
-							disabled={create.isPending}
-							placeholder={t`Default`}
-							onChange={(event) => setCols(event.target.value)}
-						/>
-					</FieldShell>
-				</div>
+					<TabsList className="w-full" aria-label={t`Terminal host`}>
+						<TabsTrigger value="node" disabled={create.isPending} data-testid="new-terminal-target-node">
+							<Trans>Node terminal</Trans>
+						</TabsTrigger>
+						<TabsTrigger value="guest" disabled={create.isPending} data-testid="new-terminal-target-guest">
+							<Trans>Guest terminal</Trans>
+						</TabsTrigger>
+					</TabsList>
+				</Tabs>
+				{target === "guest" ? (
+					<p className="text-xs text-muted-foreground">
+						<Trans>Open a terminal on your local machine via crhu.</Trans>
+					</p>
+				) : (
+					<>
+						<FieldShell id="new-terminal-node" label={<Trans>Node</Trans>}>
+							<EntityPicker
+								kind="terminalNode"
+								id="new-terminal-node"
+								label={t`Node`}
+								includeDisabled={false}
+								value={nodeId === "" ? null : nodeId}
+								onChange={(id) => setNodeId(id ?? "")}
+								disabled={create.isPending}
+								testId="new-terminal-node-picker"
+							/>
+						</FieldShell>
+						<FieldShell
+							id="new-terminal-command"
+							label={<Trans>Command</Trans>}
+							description={
+								<Trans>
+									Leave empty for the login shell. Arguments are split like a shell line; quotes group words.
+								</Trans>
+							}
+							error={fieldErrors.command}
+						>
+							<Input
+								id="new-terminal-command"
+								value={command}
+								disabled={create.isPending}
+								placeholder={t`e.g. top -d 5`}
+								onChange={(event) => setCommand(event.target.value)}
+							/>
+						</FieldShell>
+						<div className="flex items-start gap-2">
+							<Checkbox
+								id="new-terminal-privileged"
+								className="mt-0.5"
+								checked={privileged}
+								disabled={create.isPending}
+								onCheckedChange={(checked) => setPrivileged(Boolean(checked))}
+							/>
+							<Label htmlFor="new-terminal-privileged">
+								<Trans>Run in the privileged mode</Trans>
+							</Label>
+						</div>
+						<div className="flex flex-wrap items-start gap-3">
+							<FieldShell id="new-terminal-rows" label={<Trans>Rows</Trans>} error={fieldErrors.size} className="w-28">
+								<Input
+									id="new-terminal-rows"
+									inputMode="numeric"
+									value={rows}
+									disabled={create.isPending}
+									placeholder={t`Default`}
+									onChange={(event) => setRows(event.target.value)}
+								/>
+							</FieldShell>
+							<FieldShell id="new-terminal-cols" label={<Trans>Columns</Trans>} className="w-28">
+								<Input
+									id="new-terminal-cols"
+									inputMode="numeric"
+									value={cols}
+									disabled={create.isPending}
+									placeholder={t`Default`}
+									onChange={(event) => setCols(event.target.value)}
+								/>
+							</FieldShell>
+						</div>
+					</>
+				)}
 			</DialogScrollArea>
 			{error !== undefined && error !== null && (
 				<p role="alert" className="shrink-0 px-4 pb-3 text-sm text-danger">

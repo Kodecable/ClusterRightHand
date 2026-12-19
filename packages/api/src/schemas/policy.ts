@@ -12,6 +12,9 @@ export const RuleMethodSchema = z.enum([
 	// Terminal input is crhs's own method: no privileged method exists for it, since what is typed into
 	// an authorized terminal is not authorized again (doc/design/pty.md "Privilege").
 	"pty.io",
+	// Guest terminals are authorized separately from managed-node terminals: node rules never match them.
+	"guest.pty.create",
+	"guest.pty.io",
 	"ext.read",
 	"ext.write",
 	"api.read",

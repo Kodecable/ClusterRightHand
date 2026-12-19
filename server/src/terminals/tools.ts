@@ -143,11 +143,26 @@ function requireService(ctx: PtyToolContext): TerminalService {
 	return ctx.terminals;
 }
 
+/** Rejects operations on a guest terminal before crhu has joined; never exposes the invite URL. */
+function requireJoined(terminal: Terminal): void {
+	if (terminal.state !== "awaiting_guest") return;
+	const detail =
+		terminal.host.kind === "guest"
+			? `phase=${terminal.host.phase}, invite expires at ${new Date(terminal.host.inviteExpiresAt).toISOString()}`
+			: "awaiting_guest";
+	throw new TerminalError(
+		"guest_not_joined",
+		`Guest terminal ${terminal.id} has not joined yet (${detail}). ` +
+			"The one-time invite URL was returned by pty_open; if it was lost, ask the user to reissue it in the WebUI, or call pty_close and open a new guest terminal.",
+	);
+}
+
 /** `pty_open`: rules judge the open; a privileged terminal additionally gets its authorization. */
 export async function ptyOpen(
 	ctx: PtyToolContext,
 	args: {
-		node: string;
+		node?: string;
+		guest?: boolean;
 		argv?: string[];
 		privileged?: boolean;
 		size?: { rows: number; cols: number };
@@ -155,13 +170,82 @@ export async function ptyOpen(
 	},
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
+	const isGuest = args.guest === true;
+	const hasNode = args.node !== undefined && args.node !== "";
+	if (isGuest && hasNode) {
+		throw new UserError("node and guest are mutually exclusive", "invalid_argument");
+	}
+	if (!isGuest && !hasNode) {
+		throw new UserError("specify either node or guest: true", "invalid_argument");
+	}
+	if (isGuest) {
+		if (args.argv !== undefined && args.argv.length > 0) {
+			throw new UserError("argv cannot be specified for a guest terminal", "invalid_argument");
+		}
+		if (args.privileged === true) {
+			throw new UserError("privileged cannot be true for a guest terminal", "invalid_argument");
+		}
+		let created: { terminal: Terminal; inviteUrl: string; inviteExpiresAt: string };
+		try {
+			created = await service.openGuestForAgent({
+				user: ctx.user,
+				sessionId: ctx.actor.id,
+				chain: ctx.chain,
+				...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
+				idleTimeoutMs: args.idle_timeout * 1000,
+				...(ctx.signal ? { signal: ctx.signal } : {}),
+				authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
+			});
+		} catch (err) {
+			if (err instanceof TerminalError && err.rejection !== undefined) {
+				throw new TerminalError(
+					err.code,
+					formatRejectionReason(
+						err.rejection.reason,
+						reviewerRoleOf(err.rejection.by?.type),
+						APPROVAL_REJECTED_MESSAGE,
+					),
+				);
+			}
+			throw err;
+		}
+		const { terminal, inviteUrl, inviteExpiresAt } = created;
+		const sizeText = terminal.rows !== null && terminal.cols !== null ? ` (${terminal.rows}x${terminal.cols})` : "";
+		return textResult(
+			[
+				{
+					output:
+						`Guest terminal ${terminal.id}${sizeText} is awaiting_guest.\n` +
+						`One-time invite URL (expires ${inviteExpiresAt}):\n` +
+						`${inviteUrl}\n` +
+						`Ask the user to run:\n` +
+						`  crhu pty '${inviteUrl}'\n` +
+						`This URL is returned only once. The idle_timeout (${args.idle_timeout}s) starts counting when crhu joins. ` +
+						"End this turn and hand the invite link to the user.",
+				},
+			],
+			{
+				details: {
+					pty_id: terminal.id,
+					host_kind: "guest",
+					guest_id: terminal.host.kind === "guest" ? terminal.host.guestId : undefined,
+					state: terminal.state,
+					invite_url: inviteUrl,
+					invite_expires_at: inviteExpiresAt,
+					rows: terminal.rows,
+					cols: terminal.cols,
+					creating_session_id: terminal.createdBySessionId,
+				},
+			},
+		);
+	}
 	let terminal: Terminal;
 	try {
 		terminal = await service.openForAgent({
 			user: ctx.user,
 			sessionId: ctx.actor.id,
 			chain: ctx.chain,
-			node: args.node,
+			node: args.node as string,
 			...(args.argv === undefined ? {} : { argv: args.argv }),
 			...(args.privileged === undefined ? {} : { privileged: args.privileged }),
 			...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
@@ -180,11 +264,13 @@ export async function ptyOpen(
 		}
 		throw err;
 	}
+	const hostLabel =
+		terminal.host.kind === "node" ? (terminal.host.nodeName ?? terminal.host.nodeId) : `guest ${terminal.host.guestId}`;
 	return textResult(
 		[
 			{
 				output:
-					`Terminal ${terminal.id} on ${terminal.nodeName ?? terminal.nodeId} ` +
+					`Terminal ${terminal.id} on ${hostLabel} ` +
 					`(${terminal.rows}x${terminal.cols}, ${terminal.privileged ? "privileged" : "ordinary"}) ` +
 					`is ${terminal.state}. Use pty_read, pty_write, pty_watch and pty_close with this id.`,
 			},
@@ -192,7 +278,8 @@ export async function ptyOpen(
 		{
 			details: {
 				pty_id: terminal.id,
-				node_id: terminal.nodeId,
+				...(terminal.host.kind === "node" ? { node_id: terminal.host.nodeId } : { guest_id: terminal.host.guestId }),
+				host_kind: terminal.host.kind,
 				state: terminal.state,
 				privileged: terminal.privileged,
 				rows: terminal.rows,
@@ -212,7 +299,17 @@ export async function ptyList(ctx: PtyToolContext): Promise<ToolResult> {
 	return jsonResult({
 		terminals: terminals.map((terminal) => ({
 			id: terminal.id,
-			node: terminal.nodeName ?? terminal.nodeId,
+			host:
+				terminal.host.kind === "node"
+					? { kind: "node" as const, node: terminal.host.nodeName ?? terminal.host.nodeId }
+					: {
+							kind: "guest" as const,
+							guest_id: terminal.host.guestId,
+							phase: terminal.host.phase,
+							connected: terminal.host.connected,
+							hostname: terminal.host.hostname,
+							hostname_untrusted: true,
+						},
 			state: terminal.state,
 			privileged: terminal.privileged,
 			argv: terminal.argv,
@@ -241,6 +338,7 @@ function titleParts(terminal: Terminal): { details: Record<string, unknown>; not
 export async function ptyRead(ctx: PtyToolContext, args: { id: string }): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
+	requireJoined(terminal);
 	const title = titleParts(terminal);
 	const read = await service.read(terminal, ctx.actor.id);
 	return textResult([{ output: readingText(read) }, ...readingNotes(read), ...titleNote(title)], {
@@ -265,6 +363,7 @@ export async function ptyScanStyle(
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
+	requireJoined(terminal);
 	if (args.lines.length < 1 || args.lines.length > 4) {
 		throw new UserError("specify between 1 and 4 lines to scan", "invalid_argument");
 	}
@@ -361,6 +460,7 @@ export async function ptyWatch(
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
+	requireJoined(terminal);
 	const max = Math.floor(service.watchTimeoutMaxMs / 1000);
 	if (!Number.isFinite(args.timeout) || args.timeout <= 0) {
 		throw new UserError("timeout must be a positive number of seconds", "invalid_timeout");
@@ -422,6 +522,7 @@ export async function ptyWrite(
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
+	requireJoined(terminal);
 	if ((args.text === undefined || args.text === "") && (args.keys === undefined || args.keys.length === 0)) {
 		throw new UserError("give text, keys or both", "invalid_argument");
 	}
@@ -452,6 +553,7 @@ export async function ptyResize(
 ): Promise<ToolResult> {
 	const service = requireService(ctx);
 	const terminal = terminalFor(ctx, args.id);
+	requireJoined(terminal);
 	await requireIoDecision(ctx, terminal, "", []);
 	if (terminal.closing) throw new UserError("the terminal is closed", "closed");
 	await service.resize(terminal, args.rows, args.cols);
@@ -473,7 +575,7 @@ export async function ptyClose(ctx: PtyToolContext, args: { id: string }): Promi
 	});
 }
 
-/** The `pty.io` decision: allow, deny, or an approval by Auto Review or the user. */
+/** The `pty.io` / `guest.pty.io` decision: allow, deny, or an approval by Auto Review or the user. */
 async function requireIoDecision(
 	ctx: PtyToolContext,
 	terminal: Terminal,
@@ -482,23 +584,37 @@ async function requireIoDecision(
 ): Promise<void> {
 	const service = requireService(ctx);
 	if (terminal.state !== "running") throw new TerminalError("not_running", `the terminal is ${terminal.state}`);
-	const groups = (await nodeGroupIdsForNodes(ctx.db, [terminal.nodeId])).get(terminal.nodeId) ?? [];
 	const chain = await loadChain(ctx.db, ctx.chain);
-	const evaluation = evaluate(chain, {
-		method: "pty.io",
-		target: "",
-		node: { id: terminal.nodeId, groupIds: groups },
-		privileged: terminal.privileged,
-	});
+	const host = terminal.host;
+	const method = host.kind === "guest" ? ("guest.pty.io" as const) : ("pty.io" as const);
+	const evaluation =
+		host.kind === "guest"
+			? evaluate(chain, {
+					method,
+					target: "",
+					privileged: false,
+				})
+			: evaluate(chain, {
+					method,
+					target: "",
+					node: {
+						id: host.nodeId,
+						groupIds: (await nodeGroupIdsForNodes(ctx.db, [host.nodeId])).get(host.nodeId) ?? [],
+					},
+					privileged: terminal.privileged,
+				});
 	if (evaluation.result === "deny")
 		throw new UserError("the session's rules deny writing to this terminal", "rule_denied");
 	if (evaluation.result === "allow") return;
 	// `require-approval`: Auto Review sees the screen first; an escalated request waits for the user.
 	const screen = (await service.screen(terminal)).text;
 	const request: RuleApprovalRequest = {
-		method: "pty.io",
-		privileged: terminal.privileged,
-		nodeId: terminal.nodeId,
+		method,
+		privileged: host.kind === "guest" ? false : terminal.privileged,
+		host:
+			host.kind === "guest"
+				? { kind: "guest", guestId: host.guestId, hostname: host.hostname }
+				: { kind: "node", nodeId: host.nodeId, nodeName: host.nodeName },
 		sessionId: ctx.actor.id,
 		argv: [],
 		input: text === "" ? null : text,

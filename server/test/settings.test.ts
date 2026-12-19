@@ -101,6 +101,9 @@ describe("system settings storage", () => {
 				agentIdleTimeoutMaxMs: 60 * 60 * 1000,
 				watchTimeoutMaxMs: 10 * 60 * 1000,
 				scrollbackBytes: 1024 * 1024,
+				guestEnabled: true,
+				maxGuests: 16,
+				maxGuestsPerUser: 4,
 			},
 			metrics: {
 				enabled: true,
@@ -206,6 +209,9 @@ describe("settings API", () => {
 				agentIdleTimeoutMax: "2h",
 				watchTimeoutMax: "5m",
 				scrollbackBytes: 131072,
+				guestEnabled: true,
+				maxGuests: 16,
+				maxGuestsPerUser: 4,
 			},
 		});
 		expect(res.status).toBe(200);
@@ -231,6 +237,9 @@ describe("settings API", () => {
 				agentIdleTimeoutMax: "2h",
 				watchTimeoutMax: "5m",
 				scrollbackBytes: 131072,
+				guestEnabled: true,
+				maxGuests: 16,
+				maxGuestsPerUser: 4,
 			},
 		});
 		// The live object the consumers read is replaced at once.
@@ -251,6 +260,9 @@ describe("settings API", () => {
 			agentIdleTimeoutMaxMs: 2 * 60 * 60 * 1000,
 			watchTimeoutMaxMs: 5 * 60 * 1000,
 			scrollbackBytes: 131072,
+			guestEnabled: true,
+			maxGuests: 16,
+			maxGuestsPerUser: 4,
 		});
 	});
 
@@ -273,6 +285,8 @@ describe("settings API", () => {
 			[{ pty: { scrollbackBytes: 1024 } }, "pty.scrollbackBytes"],
 			[{ pty: { scrollbackBytes: 17 * 1024 * 1024 } }, "pty.scrollbackBytes"],
 			[{ pty: { watchTimeoutMax: "0s" } }, "pty.watchTimeoutMax"],
+			[{ pty: { watchTimeoutMax: "30d" } }, "pty.watchTimeoutMax"],
+			[{ pty: { agentIdleTimeoutMax: "30d" } }, "pty.agentIdleTimeoutMax"],
 			[{ realIpHeader: "X Forwarded For" }, "realIpHeader"],
 			[{ library: { user: { files: -1 } } }, "library.user.files"],
 			[{ jobs: { maxRunning: -1 } }, "jobs.maxRunning"],

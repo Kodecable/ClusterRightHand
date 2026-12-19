@@ -12,6 +12,7 @@ import {
 	PtyCreateBodySchema,
 	PtyEnabledSchema,
 	PtyErrorResponseSchema,
+	PtyInviteResponseSchema,
 	PtyListResponseSchema,
 	PtyRejectAuthorizationBodySchema,
 	PtyResizeBodySchema,
@@ -55,12 +56,27 @@ const createRoute = defineRoute({
 	method: "post",
 	path: "/ptys",
 	tags: TAGS,
-	summary: "Open a terminal on a node the caller has access to",
+	summary: "Open a terminal on a node or create a guest terminal invite",
 	agent: "deny", // an interactive shell is never an agent's API request
 	request: { body: { required: true, ...json(PtyCreateBodySchema) } },
 	responses: {
-		201: { description: "The opening or running terminal", ...json(PtyResponseSchema) },
+		201: { description: "The pending, awaiting_guest or running terminal", ...json(PtyResponseSchema) },
 		400: { description: "The request was refused", ...json(PtyErrorResponseSchema) },
+	},
+});
+
+const reissueInviteRoute = defineRoute({
+	method: "post",
+	path: "/ptys/{id}/invite",
+	tags: TAGS,
+	summary: "Reissue a guest terminal's one-time invite URL (only while unclaimed)",
+	agent: "deny",
+	request: { params: IdParam },
+	responses: {
+		200: { description: "The updated guest terminal and new invite URL", ...json(PtyInviteResponseSchema) },
+		400: { description: "The request was refused", ...json(PtyErrorResponseSchema) },
+		404: { description: "No such terminal", ...json(PtyErrorResponseSchema) },
+		409: { description: "Invite cannot be reissued in current state", ...json(PtyErrorResponseSchema) },
 	},
 });
 
@@ -168,7 +184,9 @@ function ptyError(c: Context<AppEnv>, err: unknown): never {
 				: err.code === "not_waiting" ||
 						err.code === "approval_pending" ||
 						err.code === "exited" ||
-						err.code === "node_access_revoked"
+						err.code === "node_access_revoked" ||
+						err.code === "not_invited" ||
+						err.code === "guest_not_joined"
 					? 409
 					: 400;
 		throw new HTTPException(status, { res: c.json({ error: err.message, code: err.code }, status) });
@@ -178,6 +196,21 @@ function ptyError(c: Context<AppEnv>, err: unknown): never {
 
 async function view(terminals: TerminalService, terminal: Terminal) {
 	return terminals.view(terminal);
+}
+
+/** Derives the HTTP(S) origin of a WebUI request as a fallback when `public_url` is unset. */
+function requestOrigin(c: Context<AppEnv>): string | undefined {
+	const proto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim();
+	const host = c.req.header("x-forwarded-host")?.split(",")[0]?.trim() ?? c.req.header("host");
+	if (host) {
+		const scheme = proto === "https" || proto === "http" ? proto : new URL(c.req.url).protocol.replace(/:$/, "");
+		return `${scheme}://${host}`;
+	}
+	try {
+		return new URL(c.req.url).origin;
+	} catch {
+		return undefined;
+	}
 }
 
 export interface TerminalRoutesOptions {
@@ -197,6 +230,22 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 	app.openapi(createRoute, async (c) => {
 		const body = c.req.valid("json");
 		try {
+			if (body.target === "guest") {
+				const fallbackOrigin = requestOrigin(c);
+				const created = await terminals.openGuestForPerson({
+					user: c.get("user"),
+					...(body.size === undefined ? {} : { rows: body.size.rows, cols: body.size.cols }),
+					...(fallbackOrigin === undefined ? {} : { fallbackOrigin }),
+				});
+				return c.json(
+					{
+						terminal: await view(terminals, created.terminal),
+						inviteUrl: created.inviteUrl,
+						inviteExpiresAt: created.inviteExpiresAt,
+					},
+					201,
+				);
+			}
 			const terminal = await terminals.openForPerson({
 				user: c.get("user"),
 				node: body.node,
@@ -205,6 +254,25 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 				...(body.size === undefined ? {} : { rows: body.size.rows, cols: body.size.cols }),
 			});
 			return c.json({ terminal: await view(terminals, terminal) }, 201);
+		} catch (err) {
+			return ptyError(c, err);
+		}
+	});
+
+	app.openapi(reissueInviteRoute, async (c) => {
+		const { id } = c.req.valid("param");
+		try {
+			const terminal = terminals.requireTerminal(c.get("user"), id);
+			const fallbackOrigin = requestOrigin(c);
+			const reissued = terminals.reissueGuestInvite(terminal, c.get("user"), fallbackOrigin);
+			return c.json(
+				{
+					terminal: await view(terminals, reissued.terminal),
+					inviteUrl: reissued.inviteUrl,
+					inviteExpiresAt: reissued.inviteExpiresAt,
+				},
+				200,
+			);
 		} catch (err) {
 			return ptyError(c, err);
 		}
@@ -286,7 +354,7 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 			return ptyError(c, err);
 		}
 		const auth = terminal.authorization;
-		if (auth === null || !awaitingSignature(terminal)) {
+		if (auth === null || !awaitingSignature(terminal) || terminal.host.kind !== "node") {
 			// The wait ends when the plan is sent to the node, so the phase cannot disagree with the view
 			// while `pty.open` is in flight (doc/design/pty.md "Privilege").
 			return c.json({ phase: "ended" as const, authorization: null }, 200);
@@ -302,7 +370,12 @@ export function terminalRoutes(options: TerminalRoutesOptions) {
 			lastRejection: auth.lastRejection,
 			updatedAt: auth.updatedAt,
 		};
-		const planned = await pendingAuthorizationOptions(options.db, terminal.userId, terminal.nodeId, record as never);
+		const planned = await pendingAuthorizationOptions(
+			options.db,
+			terminal.userId,
+			terminal.host.nodeId,
+			record as never,
+		);
 		if (planned.length === 0) {
 			return c.json({ phase: "preparing" as const, authorization: null }, 200);
 		}

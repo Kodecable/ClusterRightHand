@@ -9,6 +9,7 @@ package pty
 import (
 	"errors"
 	"log/slog"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +46,10 @@ type Options struct {
 	// terminal-only login shell and locale. nil resolves it on first use, which only tests and
 	// programmatic callers do.
 	Env *execenv.Environment
+	// EnvBuilder, when non-nil, overrides Env and builds the command argv, working directory and
+	// environment for a locally spawned terminal. crhu uses InheritEnvBuilder so it inherits the
+	// user's current environment and $SHELL without reading Linux node files.
+	EnvBuilder func(argv []string) (resolvedArgv []string, dir string, env []string, err error)
 	// Logger receives the terminal lifecycle lines. nil uses slog.Default().
 	Logger *slog.Logger
 	// MaxTerminals overrides DefaultMaxTerminals; tests lower it.
@@ -130,18 +135,32 @@ func (m *Manager) Open(req OpenRequest) (*Terminal, error) {
 	if err := ValidateOpen(req.ID, req.Rows, req.Cols); err != nil {
 		return nil, err
 	}
-	env, err := m.environment()
-	if err != nil {
-		return nil, remote(protocol.CodeInternalError, "resolve the terminal environment: "+err.Error())
-	}
-	argv := append([]string(nil), req.Argv...)
-	if len(argv) == 0 {
-		// The identity's login shell, in the identity's home directory.
-		argv = []string{terminalShell(env), "-l"}
-	}
-	dir := env.Home
-	if dir == "" {
-		dir = "/"
+	var (
+		argv    []string
+		dir     string
+		envList []string
+	)
+	if m.opts.EnvBuilder != nil {
+		var err error
+		argv, dir, envList, err = m.opts.EnvBuilder(req.Argv)
+		if err != nil {
+			return nil, remote(protocol.CodeInternalError, "resolve the terminal environment: "+err.Error())
+		}
+	} else {
+		env, err := m.environment()
+		if err != nil {
+			return nil, remote(protocol.CodeInternalError, "resolve the terminal environment: "+err.Error())
+		}
+		argv = append([]string(nil), req.Argv...)
+		if len(argv) == 0 {
+			// The identity's login shell, in the identity's home directory.
+			argv = []string{terminalShell(env), "-l"}
+		}
+		dir = env.Home
+		if dir == "" {
+			dir = "/"
+		}
+		envList = terminalEnv(env)
 	}
 
 	m.mu.Lock()
@@ -153,7 +172,7 @@ func (m *Manager) Open(req OpenRequest) (*Terminal, error) {
 	proc, err := crosspty.New(crosspty.CommandConfig{
 		Argv: argv,
 		Dir:  dir,
-		Env:  terminalEnv(env),
+		Env:  envList,
 		// TERM is the only variable crosspty fills in, and only when an exec-style environment
 		// does not already carry one.
 		EnvFallback: map[string]string{"TERM": "xterm-256color"},
@@ -739,6 +758,28 @@ func validSize(rows, cols uint64) bool {
 
 func invalidSizeError() *protocol.RemoteError {
 	return remote(protocol.CodeInvalidSpec, "rows and cols must be between 1 and 1000")
+}
+
+// InheritEnvBuilder builds the command, working directory and environment for crhu guest terminals:
+// it inherits os.Environ(), uses the current working directory (falling back to $HOME or "/"), and
+// launches $SHELL (falling back to /bin/sh) when argv is empty.
+func InheritEnvBuilder(argv []string) ([]string, string, []string, error) {
+	resolved := append([]string(nil), argv...)
+	if len(resolved) == 0 {
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		resolved = []string{shell}
+	}
+	dir, err := os.Getwd()
+	if err != nil || dir == "" {
+		dir = os.Getenv("HOME")
+		if dir == "" {
+			dir = "/"
+		}
+	}
+	return resolved, dir, os.Environ(), nil
 }
 
 func remote(code, message string) *protocol.RemoteError {

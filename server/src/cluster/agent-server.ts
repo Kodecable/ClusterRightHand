@@ -1,7 +1,5 @@
-import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { HandshakeState } from "@crh/noise";
 import {
 	type DataConnectionInit,
 	dataConnectionInitCodec,
@@ -13,15 +11,16 @@ import {
 	type HandshakeResponse,
 	handshakeInitCodec,
 	handshakeResponseCodec,
+	isUuid,
 	majorFromSubprotocols,
-	OPTIONAL_NAMES,
 	offeredNames,
+	optionalNames,
 	PROTOCOL_MAJOR,
 	PROTOCOL_MINOR,
-	peekProtocolMajor,
+	type ProtocolProfile,
 	ptyConnectionInitCodec,
 	ptyConnectionResponseCodec,
-	REQUIRED_NAMES,
+	requiredNames,
 	SUBPROTOCOL_PREFIX,
 } from "@crh/protocol";
 import { WebSocket, WebSocketServer } from "ws";
@@ -31,11 +30,12 @@ import type { Db } from "../storage/db.ts";
 import { resolveClientAddress } from "../util/client-address.ts";
 import { newId } from "../util/id.ts";
 import type { Cluster } from "./cluster.ts";
-import { closeReason, NodeConnection, toBytes } from "./connection.ts";
+import { NodeConnection } from "./connection.ts";
 import { EnrollmentError, type EnrollmentResult, enrollNodeWithResult } from "./enrollment.ts";
 import type { ServerIdentity } from "./identity.ts";
 import { refusalResponse, SERVED_MAJORS, type ServedMajor, servedMajor } from "./majors.ts";
 import { findNodeByPublicKey, type NodeRow } from "./nodes.ts";
+import { acceptNoiseHandshake, MAX_NOISE_MESSAGE, rejectHandshake } from "./noise-handshake.ts";
 
 const log = getServerLogger("cluster");
 
@@ -47,9 +47,6 @@ export const AGENT_DATA_PATH = `${AGENT_PATH}/data`;
  * carries one terminal's bytes both ways and is negotiated with the other terminal names.
  */
 export const AGENT_PTY_PATH = `${AGENT_PATH}/pty`;
-const CHALLENGE_LEN = 32;
-const HANDSHAKE_TIMEOUT_MS = 20_000;
-const MAX_NOISE_MESSAGE = 65535;
 
 /**
  * The commands and events both sides implement (doc/design/protocol.md "Version negotiation"). Every
@@ -57,13 +54,17 @@ const MAX_NOISE_MESSAGE = 65535;
  * names present plus the optional names the peer also offered; an optional name neither side offers is
  * simply absent.
  */
-export function negotiateCommands(offered: Iterable<string>): {
+export function negotiateCommands(
+	offered: Iterable<string>,
+	profile: ProtocolProfile = "crha",
+): {
 	missing: string | undefined;
 	negotiated: string[];
 } {
 	const have = new Set(offered);
-	const missing = REQUIRED_NAMES.find((name) => !have.has(name));
-	const negotiated = [...REQUIRED_NAMES, ...OPTIONAL_NAMES].filter((name) => have.has(name));
+	const req = requiredNames(profile);
+	const missing = req.find((name) => !have.has(name));
+	const negotiated = [...req, ...optionalNames(profile)].filter((name) => have.has(name));
 	return { missing, negotiated };
 }
 
@@ -181,56 +182,27 @@ export class AgentServer {
 	}
 
 	async #accept(ws: WebSocket, served: ServedMajor, clientIp?: string): Promise<void> {
-		const challenge = randomBytes(CHALLENGE_LEN);
-		const first = new Promise<Uint8Array>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("handshake timeout")), HANDSHAKE_TIMEOUT_MS);
-			ws.once("message", (data, isBinary) => {
-				clearTimeout(timer);
-				if (isBinary) resolve(toBytes(data));
-				else reject(new Error("text message"));
-			});
-			ws.once("close", () => reject(new Error("closed")));
-		});
-		ws.send(challenge);
-
-		let message1: Uint8Array;
-		try {
-			message1 = await first;
-		} catch {
-			return ws.terminate();
-		}
-		const hs = HandshakeState.responder({
-			prologue: Buffer.concat([Buffer.from(served.prologue), challenge]),
+		const noise = await acceptNoiseHandshake(ws, {
+			prologuePrefix: served.prologue,
 			staticKey: this.#identity.keyPair,
+			expectedMajor: served.major,
 		});
-		let payload: Uint8Array;
-		try {
-			payload = hs.readMessage(message1);
-		} catch {
-			return reject(ws, "handshake failed");
+		if (!noise.ok) {
+			if (noise.kind === "rejected") rejectHandshake(ws, noise.reason);
+			return;
 		}
-		// The major version comes first, so a future client layout is rejected without parsing it.
-		let clientMajor: number;
-		try {
-			clientMajor = peekProtocolMajor(payload);
-		} catch {
-			return reject(ws, "handshake failed");
-		}
-		if (clientMajor !== served.major) {
-			return reject(ws, `protocol_major mismatch: request named ${served.major}, payload ${clientMajor}`);
-		}
+		const { hs, payload, remoteStaticKey: clientKey } = noise;
 		let init: HandshakeInit;
 		try {
 			init = handshakeInitCodec.decode(decodeCbor(payload));
 		} catch {
-			return reject(ws, "handshake failed");
+			return rejectHandshake(ws, "handshake failed");
 		}
-		const clientKey = hs.remoteStaticKey as Uint8Array;
 
 		// Only names both sides offer may be sent; every required name must be present, while an optional
 		// name is negotiated by intersection. The minor version is not refused: it may only add names.
 		const { missing, negotiated } = negotiateCommands(init.commands);
-		if (missing !== undefined) return reject(ws, `missing required command: ${missing}`);
+		if (missing !== undefined) return rejectHandshake(ws, `missing required command: ${missing}`);
 
 		let node = await findNodeByPublicKey(this.#db, clientKey);
 		let enrolled: EnrollmentResult | undefined;
@@ -246,11 +218,11 @@ export class AgentServer {
 				});
 				node = enrolled.node;
 			} catch (err) {
-				if (err instanceof EnrollmentError) return reject(ws, err.message);
+				if (err instanceof EnrollmentError) return rejectHandshake(ws, err.message);
 				throw err;
 			}
 		}
-		if (!node) return reject(ws, "unknown node");
+		if (!node) return rejectHandshake(ws, "unknown node");
 		// The version a node runs changes when it is upgraded, so it is recorded on every handshake, not
 		// only at enrollment (doc/design/distribution.md "crha self-upgrade").
 		if (node.client_version !== init.crhaVersion) {
@@ -292,53 +264,25 @@ export class AgentServer {
 	 * cluster once the channel exists.
 	 */
 	async #acceptData(ws: WebSocket, served: ServedMajor): Promise<void> {
-		const challenge = randomBytes(CHALLENGE_LEN);
-		const first = new Promise<Uint8Array>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("handshake timeout")), HANDSHAKE_TIMEOUT_MS);
-			ws.once("message", (data, isBinary) => {
-				clearTimeout(timer);
-				if (isBinary) resolve(toBytes(data));
-				else reject(new Error("text message"));
-			});
-			ws.once("close", () => reject(new Error("closed")));
-		});
-		ws.send(challenge);
-
-		let message1: Uint8Array;
-		try {
-			message1 = await first;
-		} catch {
-			return ws.terminate();
-		}
-		const hs = HandshakeState.responder({
-			prologue: Buffer.concat([Buffer.from(served.dataPrologue), challenge]),
+		const noise = await acceptNoiseHandshake(ws, {
+			prologuePrefix: served.dataPrologue,
 			staticKey: this.#identity.keyPair,
+			expectedMajor: served.major,
 		});
-		let payload: Uint8Array;
-		try {
-			payload = hs.readMessage(message1);
-		} catch {
-			return reject(ws, "handshake failed");
+		if (!noise.ok) {
+			if (noise.kind === "rejected") rejectHandshake(ws, noise.reason);
+			return;
 		}
-		let clientMajor: number;
-		try {
-			clientMajor = peekProtocolMajor(payload);
-		} catch {
-			return reject(ws, "handshake failed");
-		}
-		if (clientMajor !== served.major) {
-			return reject(ws, `protocol_major mismatch: request named ${served.major}, payload ${clientMajor}`);
-		}
+		const { hs, payload, remoteStaticKey: clientKey } = noise;
 		let init: DataConnectionInit;
 		try {
 			init = dataConnectionInitCodec.decode(decodeCbor(payload));
 		} catch {
-			return reject(ws, "handshake failed");
+			return rejectHandshake(ws, "handshake failed");
 		}
-		const clientKey = hs.remoteStaticKey as Uint8Array;
 		const node = await findNodeByPublicKey(this.#db, clientKey);
-		if (!node) return reject(ws, "unknown node");
-		if (node.status !== "active") return reject(ws, "node_pending");
+		if (!node) return rejectHandshake(ws, "unknown node");
+		if (node.status !== "active") return rejectHandshake(ws, "node_pending");
 		if (ws.readyState !== WebSocket.OPEN) return;
 		ws.send(hs.writeMessage(encodeCbor(dataConnectionResponseCodec.encode({ protocolMajor: PROTOCOL_MAJOR }))));
 		this.#cluster.attachData(ws, hs.split(), node.id, init);
@@ -350,64 +294,32 @@ export class AgentServer {
 	 * past the handshake; the terminal itself is checked by the terminal service once the channel exists.
 	 */
 	async #acceptPty(ws: WebSocket, served: ServedMajor): Promise<void> {
-		const challenge = randomBytes(CHALLENGE_LEN);
-		const first = new Promise<Uint8Array>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("handshake timeout")), HANDSHAKE_TIMEOUT_MS);
-			ws.once("message", (data, isBinary) => {
-				clearTimeout(timer);
-				if (isBinary) resolve(toBytes(data));
-				else reject(new Error("text message"));
-			});
-			ws.once("close", () => reject(new Error("closed")));
-		});
-		ws.send(challenge);
-
-		let message1: Uint8Array;
-		try {
-			message1 = await first;
-		} catch {
-			return ws.terminate();
-		}
-		const hs = HandshakeState.responder({
-			prologue: Buffer.concat([Buffer.from(served.ptyPrologue), challenge]),
+		const noise = await acceptNoiseHandshake(ws, {
+			prologuePrefix: served.ptyPrologue,
 			staticKey: this.#identity.keyPair,
+			expectedMajor: served.major,
 		});
-		let payload: Uint8Array;
-		try {
-			payload = hs.readMessage(message1);
-		} catch {
-			return reject(ws, "handshake failed");
+		if (!noise.ok) {
+			if (noise.kind === "rejected") rejectHandshake(ws, noise.reason);
+			return;
 		}
-		let clientMajor: number;
-		try {
-			clientMajor = peekProtocolMajor(payload);
-		} catch {
-			return reject(ws, "handshake failed");
-		}
-		if (clientMajor !== served.major) {
-			return reject(ws, `protocol_major mismatch: request named ${served.major}, payload ${clientMajor}`);
-		}
+		const { hs, payload, remoteStaticKey: clientKey } = noise;
 		let init: { protocolMajor: number; ptyId: string; inputReceived: number };
 		try {
 			init = ptyConnectionInitCodec.decode(decodeCbor(payload));
 		} catch {
-			return reject(ws, "handshake failed");
+			return rejectHandshake(ws, "handshake failed");
 		}
-		const clientKey = hs.remoteStaticKey as Uint8Array;
+		if (!isUuid(init.ptyId)) return rejectHandshake(ws, "invalid pty_id");
 		const node = await findNodeByPublicKey(this.#db, clientKey);
-		if (!node) return reject(ws, "unknown node");
-		if (node.status !== "active") return reject(ws, "node_pending");
+		if (!node) return rejectHandshake(ws, "unknown node");
+		if (node.status !== "active") return rejectHandshake(ws, "node_pending");
 		const outputReceived = this.#cluster.ptyConnectionOffset(node.id, init.ptyId);
-		if (outputReceived === undefined) return reject(ws, "unknown terminal");
+		if (outputReceived === undefined) return rejectHandshake(ws, "unknown terminal");
 		if (ws.readyState !== WebSocket.OPEN) return;
 		ws.send(
 			hs.writeMessage(encodeCbor(ptyConnectionResponseCodec.encode({ protocolMajor: PROTOCOL_MAJOR, outputReceived }))),
 		);
 		this.#cluster.attachPtyData(ws, hs.split(), node.id, init);
 	}
-}
-
-function reject(ws: WebSocket, reason: string): void {
-	// Policy violation; the reason tells crha whether retrying can help.
-	ws.close(1008, closeReason(reason));
 }

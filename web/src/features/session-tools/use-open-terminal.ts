@@ -6,7 +6,7 @@ import { useSession } from "@/features/sessions/api";
 import { type AssociationInput, useAssociateSession } from "@/features/terminals/api";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/session";
-import { terminalHeading } from "@/lib/terminal-format";
+import { terminalHeading, terminalHostLabel } from "@/lib/terminal-format";
 import { useSessionToolsRequired } from "./context";
 import { terminalTab } from "./state";
 
@@ -75,7 +75,7 @@ export function useOpenTerminalTab(): (terminal: PtyView, options?: { fit?: bool
 			openTab(
 				terminalTab(
 					terminal.id,
-					terminalHeading(terminal.title, terminal.argv, terminal.nodeName ?? terminal.nodeId),
+					terminalHeading(terminal.title, terminal.argv, terminalHostLabel(terminal.host)),
 					options,
 				),
 			);

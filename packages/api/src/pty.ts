@@ -11,6 +11,8 @@ import type {
 	PtyApprovalSchema,
 	PtyAuthorizationResponseSchema,
 	PtyCreateBodySchema,
+	PtyHostSchema,
+	PtyInviteResponseSchema,
 	PtyListResponseSchema,
 	PtyResizeBodySchema,
 	PtySizeSchema,
@@ -21,12 +23,14 @@ import type {
 
 export type PtySize = z.infer<typeof PtySizeSchema>;
 export type PtyState = z.infer<typeof PtyStateSchema>;
+export type PtyHost = z.infer<typeof PtyHostSchema>;
 export type PtyViewer = z.infer<typeof PtyViewerSchema>;
 export type PtyApproval = z.infer<typeof PtyApprovalSchema>;
 export type PtyApprovalItem = z.infer<typeof PtyApprovalItemSchema>;
 export type PtyView = z.infer<typeof PtyViewSchema>;
 export type PtyListResponse = z.infer<typeof PtyListResponseSchema>;
 export type PtyCreateBody = z.infer<typeof PtyCreateBodySchema>;
+export type PtyInviteResponse = z.infer<typeof PtyInviteResponseSchema>;
 export type PtyResizeBody = z.infer<typeof PtyResizeBodySchema>;
 export type PtyAuthorizationResponse = z.infer<typeof PtyAuthorizationResponseSchema>;
 

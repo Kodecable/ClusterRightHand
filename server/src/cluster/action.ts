@@ -177,7 +177,10 @@ export function summarizeAction(action: TaskAction, spec?: TaskSpec): string {
 			return action.task;
 		case "pty.create":
 			return action.argv.map((argument) => shellQuote(argument)).join(" ");
+		case "guest.pty.create":
+			return "guest terminal";
 		case "pty.io":
+		case "guest.pty.io":
 			return [action.input ?? "", ...action.keys].filter((part) => part !== "").join(" ");
 	}
 }

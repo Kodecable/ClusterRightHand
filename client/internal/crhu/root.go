@@ -1,5 +1,5 @@
-// Package crhu defines the crhu command tree, the signing utility for authorization payloads and
-// signing-credential registrations.
+// Package crhu defines the crhu command tree: the ClusterRightHand end-user utility
+// (offline signing, credential registration, and temporary guest PTY attachment).
 package crhu
 
 import (
@@ -7,10 +7,25 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// ExitError carries an explicit process exit code for crhu subcommands.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string {
+	if e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *ExitError) Unwrap() error { return e.Err }
+
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "crhu",
-		Short:         "ClusterRightHand signing utility",
+		Short:         "ClusterRightHand utility",
 		Version:       version.StringFor("crhu"),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -21,6 +36,7 @@ func NewRootCmd() *cobra.Command {
 		newSignCmd(),
 		newGrantCmd(),
 		newRegisterCmd(),
+		newPtyCmd(),
 		newVersionCmd(),
 	)
 	return root

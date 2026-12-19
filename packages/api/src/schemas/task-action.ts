@@ -37,5 +37,13 @@ export const TaskActionSchema = z
 			input: z.string().nullable().describe("The text the agent would type, clipped."),
 			keys: z.array(z.string()).describe("The named keys the agent would send, such as Enter or Ctrl-C."),
 		}),
+		z.object({
+			type: z.literal("guest.pty.create"),
+		}),
+		z.object({
+			type: z.literal("guest.pty.io"),
+			input: z.string().nullable().describe("The text the agent would type, clipped."),
+			keys: z.array(z.string()).describe("The named keys the agent would send, such as Enter or Ctrl-C."),
+		}),
 	])
 	.meta({ id: "TaskAction", description: "What a task or a waiting approval does, ready for display." });

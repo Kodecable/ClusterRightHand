@@ -69,6 +69,9 @@ export interface RuntimeSettings {
 		agentIdleTimeoutMaxMs: number;
 		watchTimeoutMaxMs: number;
 		scrollbackBytes: number;
+		guestEnabled: boolean;
+		maxGuests: number;
+		maxGuestsPerUser: number;
 	};
 	/** Host metrics collection and per-level bucket retention (doc/design/metrics.md "Storage"). */
 	metrics: {
@@ -121,6 +124,9 @@ export const SETTING_KEYS = [
 	"pty.agent_idle_timeout_max",
 	"pty.watch_timeout_max",
 	"pty.scrollback_bytes",
+	"pty.guest_enabled",
+	"pty.max_guests",
+	"pty.max_guests_per_user",
 	"metrics.enabled",
 	"metrics.interval",
 	"metrics.retention.l1",
@@ -157,6 +163,8 @@ export const DEFAULT_JOBS_MAX_RUNNING = 32;
 /** The smallest and largest scrollback crha holds for one terminal (doc/design/pty.md "crha"). */
 export const MIN_PTY_SCROLLBACK_BYTES = 64 * 1024;
 export const MAX_PTY_SCROLLBACK_BYTES = 16 * 1024 * 1024;
+/** Upper bound for PTY timeout durations so Node.js 32-bit setTimeout delays never overflow (~24.85d). */
+export const MAX_PTY_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 
 /** The terminal defaults (doc/design/pty.md "Settings and limits"). */
 export const DEFAULT_SYSTEM_SETTINGS_PTY: SystemSettingsPty = {
@@ -167,6 +175,9 @@ export const DEFAULT_SYSTEM_SETTINGS_PTY: SystemSettingsPty = {
 	agentIdleTimeoutMax: "1h",
 	watchTimeoutMax: "10m",
 	scrollbackBytes: 1024 * 1024,
+	guestEnabled: true,
+	maxGuests: 16,
+	maxGuestsPerUser: 4,
 };
 
 /** The sample intervals metrics may use, in seconds (doc/design/metrics.md "Collection"). */
@@ -260,6 +271,9 @@ function defaultsByKey(): Record<SettingKey, unknown> {
 		"pty.agent_idle_timeout_max": DEFAULT_SYSTEM_SETTINGS.pty.agentIdleTimeoutMax,
 		"pty.watch_timeout_max": DEFAULT_SYSTEM_SETTINGS.pty.watchTimeoutMax,
 		"pty.scrollback_bytes": DEFAULT_SYSTEM_SETTINGS.pty.scrollbackBytes,
+		"pty.guest_enabled": DEFAULT_SYSTEM_SETTINGS.pty.guestEnabled,
+		"pty.max_guests": DEFAULT_SYSTEM_SETTINGS.pty.maxGuests,
+		"pty.max_guests_per_user": DEFAULT_SYSTEM_SETTINGS.pty.maxGuestsPerUser,
 		"metrics.enabled": DEFAULT_SYSTEM_SETTINGS.metrics.enabled,
 		"metrics.interval": DEFAULT_SYSTEM_SETTINGS.metrics.interval,
 		"metrics.retention.l1": DEFAULT_SYSTEM_SETTINGS.metrics.retention.l1,
@@ -307,6 +321,9 @@ function flatten(settings: SystemSettings): Record<SettingKey, unknown> {
 		"pty.agent_idle_timeout_max": settings.pty.agentIdleTimeoutMax,
 		"pty.watch_timeout_max": settings.pty.watchTimeoutMax,
 		"pty.scrollback_bytes": settings.pty.scrollbackBytes,
+		"pty.guest_enabled": settings.pty.guestEnabled,
+		"pty.max_guests": settings.pty.maxGuests,
+		"pty.max_guests_per_user": settings.pty.maxGuestsPerUser,
 		"metrics.enabled": settings.metrics.enabled,
 		"metrics.interval": settings.metrics.interval,
 		"metrics.retention.l1": settings.metrics.retention.l1,
@@ -396,6 +413,9 @@ function unflatten(values: Record<SettingKey, unknown>): SystemSettings {
 			agentIdleTimeoutMax: values["pty.agent_idle_timeout_max"] as string,
 			watchTimeoutMax: values["pty.watch_timeout_max"] as string,
 			scrollbackBytes: values["pty.scrollback_bytes"] as number,
+			guestEnabled: values["pty.guest_enabled"] as boolean,
+			maxGuests: values["pty.max_guests"] as number,
+			maxGuestsPerUser: values["pty.max_guests_per_user"] as number,
 		},
 		metrics: {
 			enabled: values["metrics.enabled"] as boolean,
@@ -477,16 +497,20 @@ export function parseSettingValue(key: SettingKey, value: unknown): unknown {
 			return (value as string).trim();
 		}
 		case "pty.enabled":
-			if (typeof value !== "boolean") throw new Error("pty.enabled must be a boolean");
+		case "pty.guest_enabled":
+			if (typeof value !== "boolean") throw new Error(`${key} must be a boolean`);
 			return value;
 		case "pty.max_per_node":
 		case "pty.max_total":
 		case "pty.max_per_session":
+		case "pty.max_guests":
+		case "pty.max_guests_per_user":
 			return parseInteger(value, key, 0);
 		case "pty.agent_idle_timeout_max":
 		case "pty.watch_timeout_max": {
 			const ms = parseDurationMs(value, key);
 			if (ms <= 0) throw new Error(`${key} must be greater than zero`);
+			if (ms > MAX_PTY_TIMEOUT_MS) throw new Error(`${key} must be at most 24d`);
 			return (value as string).trim();
 		}
 		case "pty.scrollback_bytes": {
@@ -894,6 +918,9 @@ export function parseSettingsPatch(body: unknown): SettingValues {
 				["agentIdleTimeoutMax", "pty.agent_idle_timeout_max"],
 				["watchTimeoutMax", "pty.watch_timeout_max"],
 				["scrollbackBytes", "pty.scrollback_bytes"],
+				["guestEnabled", "pty.guest_enabled"],
+				["maxGuests", "pty.max_guests"],
+				["maxGuestsPerUser", "pty.max_guests_per_user"],
 			],
 		],
 	] as const;
@@ -973,6 +1000,9 @@ function resolveSettings(wire: SystemSettings): RuntimeSettings {
 			agentIdleTimeoutMaxMs: parseDurationMs(wire.pty.agentIdleTimeoutMax, "pty.agentIdleTimeoutMax"),
 			watchTimeoutMaxMs: parseDurationMs(wire.pty.watchTimeoutMax, "pty.watchTimeoutMax"),
 			scrollbackBytes: parseInteger(wire.pty.scrollbackBytes, "pty.scrollbackBytes", MIN_PTY_SCROLLBACK_BYTES),
+			guestEnabled: wire.pty.guestEnabled,
+			maxGuests: parseInteger(wire.pty.maxGuests, "pty.maxGuests", 0),
+			maxGuestsPerUser: parseInteger(wire.pty.maxGuestsPerUser, "pty.maxGuestsPerUser", 0),
 		},
 		metrics: resolveMetrics(wire.metrics),
 		repetitionDetection: { ...wire.repetitionDetection },

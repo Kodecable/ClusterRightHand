@@ -35,6 +35,22 @@ export const ApprovalRequestJobSchema = z
 	.object({ id: z.string(), kind: JobKindSchema, action: TaskActionSchema })
 	.meta({ id: "ApprovalRequestJob" });
 
+/** The host of a terminal approval: a managed node or a guest terminal. */
+export const ApprovalHostSchema = z
+	.discriminatedUnion("kind", [
+		z.object({
+			kind: z.literal("node"),
+			nodeId: z.string(),
+			nodeName: z.string().nullable(),
+		}),
+		z.object({
+			kind: z.literal("guest"),
+			guestId: z.string(),
+			hostname: z.string().nullable().describe("Untrusted hostname reported by crhu."),
+		}),
+	])
+	.meta({ id: "ApprovalHost" });
+
 /**
  * One waiting approval, small and locale-free: who asks, what waits, where, how risky the review judged
  * it and the rules an "always allow" would add. Details stay on the task, task group and external call pages.
@@ -50,6 +66,7 @@ export const ApprovalRequestSchema = z
 		action: TaskActionSchema,
 		nodes: z.array(z.string()).optional().describe("Node names, capped; absent when the operation has no node."),
 		moreNodes: z.number().optional().describe("How many more nodes a capped `nodes` list leaves out."),
+		host: ApprovalHostSchema.optional().describe("For pty approvals, whether the terminal is on a node or a guest."),
 		privileged: z.boolean(),
 		review: ApprovalReviewSummarySchema.optional().describe("Absent while reviewing or when no review ran."),
 		job: ApprovalRequestJobSchema.optional().describe("The job the waiting record belongs to, when it belongs to one."),

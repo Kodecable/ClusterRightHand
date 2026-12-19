@@ -32,7 +32,10 @@ export function actionText(i18n: I18n, action: TaskAction): string {
 			return action.argv.length === 0
 				? i18n._(msg`login shell`)
 				: oneLine(action.argv.map((argument) => shellArgument(argument)).join(" "));
-		case "pty.io": {
+		case "guest.pty.create":
+			return i18n._(msg`Guest terminal invite`);
+		case "pty.io":
+		case "guest.pty.io": {
 			const keys = action.keys.length > 0 ? `[${action.keys.join(" ")}]` : "";
 			const detail = [action.input ?? "", keys].filter((part) => part !== "").join(" ");
 			return detail === "" ? i18n._(msg`Terminal input`) : oneLine(detail);

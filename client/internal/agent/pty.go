@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/Kodecable/ClusterRightHand/client/internal/privileged/wire"
 	"github.com/Kodecable/ClusterRightHand/client/internal/protocol"
 	"github.com/Kodecable/ClusterRightHand/client/internal/pty"
+	"github.com/Kodecable/ClusterRightHand/client/internal/ptyhost"
 	"github.com/Kodecable/ClusterRightHand/client/internal/transport"
 	"github.com/fxamacker/cbor/v2"
 )
@@ -22,15 +22,6 @@ var (
 	ptyMaxBackoff = 30 * time.Second
 )
 
-var (
-	// errPTYPeerEnded means crhs sent [end] or [abort]: only the data connection ends.
-	errPTYPeerEnded = errors.New("crhs ended the terminal data connection")
-	// errPTYStreamLost means the byte streams can no longer line up: crhs's output offset is
-	// outside the ring, or the ring overwrote bytes the connection had not sent yet. The terminal
-	// ends with stream_lost (doc/design/pty.md "crha").
-	errPTYStreamLost = errors.New("the terminal byte stream was lost")
-)
-
 // ptyControl is the control connection the terminal data connections belong to. crhs accepts a
 // terminal data connection only while a control connection is up (doc/design/protocol.md "Data
 // connections").
@@ -40,48 +31,43 @@ type ptyControl struct {
 	negotiated protocol.Set
 }
 
-// ptyWorker keeps one terminal's data connection: it dials after pty.open, continues the two byte
-// streams from the offsets in the handshake, and redials with backoff while the terminal exists and
-// a control connection is up.
-type ptyWorker struct {
-	term   *pty.Terminal
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
 // ptyState is the agent's terminal state. It lives in its own struct so agent.go stays about the
 // control connection and tasks.
 type ptyState struct {
-	mgr    *pty.Manager
-	root   context.Context
-	cancel context.CancelFunc
+	mgr  *pty.Manager
+	host *ptyhost.Host
 
-	mu      sync.Mutex
-	ctrl    *ptyControl
-	workers map[string]*ptyWorker
+	mu   sync.Mutex
+	ctrl *ptyControl
 	// relayed holds the terminals whose process runs in the privileged mode, keyed by terminal id,
 	// from before pty.open is sent until the manager drops the terminal: over the shared forward
 	// connection, or over the native helper started for that terminal.
 	relayed map[string]*relayPTY
-	// wake is a broadcast: wakePTYLocked closes it and installs a fresh channel, so every worker
-	// waiting on the old one wakes, not just one of them.
-	wake    chan struct{}
 	closing bool
 }
 
 // initPTY builds the terminal manager and the per-terminal data connection bookkeeping.
 func (a *Agent) initPTY(opts Options) {
 	s := &a.pty
-	s.root, s.cancel = context.WithCancel(context.Background())
 	s.mgr = pty.NewManager(pty.Options{
 		Env:    opts.Env,
 		Logger: opts.Logger,
 		OnExit: a.onPTYExit,
 		OnDrop: a.onPTYDrop,
 	})
-	s.workers = map[string]*ptyWorker{}
+	var dial ptyhost.DialFunc
+	if opts.PTYDial != nil {
+		dial = func(ctx context.Context, ptyID string, inputReceived uint64) (ptyhost.DataConn, uint64, error) {
+			return opts.PTYDial(ctx, ptyID, inputReceived)
+		}
+	}
+	s.host = ptyhost.New(ptyhost.Options{
+		Dial:       dial,
+		Logger:     opts.Logger,
+		MinBackoff: ptyMinBackoff,
+		MaxBackoff: ptyMaxBackoff,
+	})
 	s.relayed = map[string]*relayPTY{}
-	s.wake = make(chan struct{})
 }
 
 // handlePTYOpen starts a terminal and, once the empty response is on the wire, its data
@@ -312,20 +298,17 @@ func (a *Agent) beginPTY(ctx context.Context, conn *transport.Conn, peer *protoc
 	for i, t := range held {
 		exited[i], _ = t.Exit()
 	}
-	a.pty.mu.Lock()
 	// An exited terminal is served once per control connection, by the fresh loop started below.
 	// Stop its previous loop before announcing this connection, so the two cannot both serve it.
 	for i, t := range held {
-		if !exited[i] {
-			continue
-		}
-		if old := a.pty.workers[t.ID()]; old != nil {
-			old.cancel()
+		if exited[i] {
+			a.pty.host.Stop(t.ID())
 		}
 	}
+	a.pty.mu.Lock()
 	a.pty.ctrl = &ptyControl{ctx: ctx, peer: peer, negotiated: conn.Negotiated}
-	a.wakePTYLocked()
 	a.pty.mu.Unlock()
+	a.pty.host.SetControl(&ptyhost.Control{Ctx: ctx, Peer: peer})
 	for i, t := range held {
 		// A running terminal's waiting worker reuses the wake-up. An exited terminal gets a fresh
 		// loop even if the previous one is still finishing.
@@ -341,8 +324,8 @@ func (a *Agent) endPTY(peer *protocol.Peer) {
 	if a.pty.ctrl != nil && a.pty.ctrl.peer == peer {
 		a.pty.ctrl = nil
 	}
-	a.wakePTYLocked()
 	a.pty.mu.Unlock()
+	a.pty.host.ClearControl(peer)
 }
 
 // onPTYExit emits pty.exited once for a terminal whose process ended. If no control connection is
@@ -372,334 +355,12 @@ func (a *Agent) onPTYExit(t *pty.Terminal) {
 	}
 }
 
-func (a *Agent) ptyControl() *ptyControl {
-	a.pty.mu.Lock()
-	defer a.pty.mu.Unlock()
-	return a.pty.ctrl
-}
-
-// ptyControlOrWake returns the control connection and the channel closed by the next control
-// change. Both are read under one lock, so a change between the two cannot be missed.
-func (a *Agent) ptyControlOrWake() (*ptyControl, <-chan struct{}) {
-	a.pty.mu.Lock()
-	defer a.pty.mu.Unlock()
-	return a.pty.ctrl, a.pty.wake
-}
-
-// ptyWake returns the channel closed by the next control change.
-func (a *Agent) ptyWake() <-chan struct{} {
-	a.pty.mu.Lock()
-	defer a.pty.mu.Unlock()
-	return a.pty.wake
-}
-
-// wakePTYLocked broadcasts a control change to every terminal worker and installs a fresh channel
-// for the next one, so no worker can take another's wake-up. a.pty.mu must be held.
-func (a *Agent) wakePTYLocked() {
-	close(a.pty.wake)
-	a.pty.wake = make(chan struct{})
-}
-
-// startPTYWorker starts the one data connection loop for t, replacing a loop left over from the
-// same id if crhs reopened it. Repeating the call for the same running terminal does nothing.
-// replace restarts the loop even when t already has one: an exited terminal is served once per
-// control connection, and its previous loop may be finishing as the new connection arrives.
 func (a *Agent) startPTYWorker(t *pty.Terminal, replace bool) {
-	if a.opts.PTYDial == nil {
-		return
-	}
-	a.pty.mu.Lock()
-	if old := a.pty.workers[t.ID()]; old != nil {
-		if old.term == t && !replace {
-			a.pty.mu.Unlock()
-			return
-		}
-		old.cancel()
-	}
-	ctx, cancel := context.WithCancel(a.pty.root)
-	w := &ptyWorker{term: t, cancel: cancel, done: make(chan struct{})}
-	a.pty.workers[t.ID()] = w
-	a.pty.mu.Unlock()
-	go func() {
-		defer close(w.done)
-		defer a.forgetPTYWorker(t.ID(), w)
-		a.ptyWorkerLoop(ctx, w)
-	}()
+	a.pty.host.Start(t, replace)
 }
 
 func (a *Agent) stopPTYWorker(id string) {
-	a.pty.mu.Lock()
-	w := a.pty.workers[id]
-	a.pty.mu.Unlock()
-	if w != nil {
-		w.cancel()
-	}
-}
-
-// forgetPTYWorker removes w from the map if it is still the terminal's current worker.
-func (a *Agent) forgetPTYWorker(id string, w *ptyWorker) {
-	a.pty.mu.Lock()
-	if a.pty.workers[id] == w {
-		delete(a.pty.workers, id)
-	}
-	a.pty.mu.Unlock()
-}
-
-// ptyWorkerLoop runs one terminal's data connection for as long as the terminal exists. A control
-// connection change is not a failure: the loop waits for the next connection instead of backing
-// off.
-func (a *Agent) ptyWorkerLoop(ctx context.Context, w *ptyWorker) {
-	backoff := ptyMinBackoff
-	failing := false
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		select {
-		case <-w.term.Gone():
-			return
-		default:
-		}
-		// The wake channel is read with the control connection: a change between reading them
-		// cannot be missed, and a change from before this point cannot cut a later wait short.
-		ctrl, wake := a.ptyControlOrWake()
-		if ctrl == nil {
-			if !a.waitPTYEvent(ctx, w.term, wake) {
-				return
-			}
-			continue
-		}
-		result, err := a.servePTYData(ctx, ctrl, w.term, func() {
-			if failing {
-				a.log.Info("terminal data connection recovered", "id", w.term.ID())
-				failing = false
-				backoff = ptyMinBackoff
-			}
-		})
-		switch result {
-		case ptyServeEnded:
-			return
-		case ptyServeControlLost:
-			continue
-		case ptyServePeerEnded:
-			// crhs closed the data connection on purpose, not because it failed. Do not reconnect
-			// to the same control connection; wait for a new one.
-			if !a.waitPTYControlChange(ctx, w.term, ctrl) {
-				return
-			}
-		case ptyServeDropped:
-			if !failing {
-				a.log.Warn("terminal data connection failed", "id", w.term.ID(), "err", err)
-				failing = true
-			}
-			if !a.waitPTYBackoff(ctx, w.term, backoff) {
-				return
-			}
-			backoff = min(backoff*2, ptyMaxBackoff)
-		}
-	}
-}
-
-// waitPTYEvent waits until a control connection is (re)announced, the terminal is gone, or the
-// agent stops. wake is the broadcast channel current when the caller last checked the control
-// connection, so the announcement cannot be missed.
-func (a *Agent) waitPTYEvent(ctx context.Context, t *pty.Terminal, wake <-chan struct{}) bool {
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.Gone():
-		return false
-	case <-wake:
-		return true
-	}
-}
-
-// waitPTYControlChange waits until ctrl is replaced by another control connection.
-func (a *Agent) waitPTYControlChange(ctx context.Context, t *pty.Terminal, ctrl *ptyControl) bool {
-	for {
-		current, wake := a.ptyControlOrWake()
-		if current != ctrl {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.Gone():
-			return false
-		case <-wake:
-		}
-	}
-}
-
-// waitPTYBackoff waits before the next redial. A control change cuts the wait short: a new
-// connection is dialed at once. The broadcast channel is taken when the wait starts, so a change
-// from before it does not cut it short.
-func (a *Agent) waitPTYBackoff(ctx context.Context, t *pty.Terminal, delay time.Duration) bool {
-	wake := a.ptyWake()
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.Gone():
-		return false
-	case <-timer.C:
-		return true
-	case <-wake:
-		return true
-	}
-}
-
-// ptyServeResult classifies why servePTYData returned.
-type ptyServeResult int
-
-const (
-	// ptyServeDropped means the connection failed or fell behind; the worker redials after a
-	// backoff.
-	ptyServeDropped ptyServeResult = iota
-	// ptyServeEnded means the terminal's output ended and [end] was sent; no more connections.
-	ptyServeEnded
-	// ptyServeControlLost means the control connection ended; wait for the next one.
-	ptyServeControlLost
-	// ptyServePeerEnded means crhs ended the data connection; wait for a new control connection.
-	ptyServePeerEnded
-)
-
-// servePTYData runs one data connection until it ends. The handshake continues both byte streams:
-// crha sends how many input bytes it received and receives how many output bytes crhs received, so
-// crha then sends exactly the output crhs is missing (doc/design/pty.md "crha"). A connection whose
-// offset is outside crha's ring buffer answers [abort, stream_lost]: nothing is replayed.
-func (a *Agent) servePTYData(ctx context.Context, ctrl *ptyControl, t *pty.Terminal, connected func()) (ptyServeResult, error) {
-	// The attempt ends when its control connection ends, when the agent stops, or when the
-	// terminal is dropped.
-	actx, cancel := context.WithCancel(ctrl.ctx)
-	defer cancel()
-	go func() {
-		select {
-		case <-ctx.Done():
-			cancel()
-		case <-t.Gone():
-			cancel()
-		case <-actx.Done():
-		}
-	}()
-
-	conn, outOff, err := a.opts.PTYDial(actx, t.ID(), t.InputReceived())
-	if err != nil {
-		if terminalGone(t) || a.ptyAttemptLost(actx, ctrl) {
-			return ptyServeControlLost, err
-		}
-		return ptyServeDropped, err
-	}
-	defer func() { _ = conn.Close("terminal data connection closed") }()
-	connected()
-
-	// crhs must name a byte the ring still holds. Anything else means output it never received was
-	// already overwritten: the stream cannot continue without a gap.
-	start, end := t.Ring().Range()
-	if outOff < start || outOff > end {
-		_ = writeDataFrame(actx, conn, protocol.DataFrame{Kind: protocol.DataFrameAbort, Code: protocol.PTYStreamLost})
-		return ptyServeDropped, errPTYStreamLost
-	}
-
-	recvErr := make(chan error, 1)
-	go func() { recvErr <- a.recvPTYInput(actx, conn, t) }()
-	sendErr := make(chan error, 1)
-	go func() { sendErr <- a.sendPTYOutput(actx, conn, t, outOff) }()
-	select {
-	case err := <-sendErr:
-		if err == nil {
-			return ptyServeEnded, nil
-		}
-		return a.ptyAttemptResult(actx, ctrl, t, err)
-	case err := <-recvErr:
-		if errors.Is(err, errPTYPeerEnded) {
-			return ptyServePeerEnded, nil
-		}
-		return a.ptyAttemptResult(actx, ctrl, t, err)
-	}
-}
-
-// ptyAttemptLost reports whether an attempt's context ended because its control connection did,
-// rather than because the connection itself failed.
-func (a *Agent) ptyAttemptLost(actx context.Context, ctrl *ptyControl) bool {
-	return actx.Err() != nil && (ctrl.ctx.Err() != nil || a.ptyControl() != ctrl)
-}
-
-func (a *Agent) ptyAttemptResult(actx context.Context, ctrl *ptyControl, t *pty.Terminal, err error) (ptyServeResult, error) {
-	if errors.Is(err, errPTYPeerEnded) {
-		return ptyServePeerEnded, nil
-	}
-	// A terminal crhs closed is not a connection failure: cancellation is expected, and the worker
-	// exits on its next turn without warning.
-	if terminalGone(t) || a.ptyAttemptLost(actx, ctrl) {
-		return ptyServeControlLost, err
-	}
-	return ptyServeDropped, err
-}
-
-// terminalGone reports whether the terminal was dropped, so its data connection must not be
-// redialed.
-func terminalGone(t *pty.Terminal) bool {
-	select {
-	case <-t.Gone():
-		return true
-	default:
-		return false
-	}
-}
-
-// sendPTYOutput forwards the ring to crhs from off, in order. When the ring overwrote bytes this
-// connection had not sent yet, it answers [abort, stream_lost] and the terminal ends; [end] follows
-// the terminal's last byte.
-func (a *Agent) sendPTYOutput(ctx context.Context, conn DataConn, t *pty.Terminal, off uint64) error {
-	for {
-		data, ok := t.Ring().ReadAt(off, protocol.DataChunkBytes)
-		if !ok {
-			_ = writeDataFrame(ctx, conn, protocol.DataFrame{Kind: protocol.DataFrameAbort, Code: protocol.PTYStreamLost})
-			return errPTYStreamLost
-		}
-		if len(data) > 0 {
-			if err := writeDataFrame(ctx, conn, protocol.DataFrame{Kind: protocol.DataFrameData, Bytes: data}); err != nil {
-				return err
-			}
-			off += uint64(len(data))
-			continue
-		}
-		if t.Ended() {
-			return writeDataFrame(ctx, conn, protocol.DataFrame{Kind: protocol.DataFrameEnd})
-		}
-		select {
-		case <-t.Ring().Wake():
-		case <-t.OutputDone():
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
-// recvPTYInput writes crhs's input to the PTY in arrival order. [end] and [abort] end only the
-// data connection, never the terminal.
-func (a *Agent) recvPTYInput(ctx context.Context, conn DataConn, t *pty.Terminal) error {
-	for {
-		frame, err := readDataFrame(ctx, conn)
-		if err != nil {
-			return err
-		}
-		switch frame.Kind {
-		case protocol.DataFrameData:
-			if len(frame.Bytes) == 0 {
-				continue
-			}
-			if _, err := t.Write(frame.Bytes); err != nil {
-				return err
-			}
-		case protocol.DataFrameEnd, protocol.DataFrameAbort:
-			return errPTYPeerEnded
-		default:
-			return fmt.Errorf("unknown terminal data frame %q", frame.Kind)
-		}
-	}
+	a.pty.host.Stop(id)
 }
 
 // shutdownPTY stops every data connection and closes every terminal, and with it every process
@@ -708,21 +369,6 @@ func (a *Agent) shutdownPTY() {
 	a.pty.mu.Lock()
 	a.pty.closing = true
 	a.pty.mu.Unlock()
-	a.pty.cancel()
-
-	a.pty.mu.Lock()
-	workers := make([]*ptyWorker, 0, len(a.pty.workers))
-	for _, w := range a.pty.workers {
-		workers = append(workers, w)
-	}
-	a.pty.mu.Unlock()
-	deadline := time.After(10 * time.Second)
-	for _, w := range workers {
-		select {
-		case <-w.done:
-		case <-deadline:
-			a.log.Warn("terminal data connection did not stop", "id", w.term.ID())
-		}
-	}
+	a.pty.host.Shutdown(10 * time.Second)
 	a.pty.mgr.Shutdown()
 }

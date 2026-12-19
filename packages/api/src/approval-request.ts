@@ -8,6 +8,7 @@
 import type { z } from "zod";
 import type {
 	ApprovalAlwaysAllowSchema,
+	ApprovalHostSchema,
 	ApprovalRequestJobSchema,
 	ApprovalRequestSchema,
 	ApprovalReviewSummarySchema,
@@ -17,6 +18,7 @@ export type { RequestSource } from "./request-source.ts";
 export type { TaskAction } from "./task-action.ts";
 
 export type ApprovalAlwaysAllow = z.infer<typeof ApprovalAlwaysAllowSchema>;
+export type ApprovalHost = z.infer<typeof ApprovalHostSchema>;
 export type ApprovalReviewSummary = z.infer<typeof ApprovalReviewSummarySchema>;
 export type ApprovalRequestJob = z.infer<typeof ApprovalRequestJobSchema>;
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;

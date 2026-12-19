@@ -44,7 +44,8 @@ function node(overrides: Partial<PublicNode>): PublicNode {
 
 describe("terminalStateLabel", () => {
 	test("labels every lifecycle state", () => {
-		expect(terminalStateLabel(i18n, "opening")).toBe("Opening");
+		expect(terminalStateLabel(i18n, "pending")).toBe("Opening");
+		expect(terminalStateLabel(i18n, "awaiting_guest")).toBe("Awaiting guest");
 		expect(terminalStateLabel(i18n, "running")).toBe("Running");
 		expect(terminalStateLabel(i18n, "exited")).toBe("Exited");
 	});
@@ -53,8 +54,9 @@ describe("terminalStateLabel", () => {
 		expect(terminalStateLabel(i18n, "something_else")).toBe("something_else");
 	});
 
-	test("tones opening as a wait and running as healthy", () => {
-		expect(terminalStateTone("opening")).toBe("warn");
+	test("tones pending/awaiting_guest as a wait and running as healthy", () => {
+		expect(terminalStateTone("pending")).toBe("warn");
+		expect(terminalStateTone("awaiting_guest")).toBe("warn");
 		expect(terminalStateTone("running")).toBe("info");
 		expect(terminalStateTone("exited")).toBe("muted");
 	});

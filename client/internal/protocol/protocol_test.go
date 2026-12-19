@@ -40,11 +40,24 @@ func TestRequiredNames(t *testing.T) {
 	if Major := ProtocolMajor; Major != 1 {
 		t.Fatalf("ProtocolMajor = %d, want 1", Major)
 	}
-	if Minor := ProtocolMinor; Minor != 2 {
-		t.Fatalf("ProtocolMinor = %d, want 2", Minor)
+	if Minor := ProtocolMinor; Minor != 3 {
+		t.Fatalf("ProtocolMinor = %d, want 3", Minor)
 	}
 	if PTYNoiseProloguePrefix != "crh-pty/1" {
 		t.Fatalf("PTYNoiseProloguePrefix = %q, want crh-pty/1", PTYNoiseProloguePrefix)
+	}
+	if GuestNoiseProloguePrefix != "crh-guest/1" {
+		t.Fatalf("GuestNoiseProloguePrefix = %q, want crh-guest/1", GuestNoiseProloguePrefix)
+	}
+	if GuestPTYNoiseProloguePrefix != "crh-guest-pty/1" {
+		t.Fatalf("GuestPTYNoiseProloguePrefix = %q, want crh-guest-pty/1", GuestPTYNoiseProloguePrefix)
+	}
+	wantGuest := []string{"guest.accept", "guest.decline", "ping", "pty.close", "pty.exited", "pty.resize"}
+	if got := RequiredNamesFor(ProfileGuest); !slices.Equal(got, wantGuest) {
+		t.Fatalf("RequiredNamesFor(ProfileGuest) = %v, want %v", got, wantGuest)
+	}
+	if got := OfferedNamesFor(ProfileGuest); !slices.Equal(got, wantGuest) {
+		t.Fatalf("OfferedNamesFor(ProfileGuest) = %v, want %v", got, wantGuest)
 	}
 }
 

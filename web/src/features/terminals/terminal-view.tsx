@@ -215,8 +215,9 @@ export function TerminalView({
 	const callbacks = useRef({ onState, onExited, onClosed, onError });
 	callbacks.current = { onState, onExited, onClosed, onError };
 	// The setup effect uses the size current when it starts; later sizes come from the effect below.
-	const setupSize = useRef(terminal.size);
-	setupSize.current = terminal.size;
+	const initialSize = terminal.size ?? { rows: 24, cols: 80 };
+	const setupSize = useRef(initialSize);
+	setupSize.current = initialSize;
 
 	useImperativeHandle(
 		ref,
@@ -502,14 +503,16 @@ export function TerminalView({
 	}, [terminal.id, sticky, sizing]);
 
 	// The server's answer to an explicit resize (and every viewer's state frame) changes the grid.
+	const sizeCols = terminal.size?.cols;
+	const sizeRows = terminal.size?.rows;
 	useEffect(() => {
 		const term = terminalRef.current;
-		if (term === undefined) return;
-		if (term.cols !== terminal.size.cols || term.rows !== terminal.size.rows) {
-			term.resize(terminal.size.cols, terminal.size.rows);
+		if (term === undefined || sizeCols === undefined || sizeRows === undefined) return;
+		if (term.cols !== sizeCols || term.rows !== sizeRows) {
+			term.resize(sizeCols, sizeRows);
 		}
 		fitFontRef.current?.();
-	}, [terminal.size.cols, terminal.size.rows]);
+	}, [sizeCols, sizeRows]);
 
 	return (
 		<div className={cn(sizing.root)} data-testid="terminal-view" data-mode={mode}>

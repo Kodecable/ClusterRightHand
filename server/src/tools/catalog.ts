@@ -237,21 +237,31 @@ const ptySizeField = z
 const ptyOpenTool = define({
 	name: "pty_open",
 	description:
-		"Open an interactive terminal on a node and return its id. `idle_timeout` (seconds) is required: the " +
-		"terminal closes when nobody is attached, no pty_watch runs and every session that created or is " +
-		"associated with it is idle for that long. A privileged terminal is authorized once at open and may " +
-		"wait for the user's approval and signature. Use a terminal only for work that needs a shell kept open; " +
-		"one-off commands are exec.",
+		"Open an interactive terminal on a node (specify `node`), or create a temporary guest terminal invite " +
+		"(specify `guest: true`, mutually exclusive with `node`) for the user to join locally via `crhu pty <url>`. " +
+		"`idle_timeout` (seconds) is required: for a node terminal it starts when open, and for a guest terminal it " +
+		"starts counting when `crhu` joins. A guest terminal cannot take `argv` or `privileged: true`. Use a terminal " +
+		"only for work that needs a shell kept open; one-off commands are exec.",
 	input: z.object({
-		node: z.string().describe("A node name or id you have access to"),
+		node: z.string().optional().describe("A node name or id you have access to (mutually exclusive with guest)"),
+		guest: z.boolean().optional().describe("Create a guest terminal invite for local crhu attachment"),
 		argv: z
 			.array(z.string())
 			.max(64)
 			.optional()
-			.describe("The command to run; omitted starts the identity's login shell"),
-		privileged: z.boolean().optional().describe("Open it in the node's privileged mode, after its authorization"),
+			.describe("The command to run (node terminals only); omitted starts the identity's login shell"),
+		privileged: z
+			.boolean()
+			.optional()
+			.describe("Open it in the node's privileged mode (node terminals only), after its authorization"),
 		size: ptySizeField.optional(),
-		idle_timeout: z.number().int().min(1).describe("Seconds of idleness before the terminal closes; required"),
+		idle_timeout: z
+			.number()
+			.int()
+			.min(1)
+			.describe(
+				"Seconds of idleness before the terminal closes (for guest terminals, starts when crhu joins); required",
+			),
 	}),
 	readOnly: false,
 	agentOnly: true,

@@ -29,7 +29,7 @@ import { useSubmitAuthorization } from "@/features/authorizations/api";
 import { errorMessage, isNotFound } from "@/lib/api/client";
 import { usePageTitle } from "@/lib/page-title";
 import { useAuth } from "@/lib/session";
-import { terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
+import { terminalHeading, terminalHostLabel, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
 import { linkClass } from "@/lib/utils";
 import {
 	terminalKeys,
@@ -44,6 +44,7 @@ import {
 	useUnassociateSession,
 } from "./api";
 import { MAX_DIMENSION, type TerminalDimensions } from "./fit";
+import { GuestClaimConflictAlert, GuestInvitePanel } from "./guest-invite-panel";
 import { NewTerminalDialog } from "./new-terminal-dialog";
 import { terminalSignatureRequest } from "./signature";
 import { type TerminalLiveState, TerminalView, type TerminalViewHandle } from "./terminal-view";
@@ -58,10 +59,23 @@ export function TerminalsPage() {
 		() => [
 			{
 				id: "node",
-				header: t`Node`,
+				header: t`Host`,
 				minSize: 140,
-				cell: ({ row }) => <span className="block truncate">{row.original.nodeName ?? row.original.nodeId}</span>,
-				meta: { title: (terminal: PtyView) => terminal.nodeName ?? terminal.nodeId },
+				cell: ({ row }) => {
+					const host = row.original.host;
+					if (host.kind === "guest") {
+						return (
+							<span className="flex min-w-0 items-center gap-1.5">
+								<span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium">
+									<Trans>Guest</Trans>
+								</span>
+								<span className="min-w-0 truncate text-muted-foreground">{host.hostname ?? host.phase}</span>
+							</span>
+						);
+					}
+					return <span className="block truncate">{host.nodeName ?? host.nodeId}</span>;
+				},
+				meta: { title: (terminal: PtyView) => terminalHostLabel(terminal.host) },
 			},
 			{
 				id: "title",
@@ -172,7 +186,7 @@ export function TerminalsPage() {
 				error={terminals.isError ? terminals.error : undefined}
 				onRetry={() => void terminals.refetch()}
 				rowLink={(terminal) => ({ to: "/terminals/$id", params: { id: terminal.id } })}
-				rowLabel={(terminal) => terminal.nodeName ?? terminal.nodeId}
+				rowLabel={(terminal) => terminalHostLabel(terminal.host)}
 				empty={
 					<EmptyState
 						bare
@@ -374,7 +388,7 @@ export function TerminalPage() {
 	const viewer = useRef<TerminalViewHandle>(null);
 	const announcedTitle = useRef<string | undefined>(undefined);
 
-	const nodeLabel = view === undefined ? "" : (view.nodeName ?? view.nodeId);
+	const nodeLabel = view === undefined ? "" : terminalHostLabel(view.host);
 	const title = live?.title ?? view?.title ?? "";
 	const loginShell = t`Login shell`;
 	const terminalLabel = t`Terminal`;
@@ -393,8 +407,8 @@ export function TerminalPage() {
 	const applyResized = (updated: PtyView) => {
 		setLive((previous) => ({
 			...previous,
-			rows: updated.size.rows,
-			cols: updated.size.cols,
+			rows: updated.size?.rows,
+			cols: updated.size?.cols,
 			state: updated.state,
 		}));
 		refresh();
@@ -453,7 +467,7 @@ export function TerminalPage() {
 	}
 	if (view === undefined) return null;
 
-	const currentSize: PtySize = size ?? view.size;
+	const currentSize: PtySize | null = size ?? view.size;
 	// Both explicit resizes need a running terminal: the server rejects one otherwise, and the meta
 	// line shows plain text until there is something to resize.
 	const running = (liveState ?? view.state) === "running";
@@ -515,34 +529,52 @@ export function TerminalPage() {
 					{terminalStateLabel(i18n, liveState ?? view.state)}
 				</StatusText>
 				<span aria-hidden="true">·</span>
-				<span className="inline-flex min-w-0 items-center gap-1">
-					<Trans>Node</Trans>
-					<InternalLink to="/nodes/$nodeId" params={{ nodeId: view.nodeId }} className="truncate">
-						{view.nodeName ?? view.nodeId}
-					</InternalLink>
-				</span>
-				<span aria-hidden="true">·</span>
-				<span data-testid="terminal-size" className="inline-flex min-w-0 items-baseline">
-					{running ? (
-						<Trans>
-							Size:{" "}
-							<button
-								type="button"
-								className={linkClass}
-								aria-label={t`Resize terminal`}
-								aria-haspopup="dialog"
-								data-testid="terminal-size-button"
-								onClick={() => setResizing(true)}
-							>
-								{currentSize.cols} × {currentSize.rows}
-							</button>
-						</Trans>
-					) : (
-						<Trans>
-							Size: {currentSize.cols} × {currentSize.rows}
-						</Trans>
-					)}
-				</span>
+				{view.host.kind === "node" ? (
+					<span className="inline-flex min-w-0 items-center gap-1">
+						<Trans>Node</Trans>
+						<InternalLink to="/nodes/$nodeId" params={{ nodeId: view.host.nodeId }} className="truncate">
+							{view.host.nodeName ?? view.host.nodeId}
+						</InternalLink>
+					</span>
+				) : (
+					<span className="inline-flex min-w-0 items-center gap-1" data-testid="terminal-guest-host">
+						<span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium">
+							<Trans>Guest</Trans>
+						</span>
+						{view.host.hostname && (
+							<span className="truncate">
+								{view.host.hostname} ({t`untrusted`})
+							</span>
+						)}
+						<span>· {view.host.connected ? t`Connected` : t`Disconnected`}</span>
+					</span>
+				)}
+				{currentSize !== null && (
+					<>
+						<span aria-hidden="true">·</span>
+						<span data-testid="terminal-size" className="inline-flex min-w-0 items-baseline">
+							{running ? (
+								<Trans>
+									Size:{" "}
+									<button
+										type="button"
+										className={linkClass}
+										aria-label={t`Resize terminal`}
+										aria-haspopup="dialog"
+										data-testid="terminal-size-button"
+										onClick={() => setResizing(true)}
+									>
+										{currentSize.cols} × {currentSize.rows}
+									</button>
+								</Trans>
+							) : (
+								<Trans>
+									Size: {currentSize.cols} × {currentSize.rows}
+								</Trans>
+							)}
+						</span>
+					</>
+				)}
 				<span aria-hidden="true">·</span>
 				<span className="inline-flex min-w-0 items-center gap-1">
 					<Trans>User</Trans>
@@ -575,6 +607,7 @@ export function TerminalPage() {
 				</p>
 			)}
 			<ErrorText error={attachError} />
+			<GuestClaimConflictAlert terminal={view} />
 			{signatureRequest !== undefined && (
 				<SignaturePanel
 					request={signatureRequest}
@@ -612,7 +645,7 @@ export function TerminalPage() {
 					)}
 				</>
 			)}
-			{view.state !== "opening" && (
+			{(view.state === "running" || view.state === "exited") && (
 				<TerminalView
 					mode="page"
 					ref={viewer}
@@ -630,7 +663,10 @@ export function TerminalPage() {
 					onError={(message) => setAttachError(message)}
 				/>
 			)}
-			{view.state === "opening" && signatureRequest === undefined && (
+			{view.state === "awaiting_guest" && view.host.kind === "guest" && (
+				<GuestInvitePanel terminal={view} onChanged={refresh} />
+			)}
+			{view.state === "pending" && signatureRequest === undefined && (
 				<Panel className="flex items-center gap-2 text-sm text-muted-foreground">
 					<Trans>Waiting for the terminal to open…</Trans>
 				</Panel>
@@ -642,7 +678,7 @@ export function TerminalPage() {
 					<ViewerList viewers={viewers} />
 				</Panel>
 			</div>
-			{resizing && (
+			{resizing && currentSize !== null && (
 				<ResizeTerminalDialog
 					terminal={view}
 					size={currentSize}
@@ -796,7 +832,7 @@ function ConfirmCloseDialog({
 		<ConfirmDialog
 			open={open}
 			onOpenChange={onOpenChange}
-			title={t`Close the terminal on ${terminal.nodeName ?? terminal.nodeId}?`}
+			title={t`Close the terminal on ${terminalHostLabel(terminal.host)}?`}
 			description={<Trans>The process ends now, with every program running inside it, and the terminal is gone.</Trans>}
 			confirmLabel={<Trans>Close terminal</Trans>}
 			busy={busy}

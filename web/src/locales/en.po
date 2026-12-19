@@ -129,16 +129,6 @@ msgstr "{0} {id}"
 msgid "{0} gains the node access this user group grants."
 msgstr "{0} gains the node access this user group grants."
 
-#. placeholder {0}: filteredLines.length
-#: src/features/logs/pages.tsx
-#~ msgid "{0} line(s)"
-#~ msgstr "{0} line(s)"
-
-#. placeholder {0}: Math.round(terminal.idleTimeoutMs / 60_000)
-#: src/features/terminals/pages.tsx
-#~ msgid "{0} min"
-#~ msgstr "{0} min"
-
 #. placeholder {0}: tools.width
 #: src/features/session-tools/splitter.tsx
 msgid "{0} pixels wide"
@@ -707,6 +697,11 @@ msgstr "All users"
 msgid "Allow"
 msgstr "Allow"
 
+#. placeholder {0}: defaults.pty.guestEnabled ? t`on` : t`off`
+#: src/features/system-settings/terminals-section.tsx
+msgid "Allow attaching local terminals via crhu one-time invites. Default: {0}."
+msgstr "Allow attaching local terminals via crhu one-time invites. Default: {0}."
+
 #. placeholder {0}: index + 1
 #: src/features/system-settings/passkeys-section.tsx
 msgid "Allowed origin {0}"
@@ -1054,10 +1049,6 @@ msgstr "Auto Review is reviewing this request"
 msgid "Auto Review is reviewing…"
 msgstr "Auto Review is reviewing…"
 
-#: src/features/logs/pages.tsx
-#~ msgid "Auto-refresh"
-#~ msgstr "Auto-refresh"
-
 #: src/features/nodes/node-metrics.tsx
 #: src/features/settings/extension-dialog.tsx
 #: src/features/settings/extensions.tsx
@@ -1093,6 +1084,10 @@ msgstr "Awaiting approval"
 #: src/components/status-badge.tsx
 msgid "Awaiting authorization"
 msgstr "Awaiting authorization"
+
+#: src/lib/terminal-format.ts
+msgid "Awaiting guest"
+msgstr "Awaiting guest"
 
 #: src/features/nodes/ssh-wizard.tsx
 msgid "Back"
@@ -1473,6 +1468,11 @@ msgstr "Choose users"
 msgid "Choose users or user groups"
 msgstr "Choose users or user groups"
 
+#. placeholder {0}: terminal.host.hostname ?? "unknown"
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Claimed by {0} (untrusted). Waiting for the user to confirm in crhu."
+msgstr "Claimed by {0} (untrusted). Waiting for the user to confirm in crhu."
+
 #: src/features/tokens/create-token-dialog.tsx
 msgid "Claude Code command"
 msgstr "Claude Code command"
@@ -1518,7 +1518,7 @@ msgstr "Close {label}"
 msgid "Close terminal"
 msgstr "Close terminal"
 
-#. placeholder {0}: terminal.nodeName ?? terminal.nodeId
+#. placeholder {0}: terminalHostLabel(terminal.host)
 #: src/features/terminals/pages.tsx
 msgid "Close the terminal on {0}?"
 msgstr "Close the terminal on {0}?"
@@ -1535,10 +1535,6 @@ msgstr "Cluster"
 msgid "Collapse the subagent's jobs"
 msgstr "Collapse the subagent's jobs"
 
-#: src/features/session-tools/tabs.tsx
-#~ msgid "Collapse the tools"
-#~ msgstr "Collapse the tools"
-
 #: src/features/system-settings/metrics-section.tsx
 msgid "Collect host metrics"
 msgstr "Collect host metrics"
@@ -1549,9 +1545,14 @@ msgid "Columns"
 msgstr "Columns"
 
 #: src/features/authorizations/pages.tsx
+#: src/features/terminals/guest-invite-panel.tsx
 #: src/features/terminals/new-terminal-panel.tsx
 msgid "Command"
 msgstr "Command"
+
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Command (stdin)"
+msgstr "Command (stdin)"
 
 #: src/components/task-form-fields.tsx
 msgid "Command line (split into argv)"
@@ -1609,6 +1610,10 @@ msgstr "Confirm"
 msgid "Confirm every host fingerprint first."
 msgstr "Confirm every host fingerprint first."
 
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Confirmation deadline: <0/>."
+msgstr "Confirmation deadline: <0/>."
+
 #: src/features/settings/extensions.tsx
 msgid "Connect a Streamable HTTP MCP server to give sessions external tools."
 msgstr "Connect a Streamable HTTP MCP server to give sessions external tools."
@@ -1619,13 +1624,9 @@ msgstr "Connect Claude Code with:"
 
 #: src/features/channels/channels-page.tsx
 #: src/features/settings/extensions.tsx
+#: src/features/terminals/pages.tsx
 msgid "Connected"
 msgstr "Connected"
-
-#. placeholder {0}: formatDateTimeSeconds(iso, locale)
-#: src/features/nodes/node-last-seen.tsx
-#~ msgid "Connected since {0}"
-#~ msgstr "Connected since {0}"
 
 #: src/features/channels/channels-page.tsx
 #: src/features/settings/extensions.tsx
@@ -1717,10 +1718,6 @@ msgstr "Copy fingerprint"
 msgid "Copy key ID {0}"
 msgstr "Copy key ID {0}"
 
-#: src/features/logs/pages.tsx
-#~ msgid "Copy logs"
-#~ msgstr "Copy logs"
-
 #: src/features/sessions/transcript-row.tsx
 msgid "Copy message"
 msgstr "Copy message"
@@ -1761,10 +1758,6 @@ msgstr "Copy token"
 #: src/features/signing-credentials/trust-config-dialog.tsx
 msgid "Copy trust config"
 msgstr "Copy trust config"
-
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Cores"
-#~ msgstr "Cores"
 
 #: src/components/task-facts.tsx
 msgid "cosignature available"
@@ -1970,7 +1963,7 @@ msgstr "Default prompt and protocol"
 
 #. placeholder {0}: defaults.metrics.enabled ? t`on` : t`off`
 #. placeholder {0}: defaults.pty.enabled ? t`on` : t`off`
-#. placeholder {0}: defaults.pty.maxPerNode
+#. placeholder {0}: defaults.pty.maxGuests
 #: src/features/system-settings/metrics-section.tsx
 #: src/features/system-settings/repetition-detection-section.tsx
 #: src/features/system-settings/terminals-section.tsx
@@ -2205,6 +2198,10 @@ msgstr "Disabled"
 msgid "Disabled channels stop polling or disconnect."
 msgstr "Disabled channels stop polling or disconnect."
 
+#: src/features/terminals/pages.tsx
+msgid "Disconnected"
+msgstr "Disconnected"
+
 #: src/features/nodes/node-card.tsx
 #: src/features/nodes/node-metrics.tsx
 msgid "Disk usage"
@@ -2349,6 +2346,10 @@ msgstr "Empty: the server's own description, once it has been listed"
 msgid "Enable"
 msgstr "Enable"
 
+#: src/features/system-settings/terminals-section.tsx
+msgid "Enable guest terminals"
+msgstr "Enable guest terminals"
+
 #: src/features/system-settings/repetition-detection-section.tsx
 msgid "Enable repetition detection"
 msgstr "Enable repetition detection"
@@ -2399,10 +2400,6 @@ msgstr "Enter a display name."
 msgid "Enter a duration of at least 1 day, or choose Keep forever."
 msgstr "Enter a duration of at least 1 day, or choose Keep forever."
 
-#: src/features/system-settings/terminals-section.tsx
-msgid "Enter a duration such as 1h or 10m."
-msgstr "Enter a duration such as 1h or 10m."
-
 #: src/features/system-settings/metrics-section.tsx
 msgid "Enter a duration such as 24h or 7d."
 msgstr "Enter a duration such as 24h or 7d."
@@ -2414,6 +2411,10 @@ msgstr "Enter a duration such as 60s or 5m."
 #: src/features/system-settings/attachments-section.tsx
 msgid "Enter a duration such as 7d."
 msgstr "Enter a duration such as 7d."
+
+#: src/features/system-settings/terminals-section.tsx
+msgid "Enter a duration up to 24d, such as 1h or 10m."
+msgstr "Enter a duration up to 24d, such as 1h or 10m."
 
 #: src/features/sessions/budget-dialog.tsx
 #: src/features/sessions/quota-panel.tsx
@@ -2696,14 +2697,6 @@ msgstr "Files for new users"
 msgid "Files in {loadingLabel}"
 msgstr "Files in {loadingLabel}"
 
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Filesystem {name}"
-#~ msgstr "Filesystem {name}"
-
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Filesystems"
-#~ msgstr "Filesystems"
-
 #: src/features/audit/pages.tsx
 msgid "Filter"
 msgstr "Filter"
@@ -2863,6 +2856,26 @@ msgstr "Grantee"
 msgid "Group"
 msgstr "Group"
 
+#: src/features/terminals/pages.tsx
+msgid "Guest"
+msgstr "Guest"
+
+#: src/features/terminals/new-terminal-panel.tsx
+msgid "Guest terminal"
+msgstr "Guest terminal"
+
+#: src/lib/action-text.ts
+msgid "Guest terminal invite"
+msgstr "Guest terminal invite"
+
+#: src/features/system-settings/terminals-section.tsx
+msgid "Guest terminals in total"
+msgstr "Guest terminals in total"
+
+#: src/features/system-settings/terminals-section.tsx
+msgid "Guest terminals per user"
+msgstr "Guest terminals per user"
+
 #: src/features/settings/extension-dialog.tsx
 #: src/features/settings/provider-dialog.tsx
 msgid "Header"
@@ -2906,6 +2919,7 @@ msgid "Hop"
 msgstr "Hop"
 
 #: src/features/nodes/ssh-route-editor.tsx
+#: src/features/terminals/pages.tsx
 msgid "Host"
 msgstr "Host"
 
@@ -2971,10 +2985,6 @@ msgstr "Identity headers"
 msgid "Idle"
 msgstr "Idle"
 
-#: src/features/terminals/pages.tsx
-#~ msgid "Idle timeout"
-#~ msgstr "Idle timeout"
-
 #: src/features/nodes/pages.tsx
 msgid "ignored (SSH)"
 msgstr "ignored (SSH)"
@@ -3000,10 +3010,6 @@ msgstr "In progress"
 msgid "In-memory 1024-line log buffer, for deployment debugging only."
 msgstr "In-memory 1024-line log buffer, for deployment debugging only."
 
-#: src/features/logs/pages.tsx
-#~ msgid "In-memory server and HTTP access logs (up to 1024 lines each) for deployment debugging."
-#~ msgstr "In-memory server and HTTP access logs (up to 1024 lines each) for deployment debugging."
-
 #: src/features/tasks/pages.tsx
 msgid "Include file browsing"
 msgstr "Include file browsing"
@@ -3028,6 +3034,10 @@ msgstr "Interrupted"
 #: src/features/auth/api.ts
 msgid "Invalid username or password."
 msgstr "Invalid username or password."
+
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Invite expires at <0/>."
+msgstr "Invite expires at <0/>."
 
 #: src/features/authorizations/issue-dialog.tsx
 #: src/features/authorizations/pages.tsx
@@ -3514,10 +3524,6 @@ msgstr "Members of {0}"
 msgid "Memory"
 msgstr "Memory"
 
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Memory total"
-#~ msgstr "Memory total"
-
 #: src/features/nodes/node-card.tsx
 #: src/features/nodes/node-metrics.tsx
 msgid "Memory usage"
@@ -3817,10 +3823,6 @@ msgstr "Next attempt"
 msgid "Next reset {0}"
 msgstr "Next reset {0}"
 
-#: src/features/nodes/node-traffic.tsx
-#~ msgid "Next reset {nextReset}"
-#~ msgstr "Next reset {nextReset}"
-
 #: src/features/schedules/pages.tsx
 msgid "Next run"
 msgstr "Next run"
@@ -3836,10 +3838,6 @@ msgstr "No"
 #: src/features/nodes/access-grants.tsx
 msgid "No access grants"
 msgstr "No access grants"
-
-#: src/features/terminals/new-terminal-dialog.tsx
-#~ msgid "No active crha node is available to you."
-#~ msgstr "No active crha node is available to you."
 
 #: src/features/tokens/pages.tsx
 msgid "No API tokens yet"
@@ -4065,10 +4063,6 @@ msgstr "No tasks yet"
 msgid "No terminals yet"
 msgstr "No terminals yet"
 
-#: src/features/session-tools/open-terminal-dialog.tsx
-#~ msgid "No terminals yet. New terminal opens one."
-#~ msgstr "No terminals yet. New terminal opens one."
-
 #: src/features/session-tools/open-terminal-panel.tsx
 msgid "No terminals yet. The New tab opens one."
 msgstr "No terminals yet. The New tab opens one."
@@ -4109,10 +4103,6 @@ msgstr "Node"
 #: src/features/nodes/access-grants.tsx
 msgid "Node access"
 msgstr "Node access"
-
-#: src/features/session-tools/launcher.tsx
-#~ msgid "Node files"
-#~ msgstr "Node files"
 
 #: src/components/entity-picker/entity-picker.tsx
 #: src/features/nodes/access-grants.tsx
@@ -4165,6 +4155,10 @@ msgstr "Node or node group"
 #: src/features/nodes/node-tasks.tsx
 msgid "Node tasks"
 msgstr "Node tasks"
+
+#: src/features/terminals/new-terminal-panel.tsx
+msgid "Node terminal"
+msgstr "Node terminal"
 
 #: src/features/nodes/pages.tsx
 msgid "Node view"
@@ -4341,6 +4335,10 @@ msgstr "on"
 msgid "On behalf of"
 msgstr "On behalf of"
 
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "On multi-user machines, pass the link via stdin to avoid process-list exposure:"
+msgstr "On multi-user machines, pass the link via stdin to avoid process-list exposure:"
+
 #: src/features/library/library-section.tsx
 #: src/features/library/limits-dialog.tsx
 msgid "One file"
@@ -4432,6 +4430,10 @@ msgstr "Open a session before setting a goal."
 msgid "Open a terminal on a crha node to run an interactive shell."
 msgstr "Open a terminal on a crha node to run an interactive shell."
 
+#: src/features/terminals/new-terminal-panel.tsx
+msgid "Open a terminal on your local machine via crhu."
+msgstr "Open a terminal on your local machine via crhu."
+
 #: src/components/task-facts.tsx
 msgid "Open approval page"
 msgstr "Open approval page"
@@ -4477,10 +4479,6 @@ msgstr "Open the task group"
 #: src/features/nodes/node-trust.tsx
 msgid "open until <0/> (opened by uid {0} at <1/>)"
 msgstr "open until <0/> (opened by uid {0} at <1/>)"
-
-#: src/features/terminals/pages.tsx
-#~ msgid "Opened"
-#~ msgstr "Opened"
 
 #: src/lib/terminal-format.ts
 msgid "Opening"
@@ -4945,10 +4943,6 @@ msgstr "Reconnecting to the terminal…"
 msgid "Reconnecting…"
 msgstr "Reconnecting…"
 
-#: src/features/logs/pages.tsx
-#~ msgid "Refresh"
-#~ msgstr "Refresh"
-
 #: src/features/signing-credentials/pages.tsx
 msgid "Register an SSH key"
 msgstr "Register an SSH key"
@@ -4960,6 +4954,10 @@ msgstr "Register Passkey"
 #: src/features/signing-credentials/pages.tsx
 msgid "Register SSH key"
 msgstr "Register SSH key"
+
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Reissue invite"
+msgstr "Reissue invite"
 
 #: src/components/decision/approval-panel.tsx
 #: src/components/decision/reject.tsx
@@ -5853,17 +5851,6 @@ msgstr "Sign with “<0>{0}</0>”"
 msgid "Sign with a Passkey this node trusts for this command."
 msgstr "Sign with a Passkey this node trusts for this command."
 
-#. placeholder {0}: passkey.name
-#: src/components/decision/signature-panel.tsx
-#: src/features/authorizations/issue-dialog.tsx
-#~ msgid "Sign with Passkey “{0}”"
-#~ msgstr "Sign with Passkey “{0}”"
-
-#. placeholder {0}: passkey.name
-#: src/components/decision/signature-panel.tsx
-#~ msgid "Sign with Passkey “{0}” for 5 minutes"
-#~ msgstr "Sign with Passkey “{0}” for 5 minutes"
-
 #: src/features/system-settings/sign-in-section.tsx
 msgid "Sign-in"
 msgstr "Sign-in"
@@ -5917,10 +5904,6 @@ msgstr "Signing credentials"
 #: src/features/nodes/node-warnings.tsx
 msgid "Since {0}"
 msgstr "Since {0}"
-
-#: src/features/nodes/node-traffic.tsx
-#~ msgid "Since {since}"
-#~ msgstr "Since {since}"
 
 #: src/components/file-manager/file-list.tsx
 #: src/components/task-result.tsx
@@ -6137,10 +6120,6 @@ msgstr "stopped by the next run"
 msgid "Stored headers: {0}"
 msgstr "Stored headers: {0}"
 
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Stored samples over the selected range; crhs chooses the resolution."
-#~ msgstr "Stored samples over the selected range; crhs chooses the resolution."
-
 #: src/features/jobs/job.tsx
 msgid "Subagent"
 msgstr "Subagent"
@@ -6174,10 +6153,6 @@ msgstr "Summary"
 #: src/features/nodes/node-metrics.tsx
 msgid "Swap"
 msgstr "Swap"
-
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Swap total"
-#~ msgstr "Swap total"
 
 #: src/features/sessions/slash-commands.ts
 msgid "Switch the model; it applies from the next turn."
@@ -6289,6 +6264,10 @@ msgstr "Terminal"
 #: src/features/sessions/session-decisions.tsx
 msgid "Terminal details"
 msgstr "Terminal details"
+
+#: src/features/terminals/new-terminal-panel.tsx
+msgid "Terminal host"
+msgstr "Terminal host"
 
 #: src/lib/action-text.ts
 msgid "Terminal input"
@@ -6496,6 +6475,10 @@ msgstr "The offset is past the end of the file."
 msgid "The old key stops working as soon as the node enrolls with the new token. If its key was lost or compromised, re-enroll rather than deleting the node."
 msgstr "The old key stops working as soon as the node enrolls with the new token. If its key was lost or compromised, re-enroll rather than deleting the node."
 
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "The one-time invite link is only kept in the browser tab that created it. Reissue a new link to invalidate the previous one."
+msgstr "The one-time invite link is only kept in the browser tab that created it. Reissue a new link to invalidate the previous one."
+
 #: src/app/router.tsx
 msgid "The page you asked for does not exist."
 msgstr "The page you asked for does not exist."
@@ -6527,10 +6510,6 @@ msgstr "The privileged mode is unreachable, so the trust configuration is unknow
 #: src/features/terminals/pages.tsx
 msgid "The process ends now, with every program running inside it, and the terminal is gone."
 msgstr "The process ends now, with every program running inside it, and the terminal is gone."
-
-#: src/features/terminals/pages.tsx
-#~ msgid "The process exited with code {exitCode}."
-#~ msgstr "The process exited with code {exitCode}."
 
 #: src/features/settings/model-discovery-dialog.tsx
 msgid "The provider lists no model that this provider does not configure yet."
@@ -6591,10 +6570,6 @@ msgstr "The terminal could not be linked to this session."
 #: src/features/terminals/pages.tsx
 msgid "The terminal is gone"
 msgstr "The terminal is gone"
-
-#: src/features/terminals/pages.tsx
-#~ msgid "The terminal lost its privileged helper."
-#~ msgstr "The terminal lost its privileged helper."
 
 #: src/features/terminals/pages.tsx
 msgid "The terminal subsystem is turned off"
@@ -7018,9 +6993,9 @@ msgstr "Unread"
 msgid "Unsupported effort level for the current model."
 msgstr "Unsupported effort level for the current model."
 
-#: src/features/nodes/node-metrics.tsx
-#~ msgid "Up"
-#~ msgstr "Up"
+#: src/features/terminals/pages.tsx
+msgid "untrusted"
+msgstr "untrusted"
 
 #. placeholder {0}: goal.roundLimit
 #: src/features/sessions/goal-bar.tsx
@@ -7328,6 +7303,14 @@ msgstr "Waiting for approval"
 msgid "Waiting for approval. {approvalLink}"
 msgstr "Waiting for approval. {approvalLink}"
 
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Waiting for guest to connect"
+msgstr "Waiting for guest to connect"
+
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Waiting for local confirmation"
+msgstr "Waiting for local confirmation"
+
 #: src/features/jobs/job.tsx
 msgid "Waiting for quota"
 msgstr "Waiting for quota"
@@ -7335,10 +7318,6 @@ msgstr "Waiting for quota"
 #: src/components/task-facts.tsx
 msgid "Waiting for the owner's authorization."
 msgstr "Waiting for the owner's authorization."
-
-#: src/features/session-tools/terminal-tab.tsx
-#~ msgid "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
-#~ msgstr "Waiting for the terminal to open. Approvals and signatures are handled <0>on its page</0>."
 
 #: src/features/session-tools/terminal-tab.tsx
 #: src/features/terminals/pages.tsx
@@ -7361,6 +7340,10 @@ msgstr "Waiting to send after this step"
 #: src/features/system-settings/general-section.tsx
 msgid "Warn when a node's clock differs from crhs's by more than this; 0s disables the warning. Default: {defaultClockWarn}."
 msgstr "Warn when a node's clock differs from crhs's by more than this; 0s disables the warning. Default: {defaultClockWarn}."
+
+#: src/features/terminals/guest-invite-panel.tsx
+msgid "Warning: this invite secret was reused by another client. Someone else may have claimed the invite; closing this terminal is recommended."
+msgstr "Warning: this invite secret was reused by another client. Someone else may have claimed the invite; closing this terminal is recommended."
 
 #: src/features/schedules/schedule-form.tsx
 msgid "What the new session should do"

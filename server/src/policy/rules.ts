@@ -33,6 +33,8 @@ const METHODS: readonly Method[] = [
 	"api.write",
 	"pty.create",
 	"pty.io",
+	"guest.pty.create",
+	"guest.pty.io",
 ];
 const ACTIONS: readonly Action[] = ["allow", "deny", "require-approval"];
 const MAX_RULES = 200;
@@ -79,6 +81,8 @@ export function rulePresetRuleSet(rulePreset: RulePreset): RuleSet {
 			// flag matches them.
 			{ action: "allow", method: "ext.read", privileged: false },
 			{ action: "allow", method: "api.read", privileged: false },
+			// Issuing a guest terminal invite has no side effect until the user confirms locally in crhu.
+			{ action: "allow", method: "guest.pty.create" },
 		],
 	};
 }
@@ -109,10 +113,17 @@ function nodeMatches(rule: Rule, op: Operation): boolean {
 	return rule.nodes.some((ref) => ref === ALL_TARGET || ref === op.node?.id || op.node?.groupIds.includes(ref));
 }
 
+function isTargetlessMethod(method: Method): boolean {
+	return method === "pty.io" || method === "guest.pty.create" || method === "guest.pty.io";
+}
+
+function isGuestMethod(method: Method): boolean {
+	return method === "guest.pty.create" || method === "guest.pty.io";
+}
+
 function targetMatches(rule: Rule, op: Operation): boolean {
-	// `pty.io` has no target (doc/design/pty.md "Rules"): typed input is keystrokes, not a command
-	// line, so an exact or prefix matcher never applies to it.
-	if (op.method === "pty.io" && (rule.exact !== undefined || rule.prefix !== undefined)) return false;
+	// Targetless methods (`pty.io`, `guest.pty.*`) have no target, so exact/prefix never applies.
+	if (isTargetlessMethod(op.method) && (rule.exact !== undefined || rule.prefix !== undefined)) return false;
 	if (rule.exact !== undefined) return op.target === rule.exact;
 	if (rule.prefix !== undefined) return op.target.startsWith(rule.prefix);
 	return true;
@@ -255,6 +266,17 @@ function parseRule(raw: unknown, where: string): Rule {
 			throw new UserError(`${where}: ${k} must be a string of at most ${MAX_PATTERN} characters`);
 		}
 		rule[k] = v;
+	}
+	if (rule.method !== undefined && isGuestMethod(rule.method)) {
+		if (rule.nodes !== undefined) {
+			throw new UserError(`${where}: ${rule.method} cannot specify nodes`);
+		}
+		if (rule.exact !== undefined || rule.prefix !== undefined) {
+			throw new UserError(`${where}: ${rule.method} cannot specify exact or prefix`);
+		}
+		if (rule.privileged === true) {
+			throw new UserError(`${where}: ${rule.method} cannot specify privileged: true`);
+		}
 	}
 	return rule;
 }

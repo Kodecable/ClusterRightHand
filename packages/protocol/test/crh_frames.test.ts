@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { decode as decodeCbor, encode as encodeCbor } from "../src/cbor.ts";
 import { decodeFrame, encodeFrame, ProtocolError } from "../src/frame.ts";
 import {
+	guestHandshakeInitCodec,
+	guestHandshakeResponseCodec,
 	handshakeInitCodec,
 	handshakeResponseCodec,
 	ptyConnectionInitCodec,
@@ -24,6 +26,12 @@ function checkPositive(vector: FixtureCase): void {
 	} else if (vector.id.startsWith("handshake.response")) {
 		const value = handshakeResponseCodec.decode(decodeCbor(bytes));
 		expect(hexOf(encodeCbor(handshakeResponseCodec.encode(value)))).toBe(vector.hex);
+	} else if (vector.id.startsWith("guest.handshake.init")) {
+		const value = guestHandshakeInitCodec.decode(decodeCbor(bytes));
+		expect(hexOf(encodeCbor(guestHandshakeInitCodec.encode(value)))).toBe(vector.hex);
+	} else if (vector.id.startsWith("guest.handshake.response")) {
+		const value = guestHandshakeResponseCodec.decode(decodeCbor(bytes));
+		expect(hexOf(encodeCbor(guestHandshakeResponseCodec.encode(value)))).toBe(vector.hex);
 	} else if (vector.id.startsWith("data.init.pty")) {
 		const value = ptyConnectionInitCodec.decode(decodeCbor(bytes));
 		expect(hexOf(encodeCbor(ptyConnectionInitCodec.encode(value)))).toBe(vector.hex);

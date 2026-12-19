@@ -19,7 +19,7 @@ import { nodeStatusLabel } from "@/components/status-badge";
 import { http, queryString } from "@/lib/api/client";
 import { displaySessionTitle } from "@/lib/session-title";
 import { signingCredentialKeyId } from "@/lib/signing-credential-key";
-import { terminalHeading, terminalStateLabel } from "@/lib/terminal-format";
+import { terminalHeading, terminalHostLabel, terminalStateLabel } from "@/lib/terminal-format";
 
 /**
  * The data half of EntityPicker: one search hook per entity kind (doc/design/webui.md "Entity search").
@@ -256,7 +256,7 @@ function terminalOption(
 	i18n: ReturnType<typeof useLingui>["i18n"],
 	sessionId: string | undefined,
 ): EntityOption {
-	const parts = [terminal.nodeName ?? terminal.nodeId, terminalStateLabel(i18n, terminal.state)];
+	const parts = [terminalHostLabel(terminal.host), terminalStateLabel(i18n, terminal.state)];
 	if (sessionId !== undefined && terminal.sessionIds.includes(sessionId)) {
 		parts.push(i18n._(msg`This session`));
 	}

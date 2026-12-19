@@ -104,8 +104,7 @@ const NODE_B = {
 function TERMINAL(id: string, title: string, sessionIds: string[]) {
 	return {
 		id,
-		nodeId: "n1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "n1", nodeName: "worker-01" },
 		userId: "u1",
 		username: "ops",
 		privileged: false,

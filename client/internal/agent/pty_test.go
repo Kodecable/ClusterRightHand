@@ -508,6 +508,7 @@ func TestPTYExitedTerminalContinuesToEnd(t *testing.T) {
 		return 3
 	})
 	term := h.openTerminal(t, "bye", 1<<20, "/bin/sh", "-c", "printf bye")
+	waitRing(t, term, 3)
 	_, stop, done := h.connect(t)
 	conn1 := h.connFor(t, "bye")
 	if got := string(collectBytes(t, conn1, 2)); got != "ye" {

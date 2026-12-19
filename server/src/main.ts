@@ -47,6 +47,8 @@ import { runInit } from "./setup/init.ts";
 import { createStorageOpener, type Db, openAgentStorage, openDb } from "./storage/db.ts";
 import { migrateToLatest } from "./storage/migrate.ts";
 import { TerminalAttachServer } from "./terminals/attach.ts";
+import { GuestHub } from "./terminals/guest-hub.ts";
+import { GuestServer } from "./terminals/guest-server.ts";
 import { TerminalService } from "./terminals/registry.ts";
 import { convertExternalResult } from "./tools/external-results.ts";
 import { execJobRenderers } from "./tools/job-renderers.ts";
@@ -274,6 +276,16 @@ async function runServer(
 		sessionState: (sessionId) => sessionStateOf(db, sessionId),
 	});
 	terminals.start();
+	const guestHub = new GuestHub({
+		sink: terminals,
+	});
+	terminals.setGuestHub(guestHub, identity.keyPair.publicKey);
+	const guestServer = new GuestServer({
+		identity,
+		hub: guestHub,
+		isEnabled: () => terminals.guestEnabled,
+		realIpHeader: () => settings.current().realIpHeader,
+	});
 	const ptyAttach = new TerminalAttachServer(db, terminals, {
 		realIpHeader: () => settings.current().realIpHeader,
 	});
@@ -416,8 +428,9 @@ async function runServer(
 	}) as Server;
 	server.on("upgrade", (req, socket, head) => {
 		try {
-			// The WebUI's terminal attachments first; the agent endpoint owns everything else.
+			// The WebUI's terminal attachments first, then guest PTY, then the managed-node agent endpoint.
 			if (ptyAttach.handleUpgrade(req, socket, head)) return;
+			if (guestServer.handleUpgrade(req, socket, head)) return;
 			if (!agents.handleUpgrade(req, socket, head)) socket.destroy();
 		} catch (err) {
 			// This listener runs inside the HTTP server's `upgrade` emit: a throw here is uncaught.
@@ -494,6 +507,8 @@ async function runServer(
 		// hangup), then the node links and SSH sessions, and wait for the work the closes started.
 		await ptyAttach.close();
 		await terminals.shutdown();
+		await guestServer.close();
+		guestHub.shutdown();
 		// The collector first: it awaits its in-flight samples and closes the SSH channels it opened, then
 		// the links close and the store is flushed after them.
 		await metricsCollector.stop();

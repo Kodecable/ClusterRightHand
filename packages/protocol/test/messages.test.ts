@@ -659,9 +659,9 @@ describe("message codecs", () => {
 		expect(() => taskExitCodec.decode(["t-1", ["code", 0], false, false, 0, 0, ""])).toThrow(SchemaError);
 	});
 
-	it("uses protocol 1.2, requires the base names and offers the optional ones", () => {
+	it("uses protocol 1.3, requires the base names and offers the optional ones", () => {
 		expect(PROTOCOL_MAJOR).toBe(1);
-		expect(PROTOCOL_MINOR).toBe(2);
+		expect(PROTOCOL_MINOR).toBe(3);
 		expect(REQUIRED_NAMES).toEqual([
 			"hello",
 			"ping",
@@ -697,6 +697,7 @@ describe("message codecs", () => {
 
 	it("registers every command and event", () => {
 		expect(Object.keys(COMMANDS).sort()).toEqual([
+			"guest.accept",
 			"hello",
 			"metrics.collect",
 			"ping",
@@ -710,6 +711,7 @@ describe("message codecs", () => {
 		]);
 		expect(Object.keys(EVENTS).sort()).toEqual([
 			"facts",
+			"guest.decline",
 			"node.status",
 			"pty.exited",
 			"pty.list",

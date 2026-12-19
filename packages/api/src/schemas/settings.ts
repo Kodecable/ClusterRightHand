@@ -80,6 +80,9 @@ export const SystemSettingsPtySchema = z
 		agentIdleTimeoutMax: z.string().describe('The largest idle timeout an agent may ask for, e.g. "1h".'),
 		watchTimeoutMax: z.string().describe('The longest pty_watch an agent may ask for, e.g. "10m".'),
 		scrollbackBytes: z.number().describe("crha's ring buffer per terminal, in bytes."),
+		guestEnabled: z.boolean().describe("Whether guest terminals via crhu are enabled (gated by pty.enabled)."),
+		maxGuests: z.number().describe("Maximum open guest terminals across all users."),
+		maxGuestsPerUser: z.number().describe("Maximum open guest terminals per user."),
 	})
 	.meta({ id: "SystemSettingsPty" });
 

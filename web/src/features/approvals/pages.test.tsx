@@ -369,8 +369,7 @@ describe("ApprovalsPage", () => {
 
 const ptyItem = (): PtyApprovalItem => ({
 	terminalId: "term-1",
-	nodeId: "node-1",
-	nodeName: "worker-01",
+	host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 	userId: "u1",
 	username: "ada",
 	rootSessionId: "s1",

@@ -13,8 +13,7 @@ import { ASSOCIATE_RETRY_DELAY_MS, ASSOCIATE_RETRY_MAX, associateWithRetry } fro
 function terminal(overrides: Partial<PtyView> = {}): PtyView {
 	return {
 		id: "pty-1",
-		nodeId: "node-1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 		userId: "user-1",
 		username: "ops",
 		privileged: false,
@@ -68,6 +67,7 @@ vi.mock("@/features/terminals/api", () => ({
 	useAssociateSession: () => ({ mutate: fixture.associate, mutateAsync: fixture.associate }),
 	useDecideTerminalApproval: () => ({ mutate: fixture.decide, isPending: false, error: null }),
 	useCreateTerminal: () => ({ mutateAsync: fixture.create, isPending: false }),
+	useReissueGuestInvite: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 // The emulator needs a canvas; the tab's own behaviour is what this test covers. The stand-in reports one
 // running frame and answers a fit with a fixed grid, which is all the tab decides about.
@@ -155,11 +155,11 @@ beforeEach(() => {
 		terminal({ id: "pty-1" }),
 		terminal({ id: "pty-2", title: "deploy", userId: "user-2" }),
 		// A person-opened privileged terminal waiting for its signature.
-		terminal({ id: "pty-3", state: "opening", authorizationPhase: "waiting" }),
+		terminal({ id: "pty-3", state: "pending", authorizationPhase: "waiting" }),
 		// An agent-opened terminal waiting on pty.create rule approval.
 		terminal({
 			id: "pty-4",
-			state: "opening",
+			state: "pending",
 			creatingSessionId: "session-1",
 			approvalRequest: {
 				kind: "pty",
@@ -188,7 +188,7 @@ beforeEach(() => {
 		// An agent-opened privileged terminal waiting for its signature.
 		terminal({
 			id: "pty-6",
-			state: "opening",
+			state: "pending",
 			creatingSessionId: "session-1",
 			privileged: true,
 			authorizationPhase: "waiting",
@@ -197,7 +197,7 @@ beforeEach(() => {
 		terminal({
 			id: "pty-7",
 			userId: "user-2",
-			state: "opening",
+			state: "pending",
 			creatingSessionId: "session-2",
 			approvalRequest: {
 				kind: "pty",
@@ -247,7 +247,7 @@ describe("terminals in the session tools dock", () => {
 	test("a new terminal opens in a tab as soon as it is created", async () => {
 		const created = terminal({ id: "pty-9", title: "" });
 		fixture.terminals.push(created);
-		fixture.create.mockResolvedValue(created);
+		fixture.create.mockResolvedValue({ terminal: created });
 		await openDock();
 		const panel = await openTerminalDialog("new");
 		await userEvent.click(panel.getByTestId("pick-terminalNode"));
@@ -370,6 +370,35 @@ describe("terminals in the session tools dock", () => {
 			await userEvent.click(panel.getByRole("button", { name: "Open" }));
 		}
 		await waitFor(() => expect(screen.getAllByTestId("session-tools-terminal")).toHaveLength(1));
+	});
+
+	test("awaiting_guest terminal renders the invite panel and does not mount TerminalView", async () => {
+		fixture.terminals.push(
+			terminal({
+				id: "pty-guest",
+				state: "awaiting_guest",
+				host: {
+					kind: "guest",
+					guestId: "g-1",
+					phase: "invited",
+					inviteExpiresAt: "2026-01-01T00:10:00.000Z",
+					claimDeadline: null,
+					connected: false,
+					hostname: null,
+					clientAddress: null,
+					crhuVersion: null,
+					claimConflict: false,
+				},
+			}),
+		);
+		await openDock();
+		fixture.pickTerminal = "pty-guest";
+		const panel = await openTerminalDialog("open");
+		await userEvent.click(panel.getByTestId("pick-terminal"));
+		await userEvent.click(panel.getByRole("button", { name: "Open" }));
+
+		expect(await screen.findByTestId("guest-invite-panel")).toBeInTheDocument();
+		expect(screen.queryByTestId("terminal-view")).not.toBeInTheDocument();
 	});
 
 	test("switching back to a terminal tab does not re-associate it", async () => {

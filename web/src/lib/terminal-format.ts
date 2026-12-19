@@ -1,4 +1,4 @@
-import type { PtyState, PublicNode } from "@crh/api";
+import type { PtyHost, PtyState, PublicNode } from "@crh/api";
 import type { I18n, MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/macro";
 import { shellArgument } from "@/lib/authorization";
@@ -10,7 +10,8 @@ import type { StatusTone } from "@/lib/status";
  * the exit code is shown beside it.
  */
 export const TERMINAL_STATE_LABELS: Record<PtyState, MessageDescriptor> = {
-	opening: msg`Opening`,
+	pending: msg`Opening`,
+	awaiting_guest: msg`Awaiting guest`,
 	running: msg`Running`,
 	exited: msg`Exited`,
 };
@@ -21,16 +22,23 @@ export function terminalStateLabel(i18n: I18n, state: PtyState | string): string
 	return descriptor === undefined ? state : i18n._(descriptor);
 }
 
-/** Opening waits for a decision, running is healthy, exited is neutral (its exit code says more). */
+/** Opening/awaiting waits for a decision or guest, running is healthy, exited is neutral. */
 export function terminalStateTone(state: PtyState | string): StatusTone {
 	switch (state) {
-		case "opening":
+		case "pending":
+		case "awaiting_guest":
 			return "warn";
 		case "running":
 			return "info";
 		default:
 			return "muted";
 	}
+}
+
+/** Human-readable host label: node name/id for managed nodes, Guest (+ untrusted hostname) for guests. */
+export function terminalHostLabel(host: PtyHost): string {
+	if (host.kind === "node") return host.nodeName ?? host.nodeId;
+	return host.hostname ? `Guest (${host.hostname})` : "Guest";
 }
 
 /**

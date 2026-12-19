@@ -154,8 +154,7 @@ function sessionView(overrides: Partial<SessionView> = {}): SessionView {
 function ptyView(overrides: Partial<PtyView> = {}): PtyView {
 	return {
 		id: "pty-1",
-		nodeId: "node-1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 		userId: "u1",
 		username: "ops",
 		privileged: false,

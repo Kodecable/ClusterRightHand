@@ -196,25 +196,40 @@ export async function approvalRequestForPty(
 	terminal: Terminal,
 	approval: TerminalApproval,
 ): Promise<ApprovalRequest> {
-	const names = await nodeNames(db, [terminal.nodeId]);
-	const nodeList = cappedNodes(names);
+	const tHost = terminal.host;
+	const names = tHost.kind === "guest" ? [] : await nodeNames(db, [tHost.nodeId]);
+	const nodeList = tHost.kind === "guest" ? {} : cappedNodes(names);
+	const host =
+		tHost.kind === "guest"
+			? { kind: "guest" as const, guestId: tHost.guestId, hostname: tHost.hostname }
+			: { kind: "node" as const, nodeId: tHost.nodeId, nodeName: names[0] ?? tHost.nodeName };
 	const source = await requestSourceFor(db, "session", approval.sessionId, terminal.userId);
 	const review = reviewSummary(approval);
+	const action: TaskAction =
+		approval.method === "pty.create"
+			? { type: "pty.create", argv: [...approval.argv] }
+			: approval.method === "guest.pty.create"
+				? { type: "guest.pty.create" }
+				: approval.method === "guest.pty.io"
+					? {
+							type: "guest.pty.io",
+							input: approval.input,
+							keys: [...approval.keys],
+						}
+					: {
+							type: "pty.io",
+							input: approval.input,
+							keys: [...approval.keys],
+						};
 	return {
 		kind: "pty",
 		id: terminal.id,
 		// A request Auto Review still judges is the reviewer's, not the user's (doc/design/pty.md "Rules").
 		phase: approval.phase === "reviewing" ? "reviewing" : "awaiting_user",
 		source,
-		action:
-			approval.method === "pty.create"
-				? { type: "pty.create", argv: [...approval.argv] }
-				: {
-						type: "pty.io",
-						input: approval.input,
-						keys: [...approval.keys],
-					},
+		action,
 		...nodeList,
+		host,
 		privileged: approval.privileged,
 		...(review ? { review } : {}),
 		alwaysAllow: approval.alwaysAllow.map((candidate) => ({
@@ -231,7 +246,10 @@ export async function approvalRequestForPty(
  * rule decision.
  */
 export async function approvalRequestForPtyAuthorization(db: Db, terminal: Terminal): Promise<ApprovalRequest> {
-	const names = await nodeNames(db, [terminal.nodeId]);
+	if (terminal.host.kind !== "node") {
+		throw new Error("guest terminals do not support privileged authorization");
+	}
+	const names = await nodeNames(db, [terminal.host.nodeId]);
 	const nodeList = cappedNodes(names);
 	const sessionId = terminal.createdBySessionId as string;
 	const source = await requestSourceFor(db, "session", sessionId, terminal.userId);
@@ -242,6 +260,7 @@ export async function approvalRequestForPtyAuthorization(db: Db, terminal: Termi
 		source,
 		action: { type: "pty.create", argv: [...terminal.argv] },
 		...nodeList,
+		host: { kind: "node", nodeId: terminal.host.nodeId, nodeName: names[0] ?? terminal.host.nodeName },
 		privileged: terminal.privileged,
 		alwaysAllow: [],
 	};

@@ -2,6 +2,7 @@ import type {
 	ApprovalBody,
 	PtyAuthorizationResponse,
 	PtyCreateBody,
+	PtyInviteResponse,
 	PtyListResponse,
 	PtySize,
 	PtyView,
@@ -9,6 +10,7 @@ import type {
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { enc, http } from "@/lib/api/client";
+import { clearGuestInviteUrl } from "./guest-invite-storage";
 
 export const terminalKeys = {
 	all: ["terminals"] as const,
@@ -67,13 +69,28 @@ export function invalidateTerminal(queryClient: QueryClient, id: string): void {
 	void queryClient.invalidateQueries({ queryKey: terminalKeys.all });
 }
 
+export interface CreateTerminalResult {
+	terminal: PtyView;
+	inviteUrl?: string;
+	inviteExpiresAt?: string;
+}
+
 export function useCreateTerminal() {
 	const queryClient = useQueryClient();
 	return useMutation({
 		// The dialog shows the refusal beside its fields.
 		meta: { toast: false },
-		mutationFn: (input: PtyCreateBody) => http.post<{ terminal: PtyView }>("/ptys", input).then((r) => r.terminal),
+		mutationFn: (input: PtyCreateBody) => http.post<CreateTerminalResult>("/ptys", input),
 		onSuccess: () => void queryClient.invalidateQueries({ queryKey: terminalKeys.all }),
+	});
+}
+
+export function useReissueGuestInvite() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		meta: { toast: false },
+		mutationFn: (id: string) => http.post<PtyInviteResponse>(`/ptys/${enc(id)}/invite`, {}),
+		onSuccess: (res) => invalidateTerminal(queryClient, res.terminal.id),
 	});
 }
 
@@ -98,6 +115,7 @@ export function useCloseTerminal() {
 	return useMutation({
 		mutationFn: (id: string) => http.del<{ ok: true }>(`/ptys/${enc(id)}`),
 		onSuccess: (_result, id) => {
+			clearGuestInviteUrl(id);
 			queryClient.removeQueries({ queryKey: terminalKeys.detail(id) });
 			void queryClient.invalidateQueries({ queryKey: terminalKeys.all });
 		},

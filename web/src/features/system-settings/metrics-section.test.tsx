@@ -39,6 +39,9 @@ function settings(overrides: Partial<SystemSettings["metrics"]> = {}): SystemSet
 			agentIdleTimeoutMax: "1h",
 			watchTimeoutMax: "10m",
 			scrollbackBytes: 1024 * 1024,
+			guestEnabled: true,
+			maxGuests: 16,
+			maxGuestsPerUser: 4,
 		},
 		metrics: {
 			enabled: true,

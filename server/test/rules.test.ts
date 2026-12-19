@@ -276,7 +276,17 @@ describe("evaluate: chains", () => {
 });
 
 describe("rulePresetRuleSet", () => {
-	const methods: Method[] = ["exec", "file.read", "file.write", "ext.read", "ext.write", "api.read", "api.write"];
+	const methods: Method[] = [
+		"exec",
+		"file.read",
+		"file.write",
+		"ext.read",
+		"ext.write",
+		"api.read",
+		"api.write",
+		"guest.pty.create",
+		"guest.pty.io",
+	];
 	const table: [RulePreset, Method, Action][] = [
 		["ask", "exec", "require-approval"],
 		["ask", "file.read", "allow"],
@@ -285,6 +295,8 @@ describe("rulePresetRuleSet", () => {
 		["ask", "ext.write", "require-approval"],
 		["ask", "api.read", "allow"],
 		["ask", "api.write", "require-approval"],
+		["ask", "guest.pty.create", "allow"],
+		["ask", "guest.pty.io", "require-approval"],
 		["auto_review", "exec", "require-approval"],
 		["auto_review", "file.read", "allow"],
 		["auto_review", "file.write", "require-approval"],
@@ -292,6 +304,8 @@ describe("rulePresetRuleSet", () => {
 		["auto_review", "ext.write", "require-approval"],
 		["auto_review", "api.read", "allow"],
 		["auto_review", "api.write", "require-approval"],
+		["auto_review", "guest.pty.create", "allow"],
+		["auto_review", "guest.pty.io", "require-approval"],
 		["yolo", "exec", "allow"],
 		["yolo", "file.read", "allow"],
 		["yolo", "file.write", "allow"],
@@ -299,6 +313,8 @@ describe("rulePresetRuleSet", () => {
 		["yolo", "ext.write", "allow"],
 		["yolo", "api.read", "allow"],
 		["yolo", "api.write", "allow"],
+		["yolo", "guest.pty.create", "allow"],
+		["yolo", "guest.pty.io", "allow"],
 	];
 
 	it.each(table)("%s + %s -> %s", (rulePreset, method, expected) => {
@@ -320,6 +336,7 @@ describe("rulePresetRuleSet", () => {
 					{ action: "allow", method: "file.read", privileged: false },
 					{ action: "allow", method: "ext.read", privileged: false },
 					{ action: "allow", method: "api.read", privileged: false },
+					{ action: "allow", method: "guest.pty.create" },
 				],
 			});
 		}
@@ -352,7 +369,7 @@ describe("rulePresetRuleSet", () => {
 	it("returns a fresh object each time", () => {
 		const a = rulePresetRuleSet("ask");
 		a.rules.push({ action: "deny" });
-		expect(rulePresetRuleSet("ask").rules).toHaveLength(3);
+		expect(rulePresetRuleSet("ask").rules).toHaveLength(4);
 	});
 });
 
@@ -583,5 +600,29 @@ describe("parseRuleSet", () => {
 		];
 		expect(result(chain, op("exec", "ls -l"))).toBe("allow");
 		expect(result(chain, op("exec", "rm x"))).toBe("deny");
+	});
+
+	it("validates guest.pty.* rules and isolates them from node rules", () => {
+		for (const method of ["guest.pty.create", "guest.pty.io"] as const) {
+			expect(parseRuleSet({ default: "deny", rules: [{ action: "allow", method }] }, true).rules).toEqual([
+				{ action: "allow", method },
+			]);
+			expect(
+				parseRuleSet({ default: "deny", rules: [{ action: "allow", method, privileged: false }] }, true).rules,
+			).toEqual([{ action: "allow", method, privileged: false }]);
+			bad({ default: "deny", rules: [{ action: "allow", method, nodes: ["_all"] }] }, true);
+			bad({ default: "deny", rules: [{ action: "allow", method, exact: "" }] }, true);
+			bad({ default: "deny", rules: [{ action: "allow", method, prefix: "/" }] }, true);
+			bad({ default: "deny", rules: [{ action: "allow", method, privileged: true }] }, true);
+
+			const guestOp: Operation = { method, target: "", privileged: false };
+			expect(ruleMatches({ action: "allow", method: "pty.create", exact: "" }, guestOp)).toBe(false);
+			expect(ruleMatches({ action: "allow", method: "pty.io" }, guestOp)).toBe(false);
+			expect(ruleMatches({ action: "allow", nodes: ["_all"] }, guestOp)).toBe(false);
+			expect(ruleMatches({ action: "allow", exact: "" }, guestOp)).toBe(false);
+			expect(ruleMatches({ action: "allow", prefix: "" }, guestOp)).toBe(false);
+			expect(ruleMatches({ action: "allow" }, guestOp)).toBe(true);
+			expect(ruleMatches({ action: "allow", method }, guestOp)).toBe(true);
+		}
 	});
 });

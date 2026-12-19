@@ -39,6 +39,9 @@ function settings(overrides: Partial<SystemSettings["pty"]> = {}): SystemSetting
 			agentIdleTimeoutMax: "1h",
 			watchTimeoutMax: "10m",
 			scrollbackBytes: 1024 * 1024,
+			guestEnabled: true,
+			maxGuests: 16,
+			maxGuestsPerUser: 4,
 			...overrides,
 		},
 		metrics: {
@@ -104,6 +107,9 @@ describe("TerminalsSection", () => {
 				agentIdleTimeoutMax: "1h",
 				watchTimeoutMax: "10m",
 				scrollbackBytes: 1024 * 1024,
+				guestEnabled: true,
+				maxGuests: 16,
+				maxGuestsPerUser: 4,
 			},
 		});
 	});
@@ -133,6 +139,19 @@ describe("TerminalsSection", () => {
 		await userEvent.setup().click(screen.getByRole("button", { name: "Save" }));
 
 		expect(await screen.findByText("Enter a size from 64K to 16M, such as 1M.")).toBeVisible();
+		expect(api.calls.some((call) => call.method === "PATCH")).toBe(false);
+	});
+
+	test("refuses a timeout above 24d before sending", async () => {
+		const api = mockApi();
+		renderWithI18n(<TerminalsSection settings={settings()} defaults={settings()} />);
+
+		const watchTimeout = screen.getByLabelText("Longest watch timeout");
+		await userEvent.setup().clear(watchTimeout);
+		await userEvent.setup().type(watchTimeout, "30d");
+		await userEvent.setup().click(screen.getByRole("button", { name: "Save" }));
+
+		expect(await screen.findByText("Enter a duration up to 24d, such as 1h or 10m.")).toBeVisible();
 		expect(api.calls.some((call) => call.method === "PATCH")).toBe(false);
 	});
 });

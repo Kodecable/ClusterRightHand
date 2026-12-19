@@ -11,13 +11,15 @@ import type { RuleRef } from "../policy/store.ts";
 import type { Db } from "../storage/db.ts";
 import { newId } from "../util/id.ts";
 import { shellQuote } from "../util/shell-quote.ts";
-import type { ApprovalOutcome, ApprovalPhase, TerminalApproval } from "./types.ts";
+import type { ApprovalOutcome, ApprovalPhase, TerminalApproval, TerminalApprovalHost } from "./types.ts";
+
+export type PtyRuleMethod = "pty.create" | "pty.io" | "guest.pty.create" | "guest.pty.io";
 
 /** The request one approval waits on. */
 export interface RuleApprovalRequest {
-	method: "pty.create" | "pty.io";
+	method: PtyRuleMethod;
 	privileged: boolean;
-	nodeId: string;
+	host: TerminalApprovalHost;
 	/** The session whose tool call asked; its root is the request's source. */
 	sessionId: string;
 	/** pty.create: the argv the terminal would run. */
@@ -86,27 +88,36 @@ export function pendingApproval(
 	};
 }
 
-/** The operation an always rule is tested against: the argv for pty.create, the untargeted pty.io. */
-export function approvalOperation(request: { method: "pty.create" | "pty.io"; argv: readonly string[] }): {
-	method: "pty.create" | "pty.io";
+/** The operation an always rule is tested against: the argv for pty.create, untargeted otherwise. */
+export function approvalOperation(request: { method: PtyRuleMethod; argv: readonly string[] }): {
+	method: PtyRuleMethod;
 	target: string;
 } {
 	return { method: request.method, target: request.method === "pty.create" ? canonicalArgv(request.argv) : "" };
 }
 
 /**
- * The "always allow" candidates of one request that would end it: on pty.create, the argv as an exact
- * target; on pty.io, `allow pty.io` for that node and privileged flag (the method has no target). A
- * candidate a lower level or a stricter root rule would still hold is left out.
+ * The "always allow" candidates of one request that would end it:
+ * - node `pty.create`: exact argv on that node and privileged flag;
+ * - node `pty.io`: `allow pty.io` on that node and privileged flag;
+ * - guest `guest.pty.create` / `guest.pty.io`: `allow <method>` without nodes/privileged/exact.
+ * A candidate a lower level or a stricter root rule would still hold is left out.
  */
 export async function alwaysAllowCandidates(db: Db, request: RuleApprovalRequest): Promise<ApprovalAlwaysAllow[]> {
-	const rule: Rule = {
-		action: "allow",
-		method: request.method,
-		nodes: [request.nodeId],
-		privileged: request.privileged,
-		...(request.method === "pty.create" ? { exact: canonicalArgv(request.argv) } : {}),
-	};
+	const host = request.host;
+	const rule: Rule =
+		host.kind === "guest"
+			? {
+					action: "allow",
+					method: request.method,
+				}
+			: {
+					action: "allow",
+					method: request.method,
+					nodes: [host.nodeId],
+					privileged: request.privileged,
+					...(request.method === "pty.create" ? { exact: canonicalArgv(request.argv) } : {}),
+				};
 	const candidate: ApprovalAlwaysAllow = {
 		option: request.method === "pty.create" ? "exact" : "request",
 		rule,
@@ -116,7 +127,7 @@ export async function alwaysAllowCandidates(db: Db, request: RuleApprovalRequest
 		request.chain,
 		approvalOperation(request),
 		request.privileged,
-		[request.nodeId],
+		host.kind === "guest" ? null : [host.nodeId],
 		rule,
 	);
 	return lifts ? [candidate] : [];

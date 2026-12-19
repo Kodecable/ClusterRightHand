@@ -152,8 +152,18 @@ export function approvalRoutes(
 							.filter(({ terminal }) => terminal.userId === user.userId)
 							.map(async ({ terminal, approval }) => ({
 								terminalId: terminal.id,
-								nodeId: terminal.nodeId,
-								nodeName: terminal.nodeName,
+								host:
+									terminal.host.kind === "guest"
+										? {
+												kind: "guest" as const,
+												guestId: terminal.host.guestId,
+												hostname: terminal.host.hostname,
+											}
+										: {
+												kind: "node" as const,
+												nodeId: terminal.host.nodeId,
+												nodeName: terminal.host.nodeName,
+											},
 								userId: terminal.userId,
 								username: terminal.username,
 								rootSessionId: (await rootSessionIdOf(db, approval.sessionId)) ?? approval.sessionId,
@@ -171,11 +181,17 @@ export function approvalRoutes(
 							.pendingAuthorizations()
 							.filter((terminal) => terminal.userId === user.userId)
 							.map(async (terminal) => {
+								if (terminal.host.kind !== "node") {
+									throw new Error("guest terminals do not support privileged authorization");
+								}
 								const sessionId = terminal.createdBySessionId as string;
 								return {
 									terminalId: terminal.id,
-									nodeId: terminal.nodeId,
-									nodeName: terminal.nodeName,
+									host: {
+										kind: "node" as const,
+										nodeId: terminal.host.nodeId,
+										nodeName: terminal.host.nodeName,
+									},
 									userId: terminal.userId,
 									username: terminal.username,
 									rootSessionId: (await rootSessionIdOf(db, sessionId)) ?? sessionId,

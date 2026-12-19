@@ -9,11 +9,18 @@ import { StatusText } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { PtySignatureWait } from "@/features/authorizations/signature-wait";
 import { useDecideTerminalApproval, useResizeTerminal, useTerminal } from "@/features/terminals/api";
+import { GuestClaimConflictAlert, GuestInvitePanel } from "@/features/terminals/guest-invite-panel";
 import { terminalSignatureRequest } from "@/features/terminals/signature";
 import { TerminalView, type TerminalViewHandle } from "@/features/terminals/terminal-view";
 import { isNotFound } from "@/lib/api/client";
 import { useAuth } from "@/lib/session";
-import { terminalCommand, terminalHeading, terminalStateLabel, terminalStateTone } from "@/lib/terminal-format";
+import {
+	terminalCommand,
+	terminalHeading,
+	terminalHostLabel,
+	terminalStateLabel,
+	terminalStateTone,
+} from "@/lib/terminal-format";
 
 /**
  * One terminal in a dock tab (doc/design/webui.md "Session tools"): the same viewer as `/terminals/:id`, with
@@ -46,17 +53,17 @@ export function TerminalTab({
 	const viewer = useRef<TerminalViewHandle>(null);
 	const [live, setLive] = useState<{ state?: string; title?: string; rows?: number; cols?: number }>({});
 	const view = terminal.data;
-	const opening = view?.state === "opening";
+	const opening = view?.state === "pending";
 	const rawApproval = view?.approvalRequest ?? undefined;
 	// Only waits blocking this terminal itself from opening belong in the dock tab: its own `pty.create`
-	// approval or opening signature wait. Later `pty.io` tool-call approvals are decided in the session's
-	// decision dock instead of rendering a second panel over the terminal screen.
+	// or `guest.pty.create` approval or opening signature wait. Later `pty.io` tool-call approvals are
+	// decided in the session's decision dock instead of rendering a second panel over the terminal screen.
 	const approval =
 		opening &&
 		rawApproval !== undefined &&
 		rawApproval.kind === "pty" &&
 		rawApproval.id === ptyId &&
-		rawApproval.action.type === "pty.create"
+		(rawApproval.action.type === "pty.create" || rawApproval.action.type === "guest.pty.create")
 			? rawApproval
 			: undefined;
 	// The signature wait is the same request the terminal's page builds, so both read alike.
@@ -125,7 +132,8 @@ export function TerminalTab({
 					title={view.argv.length === 0 ? heading : terminalCommand(view.argv, t`Login shell`)}
 					data-testid="session-tools-terminal-heading"
 				>
-					{view.nodeName ?? view.nodeId} · {size?.cols ?? view.size.cols} × {size?.rows ?? view.size.rows}
+					{terminalHostLabel(view.host)}
+					{size ? ` · ${size.cols} × ${size.rows}` : ""}
 				</span>
 				<StatusText tone={terminalStateTone(live.state ?? view.state)}>
 					{terminalStateLabel(i18n, live.state ?? view.state)}
@@ -154,6 +162,7 @@ export function TerminalTab({
 				</Button>
 			</div>
 			<ErrorText error={resize.error} />
+			<GuestClaimConflictAlert terminal={view} />
 			{opening ? (
 				signatureRequest !== undefined ? (
 					<div className="min-h-0 flex-1 overflow-y-auto" data-testid="session-tools-terminal-signature">
@@ -179,6 +188,10 @@ export function TerminalTab({
 						<Trans>Waiting for the terminal to open…</Trans>
 					</p>
 				)
+			) : view.state === "awaiting_guest" ? (
+				<div className="min-h-0 flex-1 overflow-y-auto">
+					<GuestInvitePanel terminal={view} onChanged={() => void terminal.refetch()} />
+				</div>
 			) : (
 				<TerminalView
 					ref={viewer}

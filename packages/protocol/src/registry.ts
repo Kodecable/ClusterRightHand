@@ -7,6 +7,8 @@
 import {
 	emptyCodec,
 	factsCodec,
+	guestAcceptCodec,
+	guestDeclineCodec,
 	helloCodec,
 	metricsSnapshotCodec,
 	nodeStatusCodec,
@@ -47,6 +49,7 @@ export const COMMANDS = {
 	"pty.resize": { request: ptyResizeCodec, response: emptyCodec },
 	"pty.close": { request: ptyCloseCodec, response: emptyCodec },
 	"metrics.collect": { request: emptyCodec, response: metricsSnapshotCodec },
+	"guest.accept": { request: guestAcceptCodec, response: emptyCodec },
 } as const satisfies Record<string, CommandDefinition>;
 
 /** Every event. */
@@ -60,6 +63,7 @@ export const EVENTS = {
 	"trust.summary": trustReportCodec,
 	"pty.exited": ptyExitedCodec,
 	"pty.list": ptyListCodec,
+	"guest.decline": guestDeclineCodec,
 } as const satisfies Record<string, Codec<unknown>>;
 
 export type CommandName = keyof typeof COMMANDS;
@@ -100,7 +104,43 @@ export const OPTIONAL_NAMES: readonly string[] = Object.freeze([
 	"metrics.collect",
 ]);
 
-/** The names this implementation offers in a handshake: every required name, then every optional one. */
-export function offeredNames(): string[] {
-	return [...REQUIRED_NAMES, ...OPTIONAL_NAMES];
+/** Required command and event names for the guest profile. */
+export const GUEST_REQUIRED_NAMES: readonly string[] = Object.freeze([
+	"ping",
+	"pty.resize",
+	"pty.close",
+	"pty.exited",
+	"guest.accept",
+	"guest.decline",
+]);
+
+/** Optional command and event names for the guest profile. */
+export const GUEST_OPTIONAL_NAMES: readonly string[] = Object.freeze([]);
+
+export type ProtocolProfile = "crha" | "guest";
+
+export interface ProfileDefinition {
+	readonly required: readonly string[];
+	readonly optional: readonly string[];
+}
+
+export const PROFILES: Readonly<Record<ProtocolProfile, ProfileDefinition>> = Object.freeze({
+	crha: Object.freeze({ required: REQUIRED_NAMES, optional: OPTIONAL_NAMES }),
+	guest: Object.freeze({ required: GUEST_REQUIRED_NAMES, optional: GUEST_OPTIONAL_NAMES }),
+});
+
+/** Required names for `profile` (defaults to `crha`). */
+export function requiredNames(profile: ProtocolProfile = "crha"): readonly string[] {
+	return PROFILES[profile].required;
+}
+
+/** Optional names for `profile` (defaults to `crha`). */
+export function optionalNames(profile: ProtocolProfile = "crha"): readonly string[] {
+	return PROFILES[profile].optional;
+}
+
+/** The names this implementation offers in a handshake for `profile` (defaults to `crha`). */
+export function offeredNames(profile: ProtocolProfile = "crha"): string[] {
+	const def = PROFILES[profile];
+	return [...def.required, ...def.optional];
 }

@@ -17,6 +17,7 @@
 		"pty.create"
 	],
 	"commands": [
+		"guest.accept",
 		"hello",
 		"metrics.collect",
 		"ping",
@@ -30,6 +31,7 @@
 	],
 	"events": [
 		"facts",
+		"guest.decline",
 		"node.status",
 		"pty.exited",
 		"pty.list",

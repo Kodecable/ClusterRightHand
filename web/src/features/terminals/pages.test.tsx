@@ -22,8 +22,7 @@ afterEach(() => {
 function terminal(overrides: Partial<PtyView> = {}): PtyView {
 	return {
 		id: "term-1",
-		nodeId: "node-1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 		userId: "user-1",
 		username: "ops",
 		privileged: false,
@@ -109,7 +108,7 @@ describe("TerminalPage", () => {
 	test("a privileged opening terminal waits on the signature panel, not on a screen", async () => {
 		route.params = { id: "term-1" };
 		mockApi({
-			terminal: terminal({ privileged: true, state: "opening", authorizationPhase: "preparing" }),
+			terminal: terminal({ privileged: true, state: "pending", authorizationPhase: "preparing" }),
 		});
 		renderTerminalPage(<TerminalPage />);
 
@@ -122,7 +121,7 @@ describe("TerminalPage", () => {
 	test("an ended signature wait unmounts the panel and leaves the opening state", async () => {
 		route.params = { id: "term-1" };
 		mockApi({
-			terminal: terminal({ privileged: true, state: "opening", authorizationPhase: "ended" }),
+			terminal: terminal({ privileged: true, state: "pending", authorizationPhase: "ended" }),
 		});
 		renderTerminalPage(<TerminalPage />);
 
@@ -489,7 +488,12 @@ describe("TerminalPage", () => {
 
 describe("TerminalsPage", () => {
 	test("lists the terminals with a row link to the terminal page", async () => {
-		mockApi({ list: [terminal({ id: "term-1" }), terminal({ id: "term-2", nodeName: "worker-02" })] });
+		mockApi({
+			list: [
+				terminal({ id: "term-1" }),
+				terminal({ id: "term-2", host: { kind: "node", nodeId: "node-2", nodeName: "worker-02" } }),
+			],
+		});
 		renderTerminalPage(<TerminalsPage />);
 
 		const link = await screen.findByRole("link", { name: "worker-01" });
@@ -615,5 +619,30 @@ describe("the zh-CN locale", () => {
 		expect(screen.getByTestId("terminal-use-window-size")).toHaveTextContent("使用窗口尺寸");
 		expect(screen.getByRole("button", { name: "应用" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "取消" })).toBeVisible();
+	});
+
+	test("shows claimConflict alert even when a guest terminal is already running", async () => {
+		route.params = { id: "term-guest" };
+		mockApi({
+			terminal: terminal({
+				id: "term-guest",
+				state: "running",
+				host: {
+					kind: "guest",
+					guestId: "g-1",
+					phase: "joined",
+					inviteExpiresAt: "2026-01-01T00:10:00.000Z",
+					claimDeadline: null,
+					connected: true,
+					hostname: "laptop",
+					clientAddress: "127.0.0.1",
+					crhuVersion: "0.5.0",
+					claimConflict: true,
+				},
+			}),
+		});
+		renderTerminalPage(<TerminalPage />);
+		expect(await screen.findByTestId("guest-claim-conflict")).toBeInTheDocument();
+		expect(screen.getByTestId("terminal-view")).toBeInTheDocument();
 	});
 });

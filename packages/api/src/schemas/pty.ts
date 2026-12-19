@@ -6,7 +6,7 @@
  * after a crhs restart. The id is a UUIDv7 chosen by crhs at open.
  */
 import { z } from "zod";
-import { ApprovalAlwaysAllowSchema, ApprovalRequestSchema } from "./approval-request.ts";
+import { ApprovalAlwaysAllowSchema, ApprovalHostSchema, ApprovalRequestSchema } from "./approval-request.ts";
 import { PendingAuthorizationSchema, TaskAuthorizationRejectionSchema } from "./authorizations.ts";
 import { ErrorResponseSchema } from "./common.ts";
 import { ReviewVerdictSchema } from "./policy.ts";
@@ -22,13 +22,37 @@ export const PtySizeSchema = z
 	.meta({ id: "PtySize" });
 
 /**
- * A terminal's state. `opening` covers the wait for a rule approval or an authorization before
- * `pty.open` is sent; `running` and `exited` are the object's own states.
+ * A terminal's state. `pending` covers the wait for a rule approval, authorization, or `pty.open`
+ * in flight; `awaiting_guest` waits for `crhu` to claim and confirm a guest invite; `running` and
+ * `exited` are the object's own states.
  */
-export const PtyStateSchema = z.enum(["opening", "running", "exited"]).meta({
+export const PtyStateSchema = z.enum(["pending", "awaiting_guest", "running", "exited"]).meta({
 	id: "PtyState",
-	description: "opening while an approval or authorization is pending, then running or exited.",
+	description: "pending while opening, awaiting_guest while waiting for crhu, then running or exited.",
 });
+
+/** The host of a terminal: a managed crha node or a temporary guest crhu process. */
+export const PtyHostSchema = z
+	.discriminatedUnion("kind", [
+		z.object({
+			kind: z.literal("node"),
+			nodeId: z.string(),
+			nodeName: z.string().nullable().describe("The node's name, when it could be read."),
+		}),
+		z.object({
+			kind: z.literal("guest"),
+			guestId: z.string(),
+			phase: z.enum(["invited", "claimed", "joined"]),
+			inviteExpiresAt: z.string(),
+			claimDeadline: z.string().nullable().describe("Confirmation deadline once claimed; null while invited."),
+			connected: z.boolean().describe("Whether the guest control connection is currently online."),
+			hostname: z.string().nullable().describe("Untrusted hostname reported by crhu."),
+			clientAddress: z.string().nullable(),
+			crhuVersion: z.string().nullable(),
+			claimConflict: z.boolean().describe("True when a consumed invite secret was reused by another client."),
+		}),
+	])
+	.meta({ id: "PtyHost" });
 
 /** One WebUI viewer attached to a terminal. */
 export const PtyViewerSchema = z
@@ -49,7 +73,9 @@ export const PtyViewerSchema = z
 export const PtyApprovalSchema = z
 	.object({
 		id: z.string(),
-		method: z.enum(["pty.create", "pty.io"]).describe("The rule method the request was judged under."),
+		method: z
+			.enum(["pty.create", "pty.io", "guest.pty.create", "guest.pty.io"])
+			.describe("The rule method the request was judged under."),
 		privileged: z.boolean(),
 		argv: z.array(z.string()).describe("For pty.create: the command the terminal would run."),
 		input: z.string().nullable().describe("For pty.io: the text the agent would type, clipped."),
@@ -67,13 +93,12 @@ export const PtyApprovalSchema = z
 export const PtyViewSchema = z
 	.object({
 		id: z.string(),
-		nodeId: z.string(),
-		nodeName: z.string().nullable().describe("The node's name, when it could be read."),
+		host: PtyHostSchema,
 		userId: z.string().describe("The person the terminal belongs to."),
 		username: z.string().nullable(),
 		privileged: z.boolean(),
 		argv: z.array(z.string()).describe("The command; empty means the identity's login shell."),
-		size: PtySizeSchema,
+		size: PtySizeSchema.nullable().describe("Null while awaiting a guest that will report its own initial size."),
 		title: z
 			.string()
 			.describe(
@@ -112,8 +137,7 @@ export const PtyViewSchema = z
 export const PtyApprovalItemSchema = z
 	.object({
 		terminalId: z.string(),
-		nodeId: z.string(),
-		nodeName: z.string().nullable(),
+		host: ApprovalHostSchema,
 		userId: z.string(),
 		username: z.string().nullable(),
 		rootSessionId: z.string().describe("The root session of the acting session's tree."),
@@ -131,21 +155,41 @@ export const PtyListResponseSchema = z
 	.meta({ id: "PtyListResponse" });
 
 export const PtyResponseSchema = z
-	.object({ terminal: PtyViewSchema.meta({ id: "PtyTerminal" }) })
+	.object({
+		terminal: PtyViewSchema.meta({ id: "PtyTerminal" }),
+		inviteUrl: z.string().optional().describe("One-time invite URL; returned only on guest creation."),
+		inviteExpiresAt: z.string().optional().describe("ISO timestamp when the invite expires."),
+	})
 	.meta({ id: "PtyResponse" });
 
-/** `POST /api/ptys`: a person opens a terminal on a node they reach. */
-export const PtyCreateBodySchema = z
+/** `POST /api/ptys/{id}/invite`: reissue a guest terminal's one-time invite URL. */
+export const PtyInviteResponseSchema = z
 	.object({
-		node: z.string().describe("A node id or name the caller has access to."),
-		argv: z
-			.array(z.string().min(1))
-			.max(64)
-			.optional()
-			.describe("The command; omitted runs the identity's login shell."),
-		privileged: z.boolean().optional().describe("Open it in the privileged mode, after its authorization."),
-		size: PtySizeSchema.optional(),
+		terminal: PtyViewSchema.meta({ id: "PtyInviteTerminal" }),
+		inviteUrl: z.string(),
+		inviteExpiresAt: z.string(),
 	})
+	.meta({ id: "PtyInviteResponse" });
+
+/** `POST /api/ptys`: a person opens a node terminal or creates a guest terminal invite. */
+export const PtyCreateBodySchema = z
+	.union([
+		z.object({
+			target: z.literal("node").optional(),
+			node: z.string().describe("A node id or name the caller has access to."),
+			argv: z
+				.array(z.string().min(1))
+				.max(64)
+				.optional()
+				.describe("The command; omitted runs the identity's login shell."),
+			privileged: z.boolean().optional().describe("Open it in the privileged mode, after its authorization."),
+			size: PtySizeSchema.optional(),
+		}),
+		z.object({
+			target: z.literal("guest"),
+			size: PtySizeSchema.optional(),
+		}),
+	])
 	.meta({ id: "PtyCreateBody" });
 
 /** `POST /api/ptys/{id}/resize`: a terminal's one size changes only here or through an agent. */
@@ -177,7 +221,9 @@ export const PtyErrorResponseSchema = ErrorResponseSchema;
 
 /** The fields a terminal's owner or an administrator may change through the API. */
 export type PtyApprovalItem = z.infer<typeof PtyApprovalItemSchema>;
+export type PtyHost = z.infer<typeof PtyHostSchema>;
 export type PtyCreateBody = z.infer<typeof PtyCreateBodySchema>;
+export type PtyInviteResponse = z.infer<typeof PtyInviteResponseSchema>;
 export type PtyResizeBody = z.infer<typeof PtyResizeBodySchema>;
 export type PtyAuthorizationResponse = z.infer<typeof PtyAuthorizationResponseSchema>;
 export type PtyEnabled = z.infer<typeof PtyEnabledSchema>;

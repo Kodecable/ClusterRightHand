@@ -887,24 +887,47 @@ export function ptyReviewJob(db: Db, service: TerminalService, terminal: Termina
 		chain: async () => request.chain,
 		markReviewing: async () => terminal.approval === wait && wait.phase === "reviewing",
 		async prepare() {
+			const host = request.host;
 			const operation: Record<string, unknown> = {
 				requested_by: request.sessionId,
 				method: request.method,
 				privileged: request.privileged,
+				host_kind: host.kind,
+				...(host.kind === "guest"
+					? {
+							guest_id: host.guestId,
+							guest_hostname_untrusted: host.hostname,
+							...(terminal.title === "" ? {} : { title_untrusted: terminal.title }),
+						}
+					: {}),
 				...(request.method === "pty.create"
 					? { argv: [...request.argv] }
-					: { text: request.input, keys: [...request.keys] }),
+					: request.method === "guest.pty.create"
+						? {}
+						: { text: request.input, keys: [...request.keys] }),
 				...(request.screen === "" ? {} : { screen: request.screen }),
-				trusted_context: {
-					nodes: await nodeFacts(db, [request.nodeId]),
-					flagged: [
-						{
-							node: request.nodeId,
-							method: request.method,
-							target: request.method === "pty.create" ? canonicalArgv(request.argv) : "",
-						},
-					],
-				},
+				trusted_context:
+					host.kind === "guest"
+						? {
+								host_kind: "guest",
+								flagged: [
+									{
+										host_kind: "guest",
+										method: request.method,
+										target: "",
+									},
+								],
+							}
+						: {
+								nodes: await nodeFacts(db, [host.nodeId]),
+								flagged: [
+									{
+										node: host.nodeId,
+										method: request.method,
+										target: request.method === "pty.create" ? canonicalArgv(request.argv) : "",
+									},
+								],
+							},
 			};
 			return { kind: "ask", operation, actorType: "session", actorId: request.sessionId, sessionId: request.sessionId };
 		},

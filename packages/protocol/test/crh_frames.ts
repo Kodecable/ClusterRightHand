@@ -6,6 +6,10 @@ import { encode as encodeCbor } from "../src/cbor.ts";
 import { encodeFrame, type Frame } from "../src/frame.ts";
 import {
 	type Facts,
+	type GuestHandshakeInit,
+	type GuestHandshakeResponse,
+	guestHandshakeInitCodec,
+	guestHandshakeResponseCodec,
 	type HandshakeInit,
 	type HandshakeResponse,
 	handshakeInitCodec,
@@ -935,6 +939,67 @@ export function buildFixture(): CrhFramesFixture {
 			body: { bootId: "6f1e2d3c-4b5a-4978-8a9b-0c1d2e3f4a5b", disks: [], interfaces: [] },
 		},
 	);
+
+	// Guest PTY profile (minor 3).
+	const GUEST_PTY_ID = "0192f000-0000-7000-8000-0000000000f1";
+	const GUEST_SECRET = new Uint8Array(32).fill(0xab);
+	const guestInitClaim: GuestHandshakeInit = {
+		protocolMajor: PROTOCOL_MAJOR,
+		protocolMinor: PROTOCOL_MINOR,
+		commands: offeredNames("guest"),
+		targets: ["pty"],
+		crhuVersion: "0.5.0",
+		clientTimeMs: 1700000001000,
+		secret: GUEST_SECRET,
+		hostname: "laptop-1",
+	};
+	addPositive(
+		"guest.handshake.init.claim",
+		`GuestHandshakeInit claim protocol_major=${PROTOCOL_MAJOR} protocol_minor=${PROTOCOL_MINOR}`,
+		encodeCbor(guestHandshakeInitCodec.encode(guestInitClaim)),
+	);
+	addPositive(
+		"guest.handshake.init.reconnect",
+		`GuestHandshakeInit reconnect (secret=null) protocol_major=${PROTOCOL_MAJOR} protocol_minor=${PROTOCOL_MINOR}`,
+		encodeCbor(guestHandshakeInitCodec.encode({ ...guestInitClaim, secret: null })),
+	);
+	const guestResponse: GuestHandshakeResponse = {
+		protocolMajor: PROTOCOL_MAJOR,
+		protocolMinor: PROTOCOL_MINOR,
+		commands: offeredNames("guest"),
+		connectionId: "gconn-1",
+		serverTimeMs: 1700000001234,
+		guestId: "0192f000-0000-7000-8000-0000000000f2",
+		disconnectGraceMs: 300000,
+		target: { kind: "pty", ptyId: GUEST_PTY_ID, rows: 24, cols: 80, scrollbackBytes: 1048576 },
+	};
+	addPositive(
+		"guest.handshake.response",
+		`GuestHandshakeResponse protocol_major=${PROTOCOL_MAJOR} protocol_minor=${PROTOCOL_MINOR}`,
+		encodeCbor(guestHandshakeResponseCodec.encode(guestResponse)),
+	);
+	addFrame(
+		"request.guest.accept",
+		`request id=41 cmd=guest.accept body=[target_id="${GUEST_PTY_ID}", rows=24, cols=80]`,
+		{
+			kind: "request",
+			id: 41,
+			cmd: "guest.accept",
+			body: { targetId: GUEST_PTY_ID, rows: 24, cols: 80 },
+		},
+	);
+	addFrame("response.guest.accept", "response id=41 cmd=guest.accept ok=true body=[]", {
+		kind: "response",
+		id: 41,
+		cmd: "guest.accept",
+		ok: true,
+		body: {},
+	});
+	addFrame("event.guest.decline", 'event name=guest.decline body=[reason="user_declined"]', {
+		kind: "event",
+		name: "guest.decline",
+		body: { reason: "user_declined" },
+	});
 
 	// Negative cases.
 	addNegative(

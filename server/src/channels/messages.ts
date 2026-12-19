@@ -285,7 +285,10 @@ function actionDetail(action: TaskAction, labels: CardText): string {
 			return oneLine(action.task);
 		case "pty.create":
 			return oneLine(action.argv.map((argument) => shellQuote(argument)).join(" "));
+		case "guest.pty.create":
+			return "guest terminal";
 		case "pty.io":
+		case "guest.pty.io":
 			return oneLine(labels.actions.ptyIo(action.input, action.keys));
 	}
 }

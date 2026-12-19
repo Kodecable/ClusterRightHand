@@ -12,8 +12,49 @@ import type { WebSocket } from "ws";
 import { UserError } from "../util/errors.ts";
 import type { ScreenCursor, ScreenSnapshot, TerminalScreen } from "./emulator.ts";
 
-/** The terminal's state: `opening` while its approval or authorization is pending. */
-export type TerminalState = "opening" | "running" | "exited";
+declare const NODE_ID_BRAND: unique symbol;
+declare const GUEST_ID_BRAND: unique symbol;
+
+/** Branded managed-node ID: compile-time isolation from guest IDs. */
+export type NodeId = string & { readonly [NODE_ID_BRAND]: never };
+/** Branded guest session ID: compile-time isolation from node IDs. */
+export type GuestId = string & { readonly [GUEST_ID_BRAND]: never };
+
+export function asNodeId(id: string): NodeId {
+	return id as NodeId;
+}
+
+export function asGuestId(id: string): GuestId {
+	return id as GuestId;
+}
+
+/** The host of a terminal: a managed crha node or an ephemeral crhu guest process. */
+export type TerminalHost =
+	| { kind: "node"; nodeId: NodeId; nodeName: string | null }
+	| {
+			kind: "guest";
+			guestId: GuestId;
+			phase: "invited" | "claimed" | "joined";
+			inviteExpiresAt: number;
+			/** Confirmation deadline once claimed; null while invited. */
+			claimDeadline: number | null;
+			/** Whether the guest control connection is online. */
+			connected: boolean;
+			/** Untrusted metadata recorded after claim. */
+			hostname: string | null;
+			clientAddress: string | null;
+			crhuVersion: string | null;
+			/** True when a consumed invite secret was reused by another client. */
+			claimConflict: boolean;
+	  };
+
+/** The host of a terminal approval request. */
+export type TerminalApprovalHost =
+	| { kind: "node"; nodeId: NodeId; nodeName: string | null }
+	| { kind: "guest"; guestId: GuestId; hostname: string | null };
+
+/** The terminal's state: `pending` while opening, `awaiting_guest` while waiting for crhu. */
+export type TerminalState = "pending" | "awaiting_guest" | "running" | "exited";
 
 /** Every way a terminal ends; the close reason travels in `pty.closed` and in `pty.close`. */
 export type TerminalCloseReason =
@@ -28,7 +69,11 @@ export type TerminalCloseReason =
 	| "node_removed"
 	| "node_access_revoked"
 	| "user_removed"
-	| "helper_lost";
+	| "helper_lost"
+	| "guest_expired"
+	| "guest_declined"
+	| "guest_aborted"
+	| "guest_lost";
 
 /** The stored authorization state of an opening privileged terminal, in the same shape a task records. */
 export interface TerminalAuthorization {
@@ -118,24 +163,23 @@ export interface TerminalRead {
 
 /** One accepted terminal data connection. */
 export interface TerminalDataConnection {
-	nodeId: string;
+	hostId: NodeId | GuestId;
 	ptyId: string;
 	close(): void;
-	/** Sends output bytes to the node, preserving order with the other writers. */
+	/** Sends output bytes to the host, preserving order with the other writers. */
 	send(bytes: Uint8Array): Promise<void>;
 }
 
 /** The terminal object crhs keeps. */
 export interface Terminal {
 	readonly id: string;
-	readonly nodeId: string;
-	nodeName: string | null;
+	host: TerminalHost;
 	userId: string;
 	username: string | null;
 	privileged: boolean;
 	argv: string[];
-	rows: number;
-	cols: number;
+	rows: number | null;
+	cols: number | null;
 	/** The sanitized title the program set through OSC 0/2; untrusted, empty until it sets one. */
 	title: string;
 	createdBySessionId: string | null;

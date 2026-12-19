@@ -342,8 +342,16 @@ export class TerminalAttachServer implements TerminalAttachments {
 			username: current.username,
 			kind: current.kind,
 		};
-		if (!this.#terminals.canSee(verified, terminal) || !(await this.#terminals.checkNodeAccess(terminal))) {
+		if (!this.#terminals.canSee(verified, terminal) || !(await this.#terminals.checkHostAccess(terminal))) {
 			this.#rejectUnknownTerminal(live);
+			return;
+		}
+		if (terminal.state === "awaiting_guest") {
+			this.#detach(live);
+			try {
+				ws.send(JSON.stringify({ type: "error", message: "guest_not_joined" }));
+				ws.close(1008, "guest_not_joined");
+			} catch {}
 			return;
 		}
 
