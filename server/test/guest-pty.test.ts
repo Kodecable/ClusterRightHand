@@ -1,5 +1,5 @@
 /**
- * Integration tests for Guest PTY on crhs (doc/proposals/guest-pty.md):
+ * Integration tests for Guest PTY on crhs (doc/design/pty.md):
  * invite creation & reissue, Noise IK claim/reconnect/idempotent retry/conflict detection,
  * guest.accept command, guest.decline event, /guest/pty data I/O, three-phase timers,
  * and agent tools (pty_open(guest: true), guest_not_joined, pty_close).

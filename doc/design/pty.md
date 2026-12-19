@@ -1,7 +1,8 @@
 # Terminals
 
-A terminal is an interactive shell held open by `crha` on a node and reached through `crhs`. Multiple
-WebUI viewers can attach and type simultaneously, and an agent can read, watch, resize, and write to it.
+A terminal is an interactive shell held open by `crha` on a managed node—or by `crhu` on a user's local
+workstation as a **guest terminal**—and reached through `crhs`. Multiple WebUI viewers can attach and
+type simultaneously, and an agent can read, watch, resize, and write to it.
 
 A terminal is distinct from a task: tasks are bounded, recorded operations (`exec` has no PTY mode),
 whereas a terminal is a long-lived interactive process. Only session-level lifecycle events are audited
@@ -9,18 +10,21 @@ whereas a terminal is a long-lived interactive process. Only session-level lifec
 
 ## Scope
 
-- **crha nodes only (Linux)**: SSH nodes do not support terminals (`unsupported_node`).
-- **Privileged terminals**: supported in `forward` and `native` modes, authorized once at open
-  ([Privilege](#privilege)).
-- **Memory only**: no database table stores terminals; crhs and crha hold matching in-memory copies.
+- **Managed nodes (`crha`, Linux)**: SSH nodes do not support terminals (`unsupported_node`).
+- **Guest terminals (`crhu`, Unix)**: a user runs `crhu pty` locally with a one-time invite URL to share
+  a local interactive shell with `crhs` without enrolling the workstation as a node ([Guest terminals](#guest-terminals)).
+- **Privileged terminals**: supported on `crha` nodes in `forward` and `native` modes, authorized once at
+  open ([Privilege](#privilege)). Guest terminals are never privileged.
+- **Memory only**: no database table stores terminals; `crhs` and `crha`/`crhu` hold matching in-memory copies.
 
 ## The terminal object
 
-A terminal holds `id` (UUIDv7), `node_id`, `user_id`, `privileged`, `argv` (default login shell `-l`),
-`size` (rows/cols, changed only by explicit resize), sanitized `title` (from OSC 0/2, untrusted plain
-text, ≤ 256 chars, control chars stripped), `created_by_session_id`, `session_ids`, optional
-`idle_timeout` (required for agent-opened terminals), `state` (`opening`, `running`, `exited`),
-`exit_code`, and timestamps.
+A terminal holds `id` (UUIDv7), `host` (`{ kind: "node", node_id }` or `{ kind: "guest", guest_id, hostname }`),
+`user_id`, `privileged`, `argv` (default login shell `-l` on `crha`; local shell on `crhu`), `size`
+(nullable `rows`/`cols` while awaiting a guest, changed only by explicit resize or local TTY resize),
+sanitized `title` (from OSC 0/2, untrusted plain text, ≤ 256 chars, control chars stripped),
+`created_by_session_id`, `session_ids`, optional `idle_timeout` (required for agent-opened terminals),
+`state` (`opening`, `awaiting_guest`, `running`, `exited`), `exit_code`, and timestamps.
 
 - **Ownership & associations**: the creating session may read, write, and close; associated sessions
   (attached by the user via WebUI/API, never by an agent) may read and write. Deleting the creating
@@ -49,10 +53,11 @@ differences:
 2. **Running**: `crha` starts the process on a PTY and opens the bidirectional data connection.
 3. **Exited**: `crha` emits `pty.exited`. The read-only terminal stays visible for 5 minutes or until
    the last viewer detaches, whichever is later.
-4. **Closed**: `crha` terminates the process group (`SIGHUP`, then `SIGKILL` after grace) and `crhs`
+4. **Closed**: `crha`/`crhu` terminates the process group (`SIGHUP`, then `SIGKILL` after grace) and `crhs`
    records `pty.closed` with reason: `manual`, `idle`, `exited`, `session_deleted`, `crha_restarted`,
    `crhs_restarted`, `stream_lost`, `disabled`, `node_access_revoked`, `node_removed`, `user_removed`,
-   or `helper_lost`.
+   `helper_lost`, `invite_expired`, `claim_timeout`, `guest_declined`, `guest_disconnected`, or
+   `guest_disabled`.
 
 ### Idle
 
@@ -94,6 +99,61 @@ After `hello`, `crha` sends `pty.list` (ids and exit codes). Terminals held by b
 data connections from handshake offsets; terminals unknown to `crhs` are closed with `crhs_restarted`;
 terminals missing from `crha` are closed with `crha_restarted`.
 
+## Guest terminals
+
+A guest terminal lets a user share a local interactive shell from `crhu` without enrolling the machine
+as a managed node. Guest connections are isolated from managed nodes: they never touch the `nodes`
+table, `ClusterCore`, or node access grants.
+
+### Isolation and invite flow
+
+1. **Invite**: a user (from the WebUI or session tools dock) or an agent (`pty_open(guest: true)`,
+   requiring `public_url` to be configured) creates a terminal in `awaiting_guest` (`guest.phase = "invited"`).
+   `crhs` generates a 32-byte random secret, stores only its SHA-256 hash, and returns a one-time URL
+   `<http|https>://<host>/guest/join#<secret>:<server_x25519_pub_b64url>` (fragment never sent over HTTP).
+2. **Claim**: `crhu pty '<url>'` generates an ephemeral in-memory X25519 key pair (discarded on exit) and
+   connects to `/guest` over Noise IK using the pinned server key from the fragment and the secret in the
+   client handshake payload ([Guest profile](protocol.md#guest-profile)). `crhs` verifies the secret,
+   binds the ephemeral key, transitions to `claimed`, and replies with `targets` (`[pty_id, rows, cols, scrollback_bytes]`).
+   - Reconnecting with the **same** ephemeral key and secret is idempotent.
+   - A **different** key presenting a claimed secret is rejected, increments `claim_conflict_count`, and
+     records `pty.guest_claim_conflict` (surfaced as a warning in the WebUI).
+   - While still `invited` or `claimed`, the owner can **reissue** the invite (replacing the secret hash,
+     disconnecting any claimed peer, and resetting the invite timer).
+3. **Local confirmation and accept**: `crhu` displays the server address, key fingerprint, terminal ID,
+   command, user, and working directory, and asks the user to confirm (`-y` skips confirmation).
+   - If the creator did not specify a size (`rows`/`cols` are `null`), `crhu` uses its local TTY size
+     (falling back to `24×80`) and starts the local PTY. `crhs` initializes the headless `TerminalScreen`
+     lazily on `guest.accept` using the accepted dimensions.
+   - `crhu` sends `guest.accept` (`[pty_id, rows, cols, local_attached]`), waits for the response, and
+     then dials `/guest/pty` (reusing the same shared `ptyhost.Host` offset-resumed byte-stream worker as
+     `crha`). Declining or failing to spawn sends `guest.decline` and closes the terminal (`guest_declined`).
+
+### Local TTY attach
+
+By default, `crhu pty` attaches the local terminal (`/dev/tty` in raw mode, unless `--no-attach` is set
+or no TTY is present) so the user can interact directly—for example, entering SSH passwords or 2FA
+prompts—while sharing the session with the WebUI and agent:
+- Local keystrokes write directly to the PTY (`WriteLocal`) and notify `crhs` via `guest.activity`
+  (resetting agent idle timers). Local SIGWINCH resizes the local PTY and sends `guest.resize` to sync
+  `crhs` and viewers.
+- Because the user's real terminal already answers terminal queries (CPR, DA, OSC color queries),
+  `guest.accept` reports `local_attached: true` and `crhs` suppresses its headless emulator's automatic
+  query responses to avoid duplicate answers.
+- A telnet-style escape character (default `^]`, configurable with `-e`/`--escape`, disabled with
+  `-E`/`--no-escape`) detaches and closes the guest terminal; typing it twice sends the literal byte.
+- Local and remote readers share the PTY output ring buffer via a broadcast wake signal so neither side
+  stalls the other.
+
+### Guest timers and limits
+
+- **Fixed lifecycle timeouts**: invite expiry `10m` (`invite_expired`), claim-to-accept confirmation `5m`
+  (`claim_timeout`), disconnect grace `5m` (`guest_disconnected`), and control heartbeat idle `90s`
+  (with `25s` client `ping`).
+- **Quotas and toggle**: `pty.guest_enabled`, `pty.max_guests`, and `pty.max_guests_per_user` under
+  **System settings → Terminals** (guest terminals also count toward `pty.max_per_session`). Turning
+  `pty.guest_enabled` off closes all guest terminals with `guest_disabled`.
+
 ## crhs
 
 - Maintains a headless terminal emulator per terminal (`@xterm/headless`) to supply immediate screen
@@ -116,7 +176,7 @@ Offered to all agent sessions while `pty.enabled` is true (never to MCP clients)
 
 | Tool | Behavior |
 |---|---|
-| `pty_open(node, argv?, privileged?, size?, idle_timeout)` | Opens a terminal owned by the session (`idle_timeout` required); replayed calls in the same `crhs` process deduplicate by tool call key. |
+| `pty_open(node?, guest?, argv?, privileged?, size?, idle_timeout)` | Opens a node terminal or a guest terminal (`guest: true`, returning the one-time invite URL; requires `public_url`). `idle_timeout` is required; replayed calls in the same `crhs` process deduplicate by tool call key. |
 | `pty_list()` | Lists terminals created by or associated with the session (with `title_untrusted`). |
 | `pty_read(id)` | Non-blocking: rendered normal-buffer output since last read (≤ 40 KiB newest kept, oldest dropped) plus current screen with cursor (≤ 8 KiB) and `title_untrusted`. On alternate screen, returns screen only. |
 | `pty_scan_style(id, lines)` | Non-blocking: scans 1–4 visible screen rows (left-to-right) or columns (top-to-bottom), returning merged style spans with 1-based positions (`inverse` resolved; standard 16 colors named, 256/RGB as `#rrggbb`; blank cells drop fg and text styles except `underline`/`strikethrough`, keeping bg). |
@@ -131,15 +191,21 @@ cursors prevent missed keywords when reads drop older output.
 
 ## Rules
 
-Agent terminal calls pass through session rules ([Rules](access-control.md#rules)) under two methods:
-- **`pty.create`** (`pty_open`): target is canonical `argv`, with `privileged` matcher.
-- **`pty.io`** (`pty_write`, `pty_resize`): no target (`exact`/`prefix` never match; keystrokes are not a
-  command boundary), with `privileged` matcher. `pty_read`, `pty_scan_style`, `pty_watch`, and `pty_list` require no rule
-  decision.
+Agent terminal calls pass through session rules ([Rules](access-control.md#rules)) under four methods:
+- **`pty.create`** (`pty_open` on a node): target is canonical `argv`, with `privileged` matcher.
+- **`pty.io`** (`pty_write`, `pty_resize` on a node): no target (`exact`/`prefix` never match; keystrokes
+  are not a command boundary), with `privileged` matcher.
+- **`guest.pty.create`** (`pty_open(guest: true)`): no target, never privileged. Allowed by default in
+  Ask, Auto Review, and Yolo because nothing runs until the user runs `crhu pty` and confirms locally.
+- **`guest.pty.io`** (`pty_write`, `pty_resize` on a guest terminal): no target, never privileged.
+  Defaults to `require-approval` in Ask and Auto Review (Auto Review receives the current screen as
+  server-only context) and `allow` in Yolo.
 
-Ask and Auto Review default both methods to `require-approval` (Auto Review receives the current screen
-as server-only context); Yolo allows both. **Always allow** proposes an exact `argv` rule for
-`pty.create` or `allow pty.io` scoped to node and `privileged` flag.
+`pty_read`, `pty_scan_style`, `pty_watch`, and `pty_list` require no rule decision.
+
+Ask and Auto Review default `pty.create`, `pty.io`, and `guest.pty.io` to `require-approval`; Yolo allows
+all four. **Always allow** proposes an exact `argv` rule for `pty.create`, `allow pty.io` scoped to node
+and `privileged` flag, or `allow guest.pty.io`.
 
 ### Approvals
 
@@ -178,7 +244,10 @@ Session-level metadata only (no keystrokes or output):
 
 | Event | Detail |
 |---|---|
-| `pty.opened` | Node, privileged, argv, size, creating session, authorization method |
+| `pty.opened` | Host (node or guest), privileged, argv, size, creating session, authorization method |
+| `pty.guest_invited` | Guest terminal invite created or reissued |
+| `pty.guest_joined` | Guest client accepted and joined (hostname, size, `local_attached`) |
+| `pty.guest_claim_conflict` | Second ephemeral key attempted to claim an already-claimed invite |
 | `pty.attached`, `pty.detached` | Viewer, client address |
 | `pty.associated`, `pty.unassociated` | Session |
 | `pty.review` | Auto Review verdict: decision, risk, reason, model |

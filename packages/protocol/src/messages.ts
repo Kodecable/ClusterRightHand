@@ -649,7 +649,7 @@ export const ptyListCodec = tuple([["terminals", list(ptyStatusCodec)]]);
 export type PtyList = Infer<typeof ptyListCodec>;
 
 // ---------------------------------------------------------------------------
-// Guest PTY profile (doc/proposals/guest-pty.md)
+// Guest PTY profile (doc/design/pty.md, doc/design/protocol.md)
 // ---------------------------------------------------------------------------
 
 export const MAX_GUEST_COMMANDS = 64;

@@ -171,7 +171,7 @@ server {
 
     client_max_body_size 96m;          # tasks may carry up to 64 MiB of input
 
-    location /agent {                  # crha connections (WebSocket)
+    location ~ ^/(agent|guest) {       # crha and crhu guest connections (WebSocket)
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -214,15 +214,17 @@ reminds you to restart `crha-privileged` and `crha`).
 
 ## Install crhu
 
-`crhu` is the workstation signing utility:
+`crhu` is the workstation utility for signing authorizations and sharing local guest terminals:
 
 ```sh
 tar -xzf crhu-<version>-linux-<arch>.tar.gz
 sudo install -m 0755 crhu-<version>-linux-<arch>/crhu /usr/local/bin/crhu
 ```
 
-It delegates signing to local `ssh-keygen` and `ssh-agent` without storing key material. See the
-[command-line reference](reference/cli.md#crhu) for `sign`, `grant`, `register`, and key discovery flags.
+For signing, it delegates to local `ssh-keygen` and `ssh-agent` without storing key material. For guest
+terminals, `crhu pty` shares an interactive local shell with a `crhs` session without enrolling your
+workstation as a node. See the [command-line reference](reference/cli.md#crhu) for `pty`, `sign`,
+`grant`, `register`, and key discovery flags.
 
 ## Enroll a node
 
@@ -261,16 +263,29 @@ node so it must enroll again).
 
 ## Let an agent enroll a host
 
-An administrator session with `crhs-api` enabled can enroll a new host over existing SSH access (either
-via a temporary [SSH node](#add-an-ssh-node), SSH from an existing node, or a shared terminal where you
-enter credentials yourself):
+The recommended way to let an agent set up and enroll a new host is a **`crhu` guest terminal** (your
+workstation stays unenrolled, and you enter any SSH passwords, passphrases, or 2FA prompts locally):
 
-1. The agent requests a one-hour, single-use enrollment token through `crhs-api` (you approve the request).
-2. Over SSH, the agent installs `crha`, writes a root-only `0600` answers file (using the schema above),
-   runs `sudo crha enroll --answers /root/crha-enroll.json && sudo rm /root/crha-enroll.json`, and reports
-   `crha status` output.
-3. You compare the fingerprint in **Nodes** and click **Approve** (agents cannot approve nodes or issue
-   Re-enroll tokens). You can then delete any temporary SSH node.
+1. Start an administrator session (with `crhs-api` enabled) and open a **Guest terminal** from the
+   session's right-hand sidebar (or ask the agent to call `pty_open(guest: true)` once **Public URL** is
+   configured).
+2. On your workstation, run the shown one-time command and confirm the prompt:
+
+   ```sh
+   crhu pty '<invite-url>'
+   ```
+
+3. Inside the attached local shell, SSH into the target host yourself (for example `ssh you@new-host`),
+   then ask the agent to enroll it.
+4. The agent requests a one-hour, single-use enrollment token through `crhs-api` (you approve the request),
+   installs `crha` on the target host through the shared terminal, writes a root-only `0600` answers file
+   (using the schema above), runs `sudo crha enroll --answers /root/crha-enroll.json && sudo rm /root/crha-enroll.json`,
+   and reports `crha status` output.
+5. Compare the key fingerprint in **Nodes** and click **Approve** (agents cannot approve nodes or issue
+   Re-enroll tokens). Close the guest terminal (or press `^]`) when finished.
+
+Alternatively, an agent can enroll a host over a temporary [SSH node](#add-an-ssh-node) (delete it
+afterwards) or via SSH from an already-enrolled node.
 
 ## Privileged tasks
 

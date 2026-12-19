@@ -132,12 +132,15 @@ The runtime settings below are **not** in `crhs.toml`. Administrators edit them 
 | **Directory copies and skills → Most bytes in one directory copy** | integer ≥ 0 | `268435456` | Byte limit per recursive directory copy into a library (256 MiB). |
 | **Directory copies and skills → Most skills listed per user** | integer ≥ 0 | `64` | Maximum skills from `skills/<name>/SKILL.md` listed in a session's system prompt; above this, the model browses `skills/` itself. |
 | **Terminals → Enable terminals** | boolean | `true` | Enable interactive terminals; turning it off closes all terminals, hides the page, and removes terminal tools. |
+| **Terminals → Enable guest terminals** | boolean | `true` | Allow `crhu pty` guest terminals; turning it off closes active guest terminals (`guest_disabled`). |
 | **Terminals → Terminals per node** | integer ≥ 0 | `8` | Maximum terminals held per node (opening, running, or exited). |
 | **Terminals → Terminals in total** | integer ≥ 0 | `64` | Maximum terminals held across all nodes. |
-| **Terminals → Terminals per session** | integer ≥ 0 | `4` | Maximum terminals created by or associated with one session. |
-| **Terminals → Longest agent idle timeout** | duration | `"1h"` | Maximum idle timeout an agent's `pty_open` may request. |
-| **Terminals → Longest watch timeout** | duration | `"10m"` | Maximum `pty_watch` duration an agent may request. |
-| **Terminals → Scrollback per terminal** | integer, 64 KiB..16 MiB | `1048576` | Per-terminal ring buffer size on crha, in bytes (1 MiB). |
+| **Terminals → Terminals per session** | integer ≥ 0 | `4` | Maximum terminals (node and guest) created by or associated with one session. |
+| **Terminals → Guest terminals in total** | integer ≥ 0 | `16` | Maximum guest terminals held across all users. |
+| **Terminals → Guest terminals per user** | integer ≥ 0 | `4` | Maximum guest terminals held by one user. |
+| **Terminals → Longest agent idle timeout** | duration ≤ `"24d"` | `"1h"` | Maximum idle timeout an agent's `pty_open` may request. |
+| **Terminals → Longest watch timeout** | duration ≤ `"24d"` | `"10m"` | Maximum `pty_watch` duration an agent may request. |
+| **Terminals → Scrollback per terminal** | integer, 64 KiB..16 MiB | `1048576` | Per-terminal ring buffer size on `crha` and `crhu`, in bytes (1 MiB). |
 | **Jobs → Completion notice wakes** | integer ≥ 0 | `10` | Maximum times completion notices may wake an idle session since the last user message (`0` disables; survives restarts). |
 | **Jobs → Jobs per session** | integer ≥ 0 | `32` | Maximum unsettled jobs per session or MCP API token (`0` allows none; excess calls fail with `job_limit`). |
 | **Repetition detection → Enable repetition detection** | boolean | `false` | Cancel a repetitive model generation and retry under the normal retry policy while keeping completed tool results. |

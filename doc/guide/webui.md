@@ -256,24 +256,36 @@ immediately and cancels waiting tasks for that user.
 ## Terminals
 
 **Terminals** lists interactive terminals you can access (your own, or all for administrators) on active
-crha nodes; SSH nodes do not support terminals. **New terminal** picks a node, optional command (default:
-login shell), privileged mode, and grid size.
+`crha` nodes as well as local **guest terminals** connected via `crhu`; SSH nodes do not support
+terminals. **New terminal** has two tabs:
+- **Node terminal**: picks a `crha` node, optional command (default: login shell), privileged mode, and
+  grid size.
+- **Guest terminal**: creates a one-time invite for `crhu pty` on your local machine (no node enrollment
+  required; also available from a session's right-hand tools sidebar, which associates the terminal with
+  that session automatically).
+
+While a guest terminal is waiting for `crhu` to connect, the page (and session sidebar) shows the
+one-time `crhu pty '<url>'` command, invite URL, expiry time, and a **Reissue** button to rotate the
+secret. If another client attempts to claim an already-claimed invite, a conflict warning banner appears
+on the terminal page.
 
 On a terminal's page:
 - The terminal has one shared grid size across all attached viewers; resizing the browser window scales
   display text without changing the remote grid. Use **Fit to window** or click the size in the meta line
-  to explicitly resize the terminal for everyone.
+  to explicitly resize the terminal for everyone. (Guest terminals with local TTY attach also follow local
+  window resizes.)
 - Multiple viewers can attach and type simultaneously. The program-supplied title is untrusted text and
-  never replaces the node name.
+  never replaces the node or guest host name.
 - Mouse clicks and movement are not forwarded to the shared shell, while scroll-wheel scrolling works
   (hold Shift to select text when a program captures the mouse).
 - The **Extra keys** bar (automatic on touch devices, toggleable on desktop) offers Esc, Tab, sticky
   Ctrl/Alt, arrows, navigation keys, and common symbols.
 - Exited terminals keep their last screen for five minutes or until the last viewer detaches. Background
   processes started in a terminal end with the shell; use `exec` tasks for long-lived work.
-- Terminal rule approvals (`pty.create`, `pty.io`) and agent-opened privileged signature waits appear
-  both on the terminal page and in the session decision panel; person-opened privileged terminals are
-  signed on the terminal page (or inside the session tools dock while opening).
+- Terminal rule approvals (`pty.create`, `pty.io`, `guest.pty.create`, `guest.pty.io`) and agent-opened
+  privileged signature waits appear both on the terminal page and in the session decision panel;
+  person-opened privileged terminals are signed on the terminal page (or inside the session tools dock
+  while opening).
 
 ## Settings
 

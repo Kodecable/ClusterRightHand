@@ -63,12 +63,13 @@ concurrent transfer on a node), `too_large`, `input_mismatch`, and `internal_err
 
 ## Version negotiation
 
-Current protocol version is **major 1, minor 2** (`v0.4.0-rc.1` baseline,
-[Compatibility](compatibility.md)):
+Current protocol version is **major 1, minor 3** ([Compatibility](compatibility.md)):
 
 - **Minor 1** adds optional [terminal](pty.md) names (`pty.open`, `pty.resize`, `pty.close`,
   `pty.exited`, `pty.list`).
 - **Minor 2** adds optional `metrics.collect` ([Metrics](metrics.md#crha-nodes)).
+- **Minor 3** adds the [guest terminal profile](#guest-profile) (`/guest`, `/guest/pty`, and `guest.*`
+  commands/events).
 
 Rules for evolution:
 
@@ -295,6 +296,27 @@ confused:
   exited and all output has been sent; from crhs it closes only the data connection while the
   terminal keeps running, and crha waits for the control connection to change instead of immediately
   redialing (unlike an unexpected disconnect, which redials with backoff).
+
+## Guest profile
+
+`crhu pty` connects to `crhs` on separate WebSocket endpoints that reuse the same CBOR framing, Noise IK
+handshake, and offset-resumed terminal data stream as `crha`, while remaining completely isolated from
+managed nodes ([Guest terminals](pty.md#guest-terminals)):
+
+- **Control (`/guest`, prologue `"crh-guest/1"`):** client handshake payload carries
+  `[protocol_major, supported_names, crhu_version, client_clock, secret, hostname]`; server replies with
+  `[protocol_major, supported_names, conn_id, server_clock, guest_id, targets]`, where each target is
+  `[pty_id, rows | null, cols | null, scrollback_bytes]`. Required names: `ping`, `pty.resize`,
+  `pty.close`, `pty.exited`, `guest.accept`, `guest.decline`. Optional names: `guest.resize`,
+  `guest.activity`.
+  - `guest.accept` (`crhu → crhs`, command): `[target_id, rows, cols, local_attached]`, answered with
+    `Empty`; `crhu` waits for the response before dialing `/guest/pty`.
+  - `guest.decline` (`crhu → crhs`, event): `[target_id, reason]` (`user_declined`, `spawn_failed`, or
+    `no_tty`).
+  - `guest.resize` (`crhu → crhs`, event): `[target_id, rows, cols]` when the local TTY resizes.
+  - `guest.activity` (`crhu → crhs`, event): `[target_id]` when local TTY input occurs.
+- **Data (`/guest/pty`, prologue `"crh-guest-pty/1"`):** identical handshake offsets and `[data]`/`[end]`/`[abort]`
+  framing as `/agent/pty`, authenticated by the guest's ephemeral X25519 key.
 
 ## Transport security
 

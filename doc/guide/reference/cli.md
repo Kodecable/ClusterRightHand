@@ -76,18 +76,29 @@ flash); after a restart, a one-shot authorization remains usable until its deadl
 
 ## crhu
 
-`crhu` is the workstation signing utility ([Install](../install.md#install-crhu)). It delegates signing to
-`ssh-keygen` and `ssh-agent` without reading private keys directly, and verifies each signature before
-printing it.
+`crhu` is the workstation utility for signing authorizations and sharing local guest terminals
+([Install](../install.md#install-crhu)). For signing, it delegates to `ssh-keygen` and `ssh-agent`
+without reading private keys directly, and verifies each signature before printing it.
 
 | Command | Purpose |
 |---|---|
+| `pty (<url> \| -) [-y] [--no-attach] [-e <char>] [-E] [--tls-verify full\|none] [--] [command [args…]]` | Share a local interactive terminal with `crhs` using a one-time guest invite URL (`-` reads the URL from stdin). |
 | `sign --payload <base64> [--spec <base64> \| --spec -] [--content <file>]… [--hint <SHA256:…>]… [--key <path>] [--key-dir <dir>]… [--yes]` | Sign a WebUI authorization request payload. |
 | `grant --nodes <ids> --deadline <time> [--spec <base64> \| --spec - \| --method … --prefix … \| --any-command] [--task …] [--note …] [--hint …] [--key …]` | Build and sign an offline reusable or one-shot authorization. |
 | `register <challenge> [--hint …] [--key …] [--key-dir …]` | Sign a Signing credentials registration challenge. |
 | `version` | Print the version. |
 
-Key rules:
+`crhu pty` behavior:
+- Displays the server address, pinned key fingerprint, terminal ID, command, user, and working directory,
+  and prompts for confirmation before starting the local shell (`-y`/`--yes` skips confirmation).
+- Attaches to the local TTY by default so you can type locally alongside WebUI viewers and the agent;
+  press the escape character (default `^]`, changed with `-e`/`--escape`, disabled with `-E`/`--no-escape`)
+  to close the guest terminal, or press it twice to send the literal character. Pass `--no-attach` to run
+  headless without attaching `/dev/tty`.
+- `--tls-verify` defaults to `full`; `none` skips TLS certificate checks (Noise still authenticates the
+  pinned server key from the invite URL).
+
+Signing key rules:
 - `--nodes` takes node/group UUIDs or `*` (never names); `--deadline` takes a duration (`24h`) or RFC 3339
   timestamp.
 - Provide exactly one command limit: `--spec` (complete task spec hash; `--spec -` reads stdin),
@@ -100,6 +111,10 @@ Key rules:
   `--hint` picks the first matching fingerprint; `--yes` skips interactive confirmation.
 
 ```sh
+# Share a local shell as a guest terminal (or pipe the invite URL via stdin)
+crhu pty '<invite-url>'
+printf '%s\n' "$INVITE_URL" | crhu pty - -e '^a'
+
 # Sign a WebUI request (or pass --spec - via stdin for large specs)
 crhu sign --payload '<payload>' --spec '<spec>' --hint SHA256:…
 

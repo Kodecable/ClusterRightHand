@@ -18,7 +18,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 
 **辅助功能**
 
-- **交互式终端。** 在 WebUI 中打开 crha 节点上的终端，人与 Agent 可共用同一终端。
+- **交互式终端。** 在 WebUI 中打开 crha 节点上的终端，或通过 `crhu pty` 共享本地终端，人与 Agent 可共用同一终端。
 - **主机指标。** crhs 直接从节点采集 CPU、内存、磁盘和网络等指标，无需另装监控代理。
 - **聊天渠道。** 通过 Telegram 或 Satori 在聊天应用中使用会话、处理审批。
 - **计划任务。** 按 cron 表达式定时启动会话，执行预设的提示词。
@@ -46,7 +46,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 
 ## 快速开始
 
-以下步骤在一台 glibc Linux 主机（amd64 或 arm64）上跑起 crhs 和第一个节点，暂不需要域名和 TLS，其余工作交给 Agent。您可以把本文档步骤发给 AI 或 Coding Agent，请它协助完成；更多细节/选项见 [Install](doc/guide/install.md)，节点、任务、规则、审批和特权这些概念见 [Concepts](doc/guide/concepts.md)。
+以下步骤在一台 glibc Linux 主机（amd64 或 arm64）上启动 crhs，暂时不需要域名和 TLS；随后可以用 `crhu` 共享终端给 Agent，其余工作交给 Agent 协助完成。您可以把本文档步骤发给 AI 或 Coding Agent，请它协助完成；更多细节/选项见 [Install](doc/guide/install.md)，节点、任务、规则、审批和特权这些概念见 [Concepts](doc/guide/concepts.md)。
 
 1. 通过 SSH 连接主机，并保持一个端口转发：
 
@@ -80,19 +80,16 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
    ```
 
    `--user` 需与 `/srv/crhs` 的属主一致（这里用当前用户，也可以用专用的宿主机用户）；也可以直接改用命名卷（`-v crhs-data:/crhs-data`）配合交互式 `init`，免去管理宿主机目录属主（见 [Install](doc/guide/install.md#container-image)）。首次启动时按 `init.json` 初始化；之后删除该文件，它含有管理员密码。
-4. 在你自己的电脑上经转发打开 <http://localhost:8080> WebUI，登录，添加模型提供方并试着对话。
-5. 在 **节点** → **新建节点** 中复制令牌。在同一台主机上用发布包安装 crha 并注册：
+4. 在您自己的电脑上经转发打开 <http://localhost:8080> WebUI，登录并添加模型提供方。
+5. 发一条消息建立会话，然后在侧边栏中新建终端（选择 **访客终端**）。在自己的电脑上使用发布包中的 `crhu` 运行页面上给出的一次性命令：
 
    ```sh
-   tar -xzf crha-<version>-linux-<arch>.tar.gz && cd crha-<version>-linux-<arch>
-   sudo ./install.sh   # 会运行 sudo crha enroll
+   crhu pty '<invite-url>'
    ```
 
-   地址填 `http://127.0.0.1:8080` 并粘贴令牌，特权模式选 `forward`，允许本机 root 打开本地批准窗口，信任条目留空。之后特权任务会等待，直到你在主机上运行 `sudo crha approve --for 10m`；`sudo crha lock` 可提前关闭窗口。
-6. 核对 enroll 打印的密钥指纹后，在 **节点** 中批准该节点。
-7. 此后的部署和修改都可以直接在 WebUI 会话中询问：配置域名、TLS 和公开地址，注册 Passkey 并加入节点的信任配置，改用 Docker Compose，引入其他机器，等等。其他 crha 节点从别的机器连接，需要先配好域名和 TLS；SSH 节点不需要。需要特权任务时，按上面的方法临时打开本地窗口。示例提示词：
+6. 在该共享终端中 SSH 到目标主机（密码或二步验证由您本地完成），然后让 Agent 执行后续操作：注册 `crha`、配置域名、TLS 和公开地址、注册 Passkey 并加入节点信任配置、改用 Docker Compose、引入其他机器，等等。具体细节可随时询问 Agent（它可直接查阅内置的 crhs 文档）。示例提示词：
 
-   > 检查各节点和 crhs 的状态。阅读 crhs 的文档，然后问我接下来想配置什么：域名和 TLS、Passkey 签名与节点信任配置、Docker Compose，或引入更多机器。先给出方案，等我确认后再动手。需要本地批准窗口的特权任务请提前告诉我。
+   > 我已在共享终端里 SSH 登录到目标主机。请阅读 crhs 文档，检查当前环境，然后问我接下来想配置什么：注册 `crha`、域名和 TLS、Passkey 签名与节点信任配置、Docker Compose，或引入更多机器。先给出方案，等我确认后再动手。
 ## 文档
 
 **使用指南**
@@ -123,7 +120,7 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
 | [Users, ownership and audit](doc/design/access-control.md) | 用户、访问、规则、审批、审计         |
 | [Agent runtime](doc/design/agent-runtime.md)               | 会话、工具、子 Agent、配额           |
 | [Jobs](doc/design/jobs.md)                                 | 后台工作、job 工具、完成通知         |
-| [Terminals](doc/design/pty.md)                             | crha 节点上的交互式终端              |
+| [Terminals](doc/design/pty.md)                             | crha 节点与 crhu 访客的交互式终端    |
 | [Metrics](doc/design/metrics.md)                           | 主机指标、存储和图表                 |
 | [Libraries and file transfer](doc/design/library.md)       | 文件库、文件传输与附件               |
 | [Scheduled tasks](doc/design/scheduling.md)                | 计划任务                             |

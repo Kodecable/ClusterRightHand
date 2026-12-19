@@ -1,5 +1,5 @@
 /**
- * Guest PTY session hub (doc/proposals/guest-pty.md): manages one-time invite hashes,
+ * Guest PTY session hub (doc/design/pty.md): manages one-time invite hashes,
  * ephemeral X25519 public-key bindings, per-phase lifecycle timers, and guest control Peers.
  *
  * Strictly isolated from managed nodes: never touches the `nodes` table, ClusterCore.links,

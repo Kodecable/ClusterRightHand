@@ -96,7 +96,11 @@ Interactive terminals have two distinct viewer sizing modes:
   **Fit to the panel** resizes the remote grid to the column's dimensions (run once automatically for
   terminals created from the dock).
 
-Program titles are untrusted plain text and never replace the node name. Full terminal lifecycle, input
+Program titles are untrusted plain text and never replace the node or guest host name. The **New
+terminal** dialog switches between **Node terminal** and **Guest terminal** tabs; while a guest terminal
+is in `awaiting_guest`, both the terminal page and the session tools dock render an invite panel (command,
+URL, expiry, reissue) and keep the terminal view unmounted until the guest connects. Any claim conflict
+warning renders in the guest info banner regardless of terminal state. Full terminal lifecycle, input
 filtering, and approval semantics live in [Terminals](pty.md#webui).
 
 ## Session interface

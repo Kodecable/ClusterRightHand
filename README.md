@@ -25,7 +25,8 @@ privilege authorization and auditing.
 
 **Additional features**
 
-- **Interactive terminals.** Open a terminal on a crha node in the WebUI; people and agents can share it.
+- **Interactive terminals.** Open a terminal on a `crha` node—or share a local terminal with `crhu pty`—in
+  the WebUI; people and agents can share it.
 - **Host metrics.** crhs collects CPU, memory, disk and network metrics from the nodes, with no separate
   monitoring agent.
 - **Chat channels.** Use sessions and answer approvals from a chat app through Telegram or Satori.
@@ -54,10 +55,11 @@ API, so none of them can bypass the checks. See [Architecture](doc/design/archit
 
 ## Getting started
 
-This gets crhs and a first node running on one glibc Linux host (amd64 or arm64), with no domain or TLS
-yet; the agent helps with the rest. You can give these steps to an AI or coding agent and ask it to
-help. [Install](doc/guide/install.md) has more details and options, and [Concepts](doc/guide/concepts.md)
-the vocabulary: nodes, tasks, rules, approvals and privilege.
+This gets crhs running on one glibc Linux host (amd64 or arm64), with no domain or TLS yet; from there
+you can share a terminal with the agent via `crhu` and let it help with the rest. You can give these
+steps to an AI or coding agent and ask it to help. [Install](doc/guide/install.md) has more details and
+options, and [Concepts](doc/guide/concepts.md) the vocabulary: nodes, tasks, rules, approvals and
+privilege.
 
 1. Connect to the host over SSH with a port forward, and keep it open:
 
@@ -98,30 +100,25 @@ the vocabulary: nodes, tasks, rules, approvals and privilege.
    volume (`-v crhs-data:/crhs-data`) with interactive `init` instead of managing host directory ownership
    ([Install](doc/guide/install.md#container-image)). The first start initializes from `init.json`; delete it
    afterwards, as it holds the password.
-4. Open the WebUI at <http://localhost:8080> on your own computer, through the forward. Sign in, add a
-   model provider and try a conversation.
-5. In **Nodes** → **New node**, copy the token. On the same host, install crha from its release archive
-   and enroll it:
+4. Open the WebUI at <http://localhost:8080> on your own computer, through the forward. Sign in and add
+   a model provider.
+5. Send a message to start a session, then open a new **Guest terminal** in the session's sidebar. On
+   your own computer, run `crhu` (from the release archive) with the one-time command shown:
 
    ```sh
-   tar -xzf crha-<version>-linux-<arch>.tar.gz && cd crha-<version>-linux-<arch>
-   sudo ./install.sh   # runs sudo crha enroll
+   crhu pty '<invite-url>'
    ```
 
-   Answer `http://127.0.0.1:8080` and the token, choose the `forward` privileged mode, let local root
-   open the local approval window, and leave the trust entries empty. A privileged task then waits until
-   you run `sudo crha approve --for 10m` on the host; `sudo crha lock` closes the window early.
-6. Approve the node in **Nodes** after comparing the key fingerprint that enroll printed.
-7. From here on, ask in a WebUI session for any deployment or change: setting up a domain, TLS and the
-   public URL, registering a Passkey and adding it to the node's trust configuration, moving to Docker
-   Compose, enrolling other machines, and so on. Other crha nodes connect from other machines, so they need the domain and TLS
-   first; SSH nodes do not. When the agent needs a privileged task, open a short local window as above.
+6. Inside that shared terminal, SSH into your target host (entering any password or 2FA yourself), then
+   ask the agent to handle the rest: enrolling `crha`, setting up a domain, TLS and the public URL,
+   registering a Passkey and node trust configuration, moving to Docker Compose, enrolling more machines,
+   and so on. You can ask the agent for details anytime—it has access to the built-in crhs documentation.
    For example:
 
-   > Check the state of the nodes and of crhs. Read the crhs documentation, then ask me what I want to
-   > set up next: a domain and TLS, Passkey signing and the node trust configuration, Docker Compose, or
-   > more machines. Propose a plan and wait for my confirmation before changing anything. Tell me when a
-   > privileged task needs the local approval window.
+   > I have SSH'd into the host in the shared terminal. Read the crhs documentation, check the current
+   > setup, and ask me what I want to configure next: enrolling `crha`, a domain and TLS, Passkey signing
+   > and node trust, Docker Compose, or more machines. Propose a plan and wait for my confirmation before
+   > changing anything.
 ## Documentation
 
 **Guide**
@@ -142,24 +139,24 @@ the vocabulary: nodes, tasks, rules, approvals and privilege.
 
 **Design**
 
-| Document                                                   | Covers                                         |
-| ---------------------------------------------------------- | ---------------------------------------------- |
-| [Architecture](doc/design/architecture.md)                 | Components, boundaries, limitations            |
-| [Compatibility](doc/design/compatibility.md)               | What a release keeps for earlier deployments   |
-| [Protocol](doc/design/protocol.md)                         | The crhs–crha protocol and transport security  |
-| [Execution plane](doc/design/execution.md)                 | Tasks, output, connections, SSH                |
-| [Privilege and authorization](doc/design/privilege.md)     | Privilege modes, authorizations, node trust    |
-| [Users, ownership and audit](doc/design/access-control.md) | Users, access, rules, approvals, audit         |
-| [Agent runtime](doc/design/agent-runtime.md)               | Sessions, tools, subagents, quotas             |
-| [Jobs](doc/design/jobs.md)                                 | Background work, job tools, completion notices |
-| [Terminals](doc/design/pty.md)                             | Interactive terminals on crha nodes            |
-| [Metrics](doc/design/metrics.md)                           | Host metrics, their storage and charts         |
-| [Libraries and file transfer](doc/design/library.md)       | Libraries, file plane, attachments             |
-| [Scheduled tasks](doc/design/scheduling.md)                | Schedules                                      |
-| [Data model](doc/design/data-model.md)                     | Storage and retention                          |
-| [WebUI](doc/design/webui.md)                               | Frontend design                                |
-| [Distribution and setup](doc/design/distribution.md)       | Packages, `crhs init`, `crha enroll`           |
-| [Testing](doc/design/testing/README.md)                    | Test layers and how to run them                |
+| Document                                                   | Covers                                              |
+| ---------------------------------------------------------- | --------------------------------------------------- |
+| [Architecture](doc/design/architecture.md)                 | Components, boundaries, limitations                 |
+| [Compatibility](doc/design/compatibility.md)               | What a release keeps for earlier deployments        |
+| [Protocol](doc/design/protocol.md)                         | The crhs–crha protocol and transport security       |
+| [Execution plane](doc/design/execution.md)                 | Tasks, output, connections, SSH                     |
+| [Privilege and authorization](doc/design/privilege.md)     | Privilege modes, authorizations, node trust         |
+| [Users, ownership and audit](doc/design/access-control.md) | Users, access, rules, approvals, audit              |
+| [Agent runtime](doc/design/agent-runtime.md)               | Sessions, tools, subagents, quotas                  |
+| [Jobs](doc/design/jobs.md)                                 | Background work, job tools, completion notices      |
+| [Terminals](doc/design/pty.md)                             | Interactive terminals on crha nodes and crhu guests |
+| [Metrics](doc/design/metrics.md)                           | Host metrics, their storage and charts              |
+| [Libraries and file transfer](doc/design/library.md)       | Libraries, file plane, attachments                  |
+| [Scheduled tasks](doc/design/scheduling.md)                | Schedules                                           |
+| [Data model](doc/design/data-model.md)                     | Storage and retention                               |
+| [WebUI](doc/design/webui.md)                               | Frontend design                                     |
+| [Distribution and setup](doc/design/distribution.md)       | Packages, `crhs init`, `crha enroll`                |
+| [Testing](doc/design/testing/README.md)                    | Test layers and how to run them                     |
 
 ## Repository layout
 

@@ -1,5 +1,5 @@
 /**
- * Guest PTY WebSocket server (`/guest` and `/guest/pty`, doc/proposals/guest-pty.md).
+ * Guest PTY WebSocket server (`/guest` and `/guest/pty`, doc/design/pty.md).
  * Completely separate from AgentServer: uses independent paths, Noise prologues,
  * rate limiting, and GuestHub.
  */

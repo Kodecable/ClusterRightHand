@@ -174,7 +174,7 @@ appends to the root regardless of which chain level raised the approval):
 
 | Preset | Default | Built-in rules |
 |---|---|---|
-| Ask | `require-approval` | allow non-privileged `file.read`, `ext.read`, `api.read` |
+| Ask | `require-approval` | allow non-privileged `file.read`, `ext.read`, `api.read`, `guest.pty.create` |
 | Auto Review | `require-approval` | same as Ask; review model evaluates approvals first and escalates anything risky or unclear |
 | Yolo | `allow` | none |
 
@@ -185,7 +185,7 @@ later, though changes to ancestor levels apply immediately because the chain is 
 
 A rule combines an action (`allow`, `require-approval`, `deny`) with optional AND-ed matchers: method
 (`exec`, `file.read`, `file.write`, `ext.read`, `ext.write`, `api.read`, `api.write`, `pty.create`,
-`pty.io`), nodes, privileged flag, and an `exact` or `prefix` target
+`pty.io`, `guest.pty.create`, `guest.pty.io`), nodes, privileged flag, and an `exact` or `prefix` target
 ([Methods and targets](privilege.md#methods-and-targets)). Each level also has a default (`allow`,
 `require-approval`, `deny`, or `inherit` below the root).
 
@@ -196,8 +196,9 @@ A rule combines an action (`allow`, `require-approval`, `deny`) with optional AN
   against `<extension>/<tool>`; `crhs-api` uses `api.read`/`api.write` against
   `<METHOD> <path template>` ([Rules and approvals](extensions.md#rules-and-approvals)). Rules with
   `nodes` never match external calls, and external calls are never privileged.
-- **Terminals:** `pty.create` targets the argv and `pty.io` covers writes/resizes (no target);
-  neither implies the other, and reading a terminal requires no decision ([Terminals](pty.md#rules)).
+- **Terminals:** `pty.create` targets the argv and `pty.io` covers writes/resizes (no target); guest
+  terminals use `guest.pty.create` and `guest.pty.io` (no target, never privileged). Neither create nor
+  io implies the other, and reading a terminal requires no decision ([Terminals](pty.md#rules)).
 - **No regular expressions:** crhs rules run on the server event loop and can be written by agents,
   so regexes are excluded to prevent backtracking stalls (crha guard rules use RE2 instead).
 
