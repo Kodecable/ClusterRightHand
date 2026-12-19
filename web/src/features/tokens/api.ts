@@ -1,7 +1,7 @@
 import type { ApiTokenView, Rule, RulePreset } from "@crh/api";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { enc, http } from "@/lib/api/client";
+import { invalidatePendingDecisions } from "@/lib/api/query-keys";
 
 export const tokenKeys = {
 	all: ["api-tokens"] as const,

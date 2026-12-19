@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { DecisionVariant } from "@/components/decision/content";
 import { SignaturePanel } from "@/components/decision/signature-panel";
-import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { useRejectTerminalAuthorization, useTerminalAuthorization } from "@/features/terminals/api";
+import { invalidatePendingDecisions } from "@/lib/api/query-keys";
 import { usePendingAuthorization, useRejectAuthorization, useSubmitAuthorization } from "./api";
 
 /**

@@ -2,7 +2,6 @@ import {
 	type ApprovalRequest,
 	type BatchOutputMode,
 	type CursorPage,
-	type CursorQuery,
 	isRecordedTaskState,
 	type TaskGroupView,
 	type TaskRequest,
@@ -11,7 +10,10 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enc, http, queryString } from "@/lib/api/client";
 import { useCursorInfiniteQuery } from "@/lib/api/query";
+import { type TaskDetailView, type TaskFilters, type TaskGroupDetailView, taskKeys } from "@/lib/api/query-keys";
 import { isTerminal } from "@/lib/task-output";
+
+export { type TaskDetailView, type TaskFilters, type TaskGroupDetailView, taskKeys };
 
 /**
  * How long one `wait` request may hang before it answers with the current view.
@@ -27,45 +29,6 @@ const WAIT_GAP_MS = 250;
  * slowly: nothing is running any more and the answer usually stays unknown.
  */
 const UNKNOWN_POLL_MS = 15_000;
-
-export const taskKeys = {
-	all: ["tasks"] as const,
-	list: () => ["tasks", "list"] as const,
-	listPage: (filters: TaskFilters) =>
-		[
-			"tasks",
-			"list",
-			{
-				state: filters.state ?? "",
-				source: filters.source ?? "",
-				nodeId: filters.nodeId ?? "",
-				userId: filters.userId ?? "",
-				includePurpose: filters.includePurpose === true ? "1" : "",
-			},
-		] as const,
-	detail: (id: string) => ["tasks", "detail", id] as const,
-	taskGroup: (id: string) => ["tasks", "task-group", id] as const,
-	taskGroupAuthorization: (id: string) => ["tasks", "task-group-authorization", id] as const,
-};
-
-export interface TaskFilters extends CursorQuery {
-	state?: string;
-	source?: "session" | "user" | "api_token";
-	nodeId?: string;
-	/** Tasks whose acting user (`onBehalfOfUserId`) is this user. */
-	userId?: string;
-	/** Include tasks with a purpose, such as the node file manager's browse tasks. */
-	includePurpose?: boolean;
-}
-
-/**
- * A task detail response also carries the compact approval request while the task waits (the server builds
- * it). It rides on the view object so every existing `TaskView` consumer keeps its type; the approval panel
- * reads `request` and ignores the extra field elsewhere.
- */
-export type TaskDetailView = TaskView & { request?: ApprovalRequest | null };
-/** The same for a task group. */
-export type TaskGroupDetailView = TaskGroupView & { request?: ApprovalRequest | null };
 
 export function useTasks(filters: TaskFilters = {}) {
 	const { state, source, nodeId, userId, includePurpose } = filters;

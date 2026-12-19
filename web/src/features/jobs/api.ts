@@ -1,9 +1,8 @@
 import type { CursorPage, JobView } from "@crh/api";
 import { type InfiniteData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { approvalKeys } from "@/features/approvals/api";
-import { taskKeys } from "@/features/tasks/api";
 import { enc, http, isNotFound, queryString } from "@/lib/api/client";
 import { flattenCursorPages, useCursorInfiniteQuery } from "@/lib/api/query";
+import { approvalKeys, taskKeys } from "@/lib/api/query-keys";
 
 /** How often a job-backed row re-reads a job the job stream does not reach (a nested level, another page). */
 export const JOB_POLL_MS = 5_000;

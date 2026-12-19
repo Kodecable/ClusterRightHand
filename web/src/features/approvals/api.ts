@@ -7,27 +7,20 @@ import type {
 	TaskGroupView,
 	TaskView,
 } from "@crh/api";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNodeGroups } from "@/features/node-groups/api";
 import { useNodeNames } from "@/features/nodes/api";
-import { type TaskDetailView, type TaskGroupDetailView, taskKeys } from "@/features/tasks/api";
 import { useUserNames } from "@/features/users/api";
 import { enc, http } from "@/lib/api/client";
+import {
+	approvalKeys,
+	invalidatePendingDecisions,
+	type TaskDetailView,
+	type TaskGroupDetailView,
+	taskKeys,
+} from "@/lib/api/query-keys";
 
-export const approvalKeys = {
-	all: ["approvals"] as const,
-	list: () => ["approvals", "list"] as const,
-};
-
-/**
- * Refreshes what a decision, a signature or a cancel changes: the approvals
- * list behind the sidebar badge and the Approvals page (it carries the pending
- * signatures too) and the tasks and task groups those decisions show.
- */
-export function invalidatePendingDecisions(queryClient: QueryClient): void {
-	void queryClient.invalidateQueries({ queryKey: approvalKeys.all });
-	void queryClient.invalidateQueries({ queryKey: taskKeys.all });
-}
+export { approvalKeys, invalidatePendingDecisions };
 
 const POLL_MS = 10_000;
 /** A direct approval page follows a request Auto Review is still judging, until a verdict arrives. */

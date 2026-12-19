@@ -17,8 +17,8 @@ import { NODE_METRICS_RANGES, type NodeMetricsRange } from "@crh/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { type FileEntry, type FileSource, previewMediaTypeOf } from "@/components/file-manager";
-import { nodeGroupKeys } from "@/features/node-groups/keys";
 import { enc, fetchBlob, http, queryString } from "@/lib/api/client";
+import { nodeGroupKeys } from "@/lib/api/query-keys";
 
 export const nodeKeys = {
 	all: ["nodes"] as const,

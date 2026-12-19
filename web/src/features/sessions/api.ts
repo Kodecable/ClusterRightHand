@@ -22,9 +22,9 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { enc, http, queryString } from "@/lib/api/client";
 import { flattenCursorPages, prefetchCursorInfiniteQuery, useCursorInfiniteQuery } from "@/lib/api/query";
+import { invalidatePendingDecisions } from "@/lib/api/query-keys";
 import { markSessionListItemRead, sessionListFilter, upsertSessionListItem } from "./list-patch";
 import { subscribeSessionListUpserts } from "./list-stream-bus";
 import type { SessionEntriesPage } from "./session-events";

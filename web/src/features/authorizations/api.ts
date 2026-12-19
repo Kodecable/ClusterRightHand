@@ -7,9 +7,9 @@ import type {
 	TaskGroupPendingTask,
 } from "@crh/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { invalidatePendingDecisions } from "@/features/approvals/api";
 import { enc, http, queryString } from "@/lib/api/client";
 import { useCursorInfiniteQuery } from "@/lib/api/query";
+import { invalidatePendingDecisions } from "@/lib/api/query-keys";
 
 export const authorizationKeys = {
 	all: ["authorizations"] as const,
