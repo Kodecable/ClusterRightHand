@@ -105,8 +105,7 @@ test("a terminal approval in the session tree shows in the dock and decides thro
 	const item = sessionListItem({ id: "s1", title: "Terminal session" });
 	const ptyApproval: PtyApprovalItem = {
 		terminalId: "pty-1",
-		nodeId: "node-1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 		userId: "user-1",
 		username: "ops",
 		rootSessionId: "s1",

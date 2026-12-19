@@ -394,8 +394,7 @@ export function taskView(overrides: Partial<TaskView> = {}): TaskView {
 export function ptyView(overrides: Partial<PtyView> = {}): PtyView {
 	return {
 		id: "pty-1",
-		nodeId: "node-1",
-		nodeName: "worker-01",
+		host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" },
 		userId: USER.id,
 		username: USER.username,
 		privileged: false,
@@ -1169,14 +1168,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Ap
 			const now = new Date().toISOString();
 			const terminal = ptyView({
 				id: `pty-${state.ptys.length + 1}`,
-				nodeId: node?.id ?? input.node,
-				nodeName: node?.name ?? null,
+				host: { kind: "node", nodeId: node?.id ?? input.node, nodeName: node?.name ?? null },
 				userId: state.user.id,
 				username: state.user.username,
 				privileged: input.privileged === true,
 				argv: input.argv ?? [],
 				size: input.size ?? { rows: 24, cols: 80 },
-				state: input.privileged === true ? "opening" : "running",
+				state: input.privileged === true ? "pending" : "running",
 				openedAt: now,
 				lastActivityAt: now,
 				authorization: input.privileged === true ? { options: [], lastRejection: null } : null,

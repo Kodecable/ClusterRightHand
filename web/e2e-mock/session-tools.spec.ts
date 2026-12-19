@@ -229,7 +229,7 @@ test("opening a terminal that already has a tab jumps to that tab", async ({ pag
 	const api = await openSessionPage(page, {
 		ptys: [
 			ptyView({ id: "pty-1", title: "build log" }),
-			ptyView({ id: "pty-2", title: "shell", nodeId: "node-2", nodeName: "worker-02" }),
+			ptyView({ id: "pty-2", title: "shell", host: { kind: "node", nodeId: "node-2", nodeName: "worker-02" } }),
 		],
 	});
 	await mockAttach(page);
@@ -266,7 +266,7 @@ test("a terminal's signature wait is decided inside the column", async ({ page }
 			ptyView({
 				id: "pty-1",
 				privileged: true,
-				state: "opening",
+				state: "pending",
 				authorizationPhase: "preparing",
 				authorization: { options: [], lastRejection: null },
 			}),

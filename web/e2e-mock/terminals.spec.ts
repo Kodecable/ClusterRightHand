@@ -36,15 +36,20 @@ test("the list shows the terminals and the nav entry exists while the subsystem 
 		state: {
 			ptyEnabled: true,
 			ptys: [
-				ptyView({ id: "pty-1", nodeName: "worker-01", title: "build log" }),
+				ptyView({ id: "pty-1", host: { kind: "node", nodeId: "node-1", nodeName: "worker-01" }, title: "build log" }),
 				ptyView({
 					id: "pty-2",
-					nodeName: "worker-02",
+					host: { kind: "node", nodeId: "node-2", nodeName: "worker-02" },
 					state: "exited",
 					exitCode: 0,
 					endedAt: "2026-01-01T00:01:00.000Z",
 				}),
-				ptyView({ id: "pty-3", nodeName: "worker-03", title: "root shell", privileged: true }),
+				ptyView({
+					id: "pty-3",
+					host: { kind: "node", nodeId: "node-3", nodeName: "worker-03" },
+					title: "root shell",
+					privileged: true,
+				}),
 			],
 		},
 	});
@@ -655,7 +660,7 @@ test("a privileged opening terminal shows the signature wait", async ({ page }) 
 				ptyView({
 					id: "pty-1",
 					privileged: true,
-					state: "opening",
+					state: "pending",
 					authorizationPhase: "preparing",
 					authorization: { options: [], lastRejection: null },
 				}),
