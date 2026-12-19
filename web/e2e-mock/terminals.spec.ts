@@ -152,7 +152,7 @@ test("New terminal offers only active crha nodes and opens the created terminal"
 
 	await expect(page).toHaveURL(/\/terminals\/pty-1$/);
 	const created = api.state.requests.find((request) => request.method === "POST" && request.url === "/api/ptys");
-	expect(created?.body).toEqual({ node: "node-1", argv: ["htop", "-d", "5"] });
+	expect(created?.body).toEqual({ target: "node", node: "node-1", argv: ["htop", "-d", "5"] });
 	await expect(page.getByTestId("terminal-screen")).toBeVisible();
 	// The new page focuses the terminal, so the first key goes to the shell.
 	await expect
