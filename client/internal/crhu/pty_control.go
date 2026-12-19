@@ -104,7 +104,9 @@ func (gc *guestClient) controlLoop(ctx context.Context, firstConn *transport.Con
 				}
 				return
 			}
-			fmt.Fprintln(gc.opts.stderr, "Reconnected to server.")
+			if !gc.silent.Load() {
+				fmt.Fprintln(gc.opts.stderr, "Reconnected to server.")
+			}
 		}
 
 		peerCtx, peerCancel := context.WithCancel(ctx)
@@ -170,6 +172,7 @@ func (gc *guestClient) controlLoop(ctx context.Context, firstConn *transport.Con
 		ptyID := gc.ptyID
 		curRows := gc.rows
 		curCols := gc.cols
+		localAttached := gc.localAttached
 		gc.mu.Unlock()
 
 		gc.firstPeerOnce.Do(func() { close(gc.firstPeerReady) })
@@ -183,9 +186,19 @@ func (gc *guestClient) controlLoop(ctx context.Context, firstConn *transport.Con
 			go func() {
 				switch phase {
 				case phaseRunning:
-					_ = peer.Request(peerCtx, protocol.CmdGuestAccept, protocol.GuestAccept{TargetID: ptyID, Rows: curRows, Cols: curCols}, nil)
+					_ = peer.Request(peerCtx, protocol.CmdGuestAccept, protocol.GuestAccept{
+						TargetID:      ptyID,
+						Rows:          curRows,
+						Cols:          curCols,
+						LocalAttached: localAttached,
+					}, nil)
 				case phaseExited:
-					if err := peer.Request(peerCtx, protocol.CmdGuestAccept, protocol.GuestAccept{TargetID: ptyID, Rows: curRows, Cols: curCols}, nil); err == nil {
+					if err := peer.Request(peerCtx, protocol.CmdGuestAccept, protocol.GuestAccept{
+						TargetID:      ptyID,
+						Rows:          curRows,
+						Cols:          curCols,
+						LocalAttached: localAttached,
+					}, nil); err == nil {
 						_ = peer.Emit(protocol.EventPTYExited, protocol.PTYExited{
 							PTYID:    ptyID,
 							ExitCode: protocol.Int(exitCode),
@@ -252,7 +265,9 @@ func (gc *guestClient) controlLoop(ctx context.Context, firstConn *transport.Con
 		if ctx.Err() != nil || terminated {
 			return
 		}
-		fmt.Fprintln(gc.opts.stderr, "Control connection lost; reconnecting...")
+		if !gc.silent.Load() {
+			fmt.Fprintln(gc.opts.stderr, "Control connection lost; reconnecting...")
+		}
 	}
 }
 
@@ -267,10 +282,16 @@ func (gc *guestClient) sendAcceptAndWait(ctx context.Context) error {
 		ptyID := gc.ptyID
 		rows := gc.rows
 		cols := gc.cols
+		localAttached := gc.localAttached
 		gc.mu.Unlock()
 		if peer != nil {
 			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := peer.Request(rctx, protocol.CmdGuestAccept, protocol.GuestAccept{TargetID: ptyID, Rows: rows, Cols: cols}, nil)
+			err := peer.Request(rctx, protocol.CmdGuestAccept, protocol.GuestAccept{
+				TargetID:      ptyID,
+				Rows:          rows,
+				Cols:          cols,
+				LocalAttached: localAttached,
+			}, nil)
 			cancel()
 			if err == nil {
 				return nil
@@ -316,4 +337,45 @@ func (gc *guestClient) emitExited(code int) {
 			Reason:   protocol.PTYExitReasonExited,
 		})
 	}
+}
+
+func (gc *guestClient) requestResize(rows, cols protocol.Uint) {
+	gc.mu.Lock()
+	peer := gc.peer
+	conn := gc.conn
+	ptyID := gc.ptyID
+	curRows := gc.rows
+	curCols := gc.cols
+	gc.mu.Unlock()
+	if peer == nil || conn == nil || ptyID == "" || !conn.Negotiated.Has(protocol.CmdGuestResize) {
+		return
+	}
+	if rows == curRows && cols == curCols {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = peer.Request(rctx, protocol.CmdGuestResize, protocol.GuestResize{
+		PTYID: ptyID,
+		Rows:  rows,
+		Cols:  cols,
+	}, nil)
+}
+
+func (gc *guestClient) notifyActivity() {
+	now := time.Now()
+	gc.mu.Lock()
+	if now.Sub(gc.lastActivity) < 10*time.Second {
+		gc.mu.Unlock()
+		return
+	}
+	gc.lastActivity = now
+	peer := gc.peer
+	conn := gc.conn
+	ptyID := gc.ptyID
+	gc.mu.Unlock()
+	if peer == nil || conn == nil || ptyID == "" || !conn.Negotiated.Has(protocol.EventGuestActivity) {
+		return
+	}
+	_ = peer.Emit(protocol.EventGuestActivity, protocol.GuestActivity{PTYID: ptyID})
 }

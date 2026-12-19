@@ -42,8 +42,14 @@ export interface GuestTerminalSink {
 	): void;
 	onGuestClaimConflict(guestId: GuestId, terminalId: string, clientAddress: string | null): void;
 	onGuestConnected(guestId: GuestId, terminalId: string, connected: boolean): void;
-	onGuestAccepted(guestId: GuestId, terminalId: string, size: { rows: number; cols: number }): void;
+	onGuestAccepted(
+		guestId: GuestId,
+		terminalId: string,
+		meta: { rows: number; cols: number; localAttached: boolean },
+	): void;
 	onGuestDeclined(guestId: GuestId, terminalId: string, reason: string): void;
+	onGuestResize(guestId: GuestId, terminalId: string, rows: number, cols: number): Promise<void>;
+	onGuestActivity(guestId: GuestId, terminalId: string): void;
 	onGuestExited(guestId: GuestId, terminalId: string, exitCode: number, reason: string): boolean;
 	onGuestTimeout(guestId: GuestId, terminalId: string, reason: "guest_expired" | "guest_aborted" | "guest_lost"): void;
 	guestConnectionOffset(guestId: GuestId, ptyId: string): number | undefined;
@@ -393,12 +399,30 @@ export class GuestHub {
 				throw new Error("invalid terminal size");
 			}
 			this.#clearClaimTimer(session);
-			this.#sink.onGuestAccepted(session.guestId, session.terminalId, { rows: body.rows, cols: body.cols });
+			this.#sink.onGuestAccepted(session.guestId, session.terminalId, {
+				rows: body.rows,
+				cols: body.cols,
+				localAttached: body.localAttached,
+			});
+			return {};
+		});
+		peer.onRequest("guest.resize", async (body) => {
+			if (!isUuid(body.ptyId) || body.ptyId !== session.terminalId) {
+				throw new Error("unknown pty_id");
+			}
+			if (body.rows < 1 || body.cols < 1 || body.rows > 1000 || body.cols > 1000) {
+				throw new Error("invalid terminal size");
+			}
+			await this.#sink.onGuestResize(session.guestId, session.terminalId, body.rows, body.cols);
 			return {};
 		});
 		peer.onEvent("guest.decline", (body) => {
 			this.#clearClaimTimer(session);
 			this.#sink.onGuestDeclined(session.guestId, session.terminalId, body.reason);
+		});
+		peer.onEvent("guest.activity", (body) => {
+			if (!isUuid(body.ptyId) || body.ptyId !== session.terminalId) return;
+			this.#sink.onGuestActivity(session.guestId, session.terminalId);
 		});
 		peer.onEvent("pty.exited", (body) => {
 			if (!isUuid(body.ptyId) || body.ptyId !== session.terminalId) {

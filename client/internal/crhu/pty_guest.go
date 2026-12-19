@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -47,12 +48,16 @@ type guestClient struct {
 	target        *protocol.GuestTargetPTY
 	rows          protocol.Uint
 	cols          protocol.Uint
+	localAttached bool
 	grace         time.Duration
 	peer          *protocol.Peer
 	conn          *transport.Conn
 	exitCode      int
 	declineReason string
 	terminated    bool
+	lastActivity  time.Time
+
+	silent atomic.Bool
 
 	termDone       chan struct{}
 	termCode       int
@@ -211,12 +216,25 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 	default:
 	}
 
+	// Open local /dev/tty before guest.accept so crhs knows whether a real local TTY is attached.
+	ttyFile, origTermios, hasLocalTTY := openLocalTTY()
+	if opts.noAttach && hasLocalTTY {
+		_ = ttyFile.Close()
+		ttyFile, origTermios, hasLocalTTY = nil, nil, false
+	}
+	defer func() {
+		if ttyFile != nil {
+			_ = ttyFile.Close()
+		}
+	}()
+
 	// Spawn local PTY process.
 	gc.mu.Lock()
 	target := gc.target
 	ptyID := gc.ptyID
 	spawnRows := gc.rows
 	spawnCols := gc.cols
+	gc.localAttached = hasLocalTTY
 	gc.mu.Unlock()
 	t, err := gc.mgr.Open(pty.OpenRequest{
 		ID:              ptyID,
@@ -244,7 +262,48 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 
 	// Now start /guest/pty data worker.
 	gc.host.Start(t, false)
-	fmt.Fprintf(opts.stderr, "Connected guest terminal %s (%dx%d).\n", ptyID, spawnRows, spawnCols)
+	if hasLocalTTY && opts.escapeEnabled {
+		fmt.Fprintf(opts.stderr, "Connected. Escape character is '%s'.\n", opts.escapeDisplay)
+	} else {
+		fmt.Fprintf(opts.stderr, "Connected.\n")
+	}
+
+	var localSession *localTTYSession
+	if hasLocalTTY {
+		s, err := startLocalTTYAttach(
+			ctx,
+			ttyFile,
+			origTermios,
+			t,
+			opts.escapeEnabled,
+			opts.escapeByte,
+			gc.requestResize,
+			gc.notifyActivity,
+		)
+		if err != nil {
+			fmt.Fprintf(opts.stderr, "warning: could not attach local terminal: %v\n", err)
+			gc.mu.Lock()
+			gc.localAttached = false
+			gc.mu.Unlock()
+			// Notify crhs that local attach failed so the headless emulator resumes answering terminal queries.
+			rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+			_ = gc.sendAcceptAndWait(rctx)
+			rcancel()
+		} else {
+			// Ownership of ttyFile transferred to localSession.
+			ttyFile = nil
+			localSession = s
+			gc.silent.Store(true)
+		}
+	}
+	restoreLocalTTY := func() {
+		if localSession != nil {
+			localSession.Close()
+			localSession = nil
+		}
+		gc.silent.Store(false)
+	}
+	defer restoreLocalTTY()
 
 	// Listen for local SIGINT/SIGTERM while running.
 	sigCh := make(chan os.Signal, 1)
@@ -253,6 +312,9 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 
 	select {
 	case code := <-gc.childExit:
+		localSession.WaitOutput(500 * time.Millisecond)
+		restoreLocalTTY()
+		fmt.Fprintf(opts.stderr, "\nChild process exited with code %d, closing guest terminal.\n", code)
 		// Wait up to 10s for ptyhost to flush remaining output and [end].
 		flushCtx, flushCancel := context.WithTimeout(ctx, 10*time.Second)
 		gc.host.Wait(flushCtx, ptyID)
@@ -269,8 +331,20 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 		}
 		return nil
 
+	case <-localSession.EscapeCh():
+		restoreLocalTTY()
+		fmt.Fprintf(opts.stderr, "\nEscape character detected, closing guest terminal.\n")
+		gc.emitExited(0)
+		select {
+		case <-gc.serverStop:
+		case <-time.After(1500 * time.Millisecond):
+		}
+		gc.terminate(0, nil)
+		return nil
+
 	case reason := <-gc.serverStop:
-		fmt.Fprintf(opts.stderr, "Terminal closed by server (%s).\n", reason)
+		restoreLocalTTY()
+		fmt.Fprintf(opts.stderr, "\nTerminal closed by server (%s).\n", reason)
 		gc.terminate(0, nil)
 		return nil
 
@@ -279,7 +353,8 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 		if sig == syscall.SIGTERM {
 			exitCode = 143
 		}
-		fmt.Fprintf(opts.stderr, "Received %s, closing guest terminal.\n", sig)
+		restoreLocalTTY()
+		fmt.Fprintf(opts.stderr, "\nReceived %s, closing guest terminal.\n", sig)
 		// Emit pty.exited before mgr.Close suppresses OnExit so crhs does not wait out disconnect grace.
 		gc.emitExited(exitCode)
 		select {
@@ -290,6 +365,7 @@ func runGuestPTY(parentCtx context.Context, opts guestPTYOptions) error {
 		return &ExitError{Code: exitCode}
 
 	case <-gc.termDone:
+		restoreLocalTTY()
 		return gc.terminatedResult()
 	}
 }

@@ -46,6 +46,8 @@ export type TerminalHost =
 			crhuVersion: string | null;
 			/** True when a consumed invite secret was reused by another client. */
 			claimConflict: boolean;
+			/** True when crhu has a real local TTY attached (suppresses headless emulator query answers). */
+			localAttached: boolean;
 	  };
 
 /** The host of a terminal approval request. */

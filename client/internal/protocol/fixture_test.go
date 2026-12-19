@@ -1005,7 +1005,7 @@ func expectedFixtureValue(id string) (any, bool) {
 		return GuestHandshakeInit{
 			ProtocolMajor: ProtocolMajor,
 			ProtocolMinor: ProtocolMinor,
-			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline", "guest.resize", "guest.activity"},
 			Targets:       []string{"pty"},
 			CrhuVersion:   "0.5.0",
 			ClientTimeMs:  1700000001000,
@@ -1016,7 +1016,7 @@ func expectedFixtureValue(id string) (any, bool) {
 		return GuestHandshakeInit{
 			ProtocolMajor: ProtocolMajor,
 			ProtocolMinor: ProtocolMinor,
-			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			Commands:      []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline", "guest.resize", "guest.activity"},
 			Targets:       []string{"pty"},
 			CrhuVersion:   "0.5.0",
 			ClientTimeMs:  1700000001000,
@@ -1029,7 +1029,7 @@ func expectedFixtureValue(id string) (any, bool) {
 		return GuestHandshakeResponse{
 			ProtocolMajor:     ProtocolMajor,
 			ProtocolMinor:     ProtocolMinor,
-			Commands:          []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline"},
+			Commands:          []string{"ping", "pty.resize", "pty.close", "pty.exited", "guest.accept", "guest.decline", "guest.resize", "guest.activity"},
 			ConnectionID:      "gconn-1",
 			ServerTimeMs:      1700000001234,
 			GuestID:           "0192f000-0000-7000-8000-0000000000f2",
@@ -1047,7 +1047,7 @@ func expectedFixtureValue(id string) (any, bool) {
 	case "request.guest.accept":
 		return fixtureFrame{
 			Kind: FrameRequest, ID: 41, Name: CmdGuestAccept,
-			Body: GuestAccept{TargetID: "0192f000-0000-7000-8000-0000000000f1", Rows: 24, Cols: 80},
+			Body: GuestAccept{TargetID: "0192f000-0000-7000-8000-0000000000f1", Rows: 24, Cols: 80, LocalAttached: true},
 		}, true
 	case "response.guest.accept":
 		return fixtureFrame{Kind: FrameResponse, ID: 41, Name: CmdGuestAccept, OK: true, Body: Empty{}}, true

@@ -98,21 +98,44 @@ func TestRingCapacityClamp(t *testing.T) {
 
 func TestRingWake(t *testing.T) {
 	r := NewRing(4)
+	w1 := r.Wake()
+	w2 := r.Wake()
 	select {
-	case <-r.Wake():
+	case <-w1:
 		t.Fatal("a new ring signalled output")
 	default:
 	}
 	r.Write([]byte("x"))
+	// Both waiting readers must be woken by a single Write (broadcast).
 	select {
-	case <-r.Wake():
+	case <-w1:
 	default:
-		t.Fatal("Write did not signal Wake")
+		t.Fatal("Write did not wake first reader")
 	}
-	// The signal is a level, not a queue: a second write before the wake is consumed coalesces.
+	select {
+	case <-w2:
+	default:
+		t.Fatal("Write did not wake second reader")
+	}
+	// ReadAtOrWake returns unread data immediately and a fresh wake channel once caught up.
+	data, ok, w3 := r.ReadAtOrWake(0, 4)
+	if !ok || string(data) != "x" || w3 != nil {
+		t.Fatalf("ReadAtOrWake(0, 4) = (%q, %v, %v); want (\"x\", true, nil)", data, ok, w3)
+	}
+	data, ok, w4 := r.ReadAtOrWake(1, 4)
+	if !ok || len(data) != 0 || w4 == nil {
+		t.Fatalf("ReadAtOrWake(1, 4) = (%q, %v, %v); want (\"\", true, non-nil)", data, ok, w4)
+	}
+	select {
+	case <-w4:
+		t.Fatal("fresh wake channel closed before next Write")
+	default:
+	}
 	r.Write([]byte("y"))
-	if len(r.Wake()) != 1 {
-		t.Fatalf("wake channel holds %d signals, want 1", len(r.Wake()))
+	select {
+	case <-w4:
+	default:
+		t.Fatal("second Write did not close fresh wake channel")
 	}
 }
 

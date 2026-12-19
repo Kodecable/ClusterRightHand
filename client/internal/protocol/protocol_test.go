@@ -53,11 +53,12 @@ func TestRequiredNames(t *testing.T) {
 		t.Fatalf("GuestPTYNoiseProloguePrefix = %q, want crh-guest-pty/1", GuestPTYNoiseProloguePrefix)
 	}
 	wantGuest := []string{"guest.accept", "guest.decline", "ping", "pty.close", "pty.exited", "pty.resize"}
+	wantGuestOffered := []string{"guest.accept", "guest.activity", "guest.decline", "guest.resize", "ping", "pty.close", "pty.exited", "pty.resize"}
 	if got := RequiredNamesFor(ProfileGuest); !slices.Equal(got, wantGuest) {
 		t.Fatalf("RequiredNamesFor(ProfileGuest) = %v, want %v", got, wantGuest)
 	}
-	if got := OfferedNamesFor(ProfileGuest); !slices.Equal(got, wantGuest) {
-		t.Fatalf("OfferedNamesFor(ProfileGuest) = %v, want %v", got, wantGuest)
+	if got := OfferedNamesFor(ProfileGuest); !slices.Equal(got, wantGuestOffered) {
+		t.Fatalf("OfferedNamesFor(ProfileGuest) = %v, want %v", got, wantGuestOffered)
 	}
 }
 

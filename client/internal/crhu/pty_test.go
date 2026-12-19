@@ -75,3 +75,42 @@ func TestIsTerminalHandshakeError(t *testing.T) {
 		t.Fatalf("expected terminal handshake error for missing required command, got terminal=%v msg=%q", terminal, msg)
 	}
 }
+
+func TestParseEscapeChar(t *testing.T) {
+	cases := []struct {
+		spec        string
+		wantEnabled bool
+		wantByte    byte
+		wantDisplay string
+		wantErr     bool
+	}{
+		{spec: "^]", wantEnabled: true, wantByte: 0x1d, wantDisplay: "^]"},
+		{spec: "^a", wantEnabled: true, wantByte: 0x01, wantDisplay: "^A"},
+		{spec: "^C", wantEnabled: true, wantByte: 0x03, wantDisplay: "^C"},
+		{spec: "^@", wantEnabled: true, wantByte: 0x00, wantDisplay: "^@"},
+		{spec: "^?", wantEnabled: true, wantByte: 0x7f, wantDisplay: "^?"},
+		{spec: "~", wantEnabled: true, wantByte: '~', wantDisplay: "~"},
+		{spec: "", wantEnabled: false},
+		{spec: "none", wantEnabled: false},
+		{spec: "NONE", wantEnabled: false},
+		{spec: "abc", wantErr: true},
+		{spec: "^1", wantErr: true},
+	}
+	for _, tc := range cases {
+		enabled, b, disp, err := parseEscapeChar(tc.spec)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("parseEscapeChar(%q): expected error, got nil", tc.spec)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseEscapeChar(%q): unexpected error: %v", tc.spec, err)
+			continue
+		}
+		if enabled != tc.wantEnabled || b != tc.wantByte || disp != tc.wantDisplay {
+			t.Errorf("parseEscapeChar(%q) = (%v, 0x%02x, %q), want (%v, 0x%02x, %q)",
+				tc.spec, enabled, b, disp, tc.wantEnabled, tc.wantByte, tc.wantDisplay)
+		}
+	}
+}

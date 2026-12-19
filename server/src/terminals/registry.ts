@@ -681,6 +681,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 						clientAddress: null,
 						crhuVersion: null,
 						claimConflict: false,
+						localAttached: false,
 					},
 					userId: input.user.userId,
 					username: input.user.username,
@@ -908,6 +909,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 					clientAddress: null,
 					crhuVersion: null,
 					claimConflict: false,
+					localAttached: false,
 				},
 				userId: input.user.userId,
 				username: input.user.username,
@@ -1039,6 +1041,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		const encoder = new TextEncoder();
 		screen.onData((data) => {
 			if (terminal.state !== "running") return;
+			if (terminal.host.kind === "guest" && terminal.host.localAttached) return;
 			void this.write(terminal, encoder.encode(data)).catch((err: unknown) => {
 				// A reply generated while no data connection is up has nowhere to go; it is not
 				// recorded, so a reconnect does not resend input the node never received.
@@ -2287,15 +2290,20 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		this.#broadcastState(terminal);
 	}
 
-	onGuestAccepted(guestId: GuestId, terminalId: string, size: { rows: number; cols: number }): void {
+	onGuestAccepted(
+		guestId: GuestId,
+		terminalId: string,
+		meta: { rows: number; cols: number; localAttached: boolean },
+	): void {
 		const terminal = this.#getGuestTerminal(guestId, terminalId);
 		if (!terminal) return;
+		terminal.host.localAttached = meta.localAttached;
 		if (terminal.state === "running" || terminal.state === "exited") return;
 		if (terminal.state !== "awaiting_guest") return;
 		if (terminal.rows === null || terminal.cols === null) {
-			if (size.rows >= 1 && size.cols >= 1 && size.rows <= 1000 && size.cols <= 1000) {
-				terminal.rows = size.rows;
-				terminal.cols = size.cols;
+			if (meta.rows >= 1 && meta.cols >= 1 && meta.rows <= 1000 && meta.cols <= 1000) {
+				terminal.rows = meta.rows;
+				terminal.cols = meta.cols;
 			} else {
 				terminal.rows = DEFAULT_ROWS;
 				terminal.cols = DEFAULT_COLS;
@@ -2328,6 +2336,19 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		const terminal = this.#getGuestTerminal(guestId, terminalId);
 		if (!terminal) return;
 		this.#closeTerminal(terminal, "guest_declined", { send: false, audit: true, declineReason: reason });
+	}
+
+	async onGuestResize(guestId: GuestId, terminalId: string, rows: number, cols: number): Promise<void> {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal || terminal.state !== "running") return;
+		await this.resize(terminal, rows, cols);
+	}
+
+	onGuestActivity(guestId: GuestId, terminalId: string): void {
+		const terminal = this.#getGuestTerminal(guestId, terminalId);
+		if (!terminal || terminal.state !== "running") return;
+		terminal.lastActivityAt = Date.now();
+		terminal.idleSince = null;
 	}
 
 	onGuestExited(guestId: GuestId, terminalId: string, exitCode: number, reason: string): boolean {

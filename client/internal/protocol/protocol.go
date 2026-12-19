@@ -82,6 +82,8 @@ const (
 	CmdMetricsCollect = "metrics.collect"
 	// CmdGuestAccept is required in the guest profile: crhu confirms the local PTY process started.
 	CmdGuestAccept = "guest.accept"
+	// CmdGuestResize is optional in the guest profile: crhu requests a resize on local SIGWINCH.
+	CmdGuestResize = "guest.resize"
 )
 
 // Event names.
@@ -97,6 +99,8 @@ const (
 	EventPTYList   = "pty.list"
 	// EventGuestDecline is required in the guest profile: crhu declined or failed to spawn.
 	EventGuestDecline = "guest.decline"
+	// EventGuestActivity is optional in the guest profile: crhu reports throttled local keyboard activity.
+	EventGuestActivity = "guest.activity"
 )
 
 // Privilege event name (doc/design/protocol.md "Privilege messages"). crhs never queries the
@@ -198,6 +202,10 @@ var commandSchemas = map[string]commandSchema{
 		request:  func() any { return new(GuestAccept) },
 		response: func() any { return new(Empty) },
 	},
+	CmdGuestResize: {
+		request:  func() any { return new(GuestResize) },
+		response: func() any { return new(Empty) },
+	},
 }
 
 // validateRequest decodes raw as the command's request body. The body was either encoded by Marshal
@@ -215,16 +223,17 @@ func (s commandSchema) validateResponse(raw cbor.RawMessage) error {
 // eventSchemas names the body type of every event this package knows, so Emit can validate an
 // outgoing body the same way a receiver validates a command body.
 var eventSchemas = map[string]func() any{
-	EventTaskOutput:   func() any { return new(TaskOutput) },
-	EventTaskExit:     func() any { return new(TaskExit) },
-	EventFacts:        func() any { return new(Facts) },
-	EventNodeStatus:   func() any { return new(NodeStatus) },
-	EventOutputAck:    func() any { return new(OutputAck) },
-	EventTaskExitAck:  func() any { return new(TaskExitAck) },
-	EventTrustSummary: func() any { return new(TrustReport) },
-	EventPTYExited:    func() any { return new(PTYExited) },
-	EventPTYList:      func() any { return new(PTYList) },
-	EventGuestDecline: func() any { return new(GuestDecline) },
+	EventTaskOutput:    func() any { return new(TaskOutput) },
+	EventTaskExit:      func() any { return new(TaskExit) },
+	EventFacts:         func() any { return new(Facts) },
+	EventNodeStatus:    func() any { return new(NodeStatus) },
+	EventOutputAck:     func() any { return new(OutputAck) },
+	EventTaskExitAck:   func() any { return new(TaskExitAck) },
+	EventTrustSummary:  func() any { return new(TrustReport) },
+	EventPTYExited:     func() any { return new(PTYExited) },
+	EventPTYList:       func() any { return new(PTYList) },
+	EventGuestDecline:  func() any { return new(GuestDecline) },
+	EventGuestActivity: func() any { return new(GuestActivity) },
 }
 
 // validateEventBody decodes raw as the named event's body. A name outside the schema is
@@ -254,6 +263,11 @@ var guestRequiredNames = []string{
 	EventGuestDecline,
 }
 
+var guestOptionalNames = []string{
+	CmdGuestResize,
+	EventGuestActivity,
+}
+
 // RequiredNamesFor returns every required command and event name for profile, sorted.
 func RequiredNamesFor(profile Profile) []string {
 	if profile == ProfileGuest {
@@ -272,7 +286,9 @@ func RequiredSetFor(profile Profile) Set { return NewSet(RequiredNamesFor(profil
 // OptionalNamesFor returns every optional command and event name for profile, sorted.
 func OptionalNamesFor(profile Profile) []string {
 	if profile == ProfileGuest {
-		return nil
+		names := slices.Clone(guestOptionalNames)
+		slices.Sort(names)
+		return names
 	}
 	names := append(slices.Clone(optionalCommandNames), optionalEventNames...)
 	slices.Sort(names)

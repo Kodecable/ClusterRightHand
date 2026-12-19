@@ -40,24 +40,16 @@ func (gc *guestClient) confirmLocally(ctx context.Context) (confirmResult, strin
 	if len(gc.opts.localArgv) > 0 {
 		cmdDesc = strings.Join(gc.opts.localArgv, " ")
 	}
-	transportDesc := "TLS (wss://)"
-	if gc.opts.invite.insecure {
-		transportDesc = "INSECURE (ws://, Noise-encrypted)"
-	}
-
 	gc.mu.Lock()
 	ptyID := gc.ptyID
-	rows := gc.rows
-	cols := gc.cols
 	gc.mu.Unlock()
 
 	fmt.Fprintf(tty, "\nClusterRightHand Guest Terminal Confirmation\n")
 	fmt.Fprintf(tty, "  Server:      %s (key %s)\n", gc.opts.invite.serverAddr, gc.opts.invite.fingerprint)
-	fmt.Fprintf(tty, "  Transport:   %s\n", transportDesc)
-	fmt.Fprintf(tty, "  Terminal ID: %s (%dx%d)\n", ptyID, rows, cols)
+	fmt.Fprintf(tty, "  Terminal ID: %s\n", ptyID)
 	fmt.Fprintf(tty, "  Command:     %s\n", cmdDesc)
 	fmt.Fprintf(tty, "  User / CWD:  %s in %s\n", currentUser, cwd)
-	fmt.Fprintf(tty, "  Warning:     The remote crhs session will be able to read and write this terminal.\n")
+	fmt.Fprintf(tty, "The remote crhs session will be able to read and write this terminal.\n")
 	fmt.Fprintf(tty, "Start local terminal and connect? [y/N]: ")
 
 	sigCh := make(chan os.Signal, 1)

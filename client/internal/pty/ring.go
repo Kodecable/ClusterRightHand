@@ -43,7 +43,7 @@ func NewRing(capacity int) *Ring {
 	if capacity <= 0 {
 		capacity = 1
 	}
-	return &Ring{buf: make([]byte, capacity), wake: make(chan struct{}, 1)}
+	return &Ring{buf: make([]byte, capacity)}
 }
 
 // Capacity returns the ring's capacity in bytes.
@@ -70,8 +70,11 @@ func (r *Ring) Write(p []byte) {
 		r.n += len(p)
 	}
 	r.total += uint64(len(p))
+	if r.wake != nil {
+		close(r.wake)
+		r.wake = nil
+	}
 	r.mu.Unlock()
-	r.signal()
 }
 
 // Len returns the number of retained bytes.
@@ -120,14 +123,22 @@ func (r *Ring) ReadFrom(off uint64) (data []byte, ok bool) {
 // ReadAt is ReadFrom with at most max bytes, so a data connection copies and sends the ring in
 // protocol-sized chunks instead of allocating the whole retained window at once.
 func (r *Ring) ReadAt(off uint64, max int) (data []byte, ok bool) {
+	data, ok, _ = r.ReadAtOrWake(off, max)
+	return data, ok
+}
+
+// ReadAtOrWake reads up to max bytes starting at off. When no unread bytes are available yet
+// (off >= total), it lazily creates and returns a broadcast wake channel under the same lock;
+// the next Write closes that channel, waking every waiting reader without lost wakeups.
+func (r *Ring) ReadAtOrWake(off uint64, max int) (data []byte, ok bool, wake <-chan struct{}) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	start := r.total - uint64(r.n)
 	if off < start {
-		return nil, false
+		return nil, false, nil
 	}
 	if off >= r.total || max <= 0 {
-		return nil, true
+		return nil, true, r.wakeLocked()
 	}
 	skip := int(off - start)
 	idx := (r.start + skip) % len(r.buf)
@@ -135,15 +146,21 @@ func (r *Ring) ReadAt(off uint64, max int) (data []byte, ok bool) {
 	out := make([]byte, count)
 	first := copy(out, r.buf[idx:])
 	copy(out[first:], r.buf[:count-first])
-	return out, true
+	return out, true, nil
 }
 
-// Wake is signalled after every Write. A data connection waits on it for live output.
-func (r *Ring) Wake() <-chan struct{} { return r.wake }
+// Wake returns a broadcast channel that is closed on the next Write.
+// Callers waiting for data after an empty read should prefer ReadAtOrWake to avoid missing a
+// Write between ReadAt and Wake.
+func (r *Ring) Wake() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.wakeLocked()
+}
 
-func (r *Ring) signal() {
-	select {
-	case r.wake <- struct{}{}:
-	default:
+func (r *Ring) wakeLocked() <-chan struct{} {
+	if r.wake == nil {
+		r.wake = make(chan struct{})
 	}
+	return r.wake
 }

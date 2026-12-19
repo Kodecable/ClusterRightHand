@@ -5,22 +5,55 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
 
 type guestPTYOptions struct {
-	invite      *parsedInvite
-	localArgv   []string
-	assumeYes   bool
-	insecureTLS bool
-	stderr      io.Writer
+	invite        *parsedInvite
+	localArgv     []string
+	assumeYes     bool
+	insecureTLS   bool
+	noAttach      bool
+	escapeEnabled bool
+	escapeByte    byte
+	escapeDisplay string
+	stderr        io.Writer
+}
+
+// parseEscapeChar parses a telnet-style escape key specification:
+// "^]" (default, 0x1d), "^A".."^_", "^?" (0x7f), a single ASCII character, or "" / "none" to disable.
+func parseEscapeChar(spec string) (enabled bool, b byte, display string, err error) {
+	if spec == "" || strings.EqualFold(spec, "none") {
+		return false, 0, "", nil
+	}
+	if len(spec) == 2 && spec[0] == '^' {
+		c := spec[1]
+		if c >= 'a' && c <= 'z' {
+			c = c - 'a' + 'A'
+		}
+		if c == '?' {
+			return true, 0x7f, "^?", nil
+		}
+		if c >= '@' && c <= '_' {
+			return true, c - '@', "^" + string(c), nil
+		}
+		return false, 0, "", fmt.Errorf("invalid escape character %q (expected ^@, ^A..^Z, ^[, ^\\, ^], ^^, ^_, ^?, or a single ASCII character)", spec)
+	}
+	if len(spec) == 1 && spec[0] < 0x80 {
+		return true, spec[0], spec, nil
+	}
+	return false, 0, "", fmt.Errorf("invalid escape character %q (expected ^X or a single ASCII character)", spec)
 }
 
 func newPtyCmd() *cobra.Command {
 	var (
-		assumeYes bool
-		tlsVerify string
+		assumeYes  bool
+		tlsVerify  string
+		noAttach   bool
+		escapeSpec string
+		noEscape   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "pty (<url> | -) [flags] [--] [command [args...]]",
@@ -35,6 +68,19 @@ func newPtyCmd() *cobra.Command {
 				insecureTLS = true
 			default:
 				return &ExitError{Code: 1, Err: fmt.Errorf("invalid --tls-verify=%q (expected full or none)", tlsVerify)}
+			}
+
+			var (
+				escapeEnabled bool
+				escapeByte    byte
+				escapeDisplay string
+			)
+			if !noEscape {
+				var err error
+				escapeEnabled, escapeByte, escapeDisplay, err = parseEscapeChar(escapeSpec)
+				if err != nil {
+					return &ExitError{Code: 1, Err: err}
+				}
 			}
 
 			rawURL := args[0]
@@ -58,15 +104,22 @@ func newPtyCmd() *cobra.Command {
 
 			localArgv := args[1:]
 			return runGuestPTY(cmd.Context(), guestPTYOptions{
-				invite:      invite,
-				localArgv:   localArgv,
-				assumeYes:   assumeYes,
-				insecureTLS: insecureTLS,
-				stderr:      cmd.ErrOrStderr(),
+				invite:        invite,
+				localArgv:     localArgv,
+				assumeYes:     assumeYes,
+				insecureTLS:   insecureTLS,
+				noAttach:      noAttach,
+				escapeEnabled: escapeEnabled,
+				escapeByte:    escapeByte,
+				escapeDisplay: escapeDisplay,
+				stderr:        cmd.ErrOrStderr(),
 			})
 		},
 	}
 	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "Skip interactive confirmation prompt")
 	cmd.Flags().StringVar(&tlsVerify, "tls-verify", "full", "TLS certificate verification mode: full or none")
+	cmd.Flags().BoolVar(&noAttach, "no-attach", false, "Do not attach the local terminal for interactive I/O")
+	cmd.Flags().StringVarP(&escapeSpec, "escape", "e", "^]", "Escape character to exit local attach (e.g. ^], ^a, none)")
+	cmd.Flags().BoolVarP(&noEscape, "no-escape", "E", false, "Disable the escape character in local attach mode")
 	return cmd
 }

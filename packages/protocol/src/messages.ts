@@ -738,12 +738,25 @@ export const guestAcceptCodec = tuple([
 	["targetId", uuidText],
 	["rows", uint],
 	["cols", uint],
+	["localAttached", bool],
 ]);
 export type GuestAccept = Infer<typeof guestAcceptCodec>;
 
 /** Body of `guest.decline` event (client -> crhs): user declined or spawn failed. */
 export const guestDeclineCodec = tuple([["reason", openName("guest.decline.reason")]]);
 export type GuestDecline = Infer<typeof guestDeclineCodec>;
+
+/** Body of `guest.resize` optional command (client -> crhs): local TTY SIGWINCH resize request. */
+export const guestResizeCodec = tuple([
+	["ptyId", uuidText],
+	["rows", uint],
+	["cols", uint],
+]);
+export type GuestResize = Infer<typeof guestResizeCodec>;
+
+/** Body of `guest.activity` optional event (client -> crhs): throttled local keyboard activity for idle tracking. */
+export const guestActivityCodec = tuple([["ptyId", uuidText]]);
+export type GuestActivity = Infer<typeof guestActivityCodec>;
 
 /** GuestTarget discriminated union; currently only `"pty"`. Null rows/cols let crhu pick its local TTY size. */
 export const guestTargetPtyCodec = tuple([

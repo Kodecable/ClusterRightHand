@@ -388,7 +388,7 @@ func terminalGone(t *pty.Terminal) bool {
 
 func sendOutput(ctx context.Context, conn DataConn, t *pty.Terminal, off uint64) error {
 	for {
-		data, ok := t.Ring().ReadAt(off, protocol.DataChunkBytes)
+		data, ok, wake := t.Ring().ReadAtOrWake(off, protocol.DataChunkBytes)
 		if !ok {
 			_ = writeDataFrame(ctx, conn, protocol.DataFrame{Kind: protocol.DataFrameAbort, Code: protocol.PTYStreamLost})
 			return errStreamLost
@@ -404,7 +404,7 @@ func sendOutput(ctx context.Context, conn DataConn, t *pty.Terminal, off uint64)
 			return writeDataFrame(ctx, conn, protocol.DataFrame{Kind: protocol.DataFrameEnd})
 		}
 		select {
-		case <-t.Ring().Wake():
+		case <-wake:
 		case <-t.OutputDone():
 		case <-ctx.Done():
 			return ctx.Err()

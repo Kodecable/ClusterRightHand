@@ -323,7 +323,7 @@ describe("guest PTY", () => {
 		// Send guest.accept command with chosen initial size and await response.
 		expect(ctrl.response.target.rows).toBeNull();
 		expect(ctrl.response.target.cols).toBeNull();
-		await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 40, cols: 120 });
+		await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 40, cols: 120, localAttached: false });
 		expect(terminal.rows).toBe(40);
 		expect(terminal.cols).toBe(120);
 		expect(terminal.state).toBe("running");
@@ -453,7 +453,7 @@ describe("guest PTY", () => {
 			keyPair: guestKey,
 			secret: null,
 		});
-		await ctrl2.peer.request("guest.accept", { targetId: terminal.id, rows: 24, cols: 80 });
+		await ctrl2.peer.request("guest.accept", { targetId: terminal.id, rows: 24, cols: 80, localAttached: false });
 		expect(terminal.state).toBe("running");
 		ctrl2.close();
 	});
@@ -525,7 +525,7 @@ describe("guest PTY", () => {
 				keyPair: generateKeyPair(),
 				secret: parsed.secret,
 			});
-			await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 24, cols: 80 });
+			await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 24, cols: 80, localAttached: false });
 			expect(terminal.state).toBe("running");
 
 			// Send no pings; server idle timeout should close the control connection, then disconnect grace closes terminal.
@@ -594,9 +594,29 @@ describe("guest PTY", () => {
 		expect(ctrl.response.target.rows).toBe(24);
 		expect(ctrl.response.target.cols).toBe(80);
 		// Even if crhu reports another size in guest.accept, explicit creator size wins.
-		await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 50, cols: 160 });
+		await ctrl.peer.request("guest.accept", { targetId: terminal.id, rows: 50, cols: 160, localAttached: true });
 		expect(terminal.rows).toBe(24);
 		expect(terminal.cols).toBe(80);
+		expect(terminal.host.kind === "guest" && terminal.host.localAttached).toBe(true);
+
+		// guest.resize updates crhs screen and pushes pty.resize back to crhu.
+		const receivedResize = new Promise<{ rows: number; cols: number }>((resolve) => {
+			ctrl.peer.onRequest("pty.resize", (body) => {
+				resolve({ rows: body.rows, cols: body.cols });
+				return {};
+			});
+		});
+		await ctrl.peer.request("guest.resize", { ptyId: terminal.id, rows: 42, cols: 132 });
+		expect(terminal.rows).toBe(42);
+		expect(terminal.cols).toBe(132);
+		expect(await receivedResize).toEqual({ rows: 42, cols: 132 });
+
+		// guest.activity refreshes lastActivityAt and clears idleSince.
+		terminal.idleSince = Date.now() - 10_000;
+		const prevActivity = terminal.lastActivityAt;
+		await new Promise((r) => setTimeout(r, 15));
+		ctrl.peer.emit("guest.activity", { ptyId: terminal.id });
+		await waitFor("activity refreshed", () => terminal.idleSince === null && terminal.lastActivityAt > prevActivity);
 		ctrl.close();
 	});
 });

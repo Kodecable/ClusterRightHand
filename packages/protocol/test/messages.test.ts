@@ -698,6 +698,7 @@ describe("message codecs", () => {
 	it("registers every command and event", () => {
 		expect(Object.keys(COMMANDS).sort()).toEqual([
 			"guest.accept",
+			"guest.resize",
 			"hello",
 			"metrics.collect",
 			"ping",
@@ -711,6 +712,7 @@ describe("message codecs", () => {
 		]);
 		expect(Object.keys(EVENTS).sort()).toEqual([
 			"facts",
+			"guest.activity",
 			"guest.decline",
 			"node.status",
 			"pty.exited",

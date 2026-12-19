@@ -18,6 +18,7 @@
 	],
 	"commands": [
 		"guest.accept",
+		"guest.resize",
 		"hello",
 		"metrics.collect",
 		"ping",
@@ -31,6 +32,7 @@
 	],
 	"events": [
 		"facts",
+		"guest.activity",
 		"guest.decline",
 		"node.status",
 		"pty.exited",

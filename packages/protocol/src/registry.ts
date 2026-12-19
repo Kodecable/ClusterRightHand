@@ -8,7 +8,9 @@ import {
 	emptyCodec,
 	factsCodec,
 	guestAcceptCodec,
+	guestActivityCodec,
 	guestDeclineCodec,
+	guestResizeCodec,
 	helloCodec,
 	metricsSnapshotCodec,
 	nodeStatusCodec,
@@ -50,6 +52,7 @@ export const COMMANDS = {
 	"pty.close": { request: ptyCloseCodec, response: emptyCodec },
 	"metrics.collect": { request: emptyCodec, response: metricsSnapshotCodec },
 	"guest.accept": { request: guestAcceptCodec, response: emptyCodec },
+	"guest.resize": { request: guestResizeCodec, response: emptyCodec },
 } as const satisfies Record<string, CommandDefinition>;
 
 /** Every event. */
@@ -64,6 +67,7 @@ export const EVENTS = {
 	"pty.exited": ptyExitedCodec,
 	"pty.list": ptyListCodec,
 	"guest.decline": guestDeclineCodec,
+	"guest.activity": guestActivityCodec,
 } as const satisfies Record<string, Codec<unknown>>;
 
 export type CommandName = keyof typeof COMMANDS;
@@ -115,7 +119,7 @@ export const GUEST_REQUIRED_NAMES: readonly string[] = Object.freeze([
 ]);
 
 /** Optional command and event names for the guest profile. */
-export const GUEST_OPTIONAL_NAMES: readonly string[] = Object.freeze([]);
+export const GUEST_OPTIONAL_NAMES: readonly string[] = Object.freeze(["guest.resize", "guest.activity"]);
 
 export type ProtocolProfile = "crha" | "guest";
 

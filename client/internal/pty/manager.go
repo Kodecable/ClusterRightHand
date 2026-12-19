@@ -460,6 +460,7 @@ func (m *Manager) expire(t *Terminal) {
 type Terminal struct {
 	mu              sync.Mutex
 	ioMu            sync.RWMutex // lets Close wait out an in-flight Write or Resize
+	writeMu         sync.Mutex   // serializes remote Write and local WriteLocal bytes
 	id              string
 	argv            []string
 	rows            uint16
@@ -593,9 +594,24 @@ func (t *Terminal) Write(p []byte) (int, error) {
 	if t.isRemoved() {
 		return 0, errGone
 	}
+	t.writeMu.Lock()
 	n, err := t.backend.Write(p)
+	t.writeMu.Unlock()
 	t.addInputReceived(n)
 	return n, err
+}
+
+// WriteLocal sends local attached-TTY input directly to the PTY without advancing crhs's
+// inputReceived offset, so data-connection reconnects stay aligned with crhs.inputSent.
+func (t *Terminal) WriteLocal(p []byte) (int, error) {
+	t.ioMu.RLock()
+	defer t.ioMu.RUnlock()
+	if t.isRemoved() {
+		return 0, errGone
+	}
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.backend.Write(p)
 }
 
 // Close ends the terminal's process group: a local one follows crosspty's graceful sequence (hang

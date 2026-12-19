@@ -980,12 +980,12 @@ export function buildFixture(): CrhFramesFixture {
 	);
 	addFrame(
 		"request.guest.accept",
-		`request id=41 cmd=guest.accept body=[target_id="${GUEST_PTY_ID}", rows=24, cols=80]`,
+		`request id=41 cmd=guest.accept body=[target_id="${GUEST_PTY_ID}", rows=24, cols=80, local_attached=true]`,
 		{
 			kind: "request",
 			id: 41,
 			cmd: "guest.accept",
-			body: { targetId: GUEST_PTY_ID, rows: 24, cols: 80 },
+			body: { targetId: GUEST_PTY_ID, rows: 24, cols: 80, localAttached: true },
 		},
 	);
 	addFrame("response.guest.accept", "response id=41 cmd=guest.accept ok=true body=[]", {

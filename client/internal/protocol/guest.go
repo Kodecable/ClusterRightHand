@@ -18,10 +18,11 @@ const (
 
 // GuestAccept is the guest.accept request body (crhu -> crhs).
 type GuestAccept struct {
-	_        struct{} `cbor:",toarray"`
-	TargetID string
-	Rows     Uint
-	Cols     Uint
+	_             struct{} `cbor:",toarray"`
+	TargetID      string
+	Rows          Uint
+	Cols          Uint
+	LocalAttached bool
 }
 
 // MarshalCBOR encodes GuestAccept, validating TargetID as a canonical lowercase UUID.
@@ -51,6 +52,66 @@ func (g *GuestAccept) UnmarshalCBOR(data []byte) error {
 type GuestDecline struct {
 	_      struct{} `cbor:",toarray"`
 	Reason string
+}
+
+// GuestResize is the guest.resize optional request body (crhu -> crhs).
+type GuestResize struct {
+	_     struct{} `cbor:",toarray"`
+	PTYID string
+	Rows  Uint
+	Cols  Uint
+}
+
+// MarshalCBOR encodes GuestResize, validating PTYID as a canonical lowercase UUID.
+func (g GuestResize) MarshalCBOR() ([]byte, error) {
+	if !IsUUID(g.PTYID) {
+		return nil, fmt.Errorf("guest.resize: pty_id %q is not a canonical lowercase UUID", g.PTYID)
+	}
+	type raw GuestResize
+	return Marshal(raw(g))
+}
+
+// UnmarshalCBOR decodes GuestResize, validating PTYID as a canonical lowercase UUID.
+func (g *GuestResize) UnmarshalCBOR(data []byte) error {
+	type raw GuestResize
+	var r raw
+	if err := UnmarshalBody(data, &r); err != nil {
+		return err
+	}
+	if !IsUUID(r.PTYID) {
+		return fmt.Errorf("guest.resize: pty_id %q is not a canonical lowercase UUID", r.PTYID)
+	}
+	*g = GuestResize(r)
+	return nil
+}
+
+// GuestActivity is the guest.activity optional event body (crhu -> crhs).
+type GuestActivity struct {
+	_     struct{} `cbor:",toarray"`
+	PTYID string
+}
+
+// MarshalCBOR encodes GuestActivity, validating PTYID as a canonical lowercase UUID.
+func (g GuestActivity) MarshalCBOR() ([]byte, error) {
+	if !IsUUID(g.PTYID) {
+		return nil, fmt.Errorf("guest.activity: pty_id %q is not a canonical lowercase UUID", g.PTYID)
+	}
+	type raw GuestActivity
+	return Marshal(raw(g))
+}
+
+// UnmarshalCBOR decodes GuestActivity, validating PTYID as a canonical lowercase UUID.
+func (g *GuestActivity) UnmarshalCBOR(data []byte) error {
+	type raw GuestActivity
+	var r raw
+	if err := UnmarshalBody(data, &r); err != nil {
+		return err
+	}
+	if !IsUUID(r.PTYID) {
+		return fmt.Errorf("guest.activity: pty_id %q is not a canonical lowercase UUID", r.PTYID)
+	}
+	*g = GuestActivity(r)
+	return nil
 }
 
 // GuestTargetKind is a GuestTarget union tag.
