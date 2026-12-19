@@ -61,7 +61,7 @@ Without its variable, a suite is skipped and reported as skipped.
 
 ## Known gaps
 
-- The SSH integration tests, the mock and the performance suites are not in CI.
+- The SSH integration tests and the performance suite are not in CI.
 - Go tests run without `-race`.
 - Playwright runs Chromium only.
 

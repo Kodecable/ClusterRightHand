@@ -92,7 +92,8 @@ via `@crh/api`; the Go client lives in a separate module under `client/`.
 ## Outbound requests
 
 Every outbound HTTP request identifies itself as `ClusterRightHand/<version> (crhs)` or
-`ClusterRightHand/<version> (crha)` (`crhu` makes no network requests).
+`ClusterRightHand/<version> (crha)`. `crhu`'s signing subcommands make no network requests; `crhu pty`
+connects outbound to `crhs`'s `/guest` and `/guest/pty` endpoints over WSS + Noise IK.
 
 - **Model requests** carry crhs's User-Agent beneath any provider-required or custom-provider headers,
   so an explicit provider header wins.

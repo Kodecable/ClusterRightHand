@@ -78,7 +78,7 @@ export class GuestServer {
 		}
 		const clientMajor = majorFromSubprotocols(req.headers["sec-websocket-protocol"]);
 		const served = servedMajor(clientMajor, this.#majors);
-		if (!served || !served.guestPrologue || !served.guestPtyPrologue) {
+		if (!served?.guestPrologue || !served.guestPtyPrologue) {
 			const guestMajors = this.#majors.filter((m) => m.guestPrologue !== undefined);
 			socket.end(refusalResponse(clientMajor, guestMajors.length > 0 ? guestMajors : this.#majors));
 			return true;

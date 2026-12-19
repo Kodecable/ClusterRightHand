@@ -1490,7 +1490,10 @@ export class ChannelManager {
 		this.#watchers.delete(sessionId);
 		try {
 			stop();
-		} catch {}
+		} catch (err: unknown) {
+			// Best-effort teardown when detaching an already-closing watcher; log at debug for diagnostics.
+			log.debug("releasing session watcher for {sessionId} failed: {error}", { sessionId, error: err });
+		}
 	}
 
 	/** Releases every watch whose session no thread references any more, after a channel's threads went away. */

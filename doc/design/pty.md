@@ -110,16 +110,18 @@ table, `ClusterCore`, or node access grants.
 1. **Invite**: a user (from the WebUI or session tools dock) or an agent (`pty_open(guest: true)`,
    requiring `public_url` to be configured) creates a terminal in `awaiting_guest` (`guest.phase = "invited"`).
    `crhs` generates a 32-byte random secret, stores only its SHA-256 hash, and returns a one-time URL
-   `<http|https>://<host>/guest/join#<secret>:<server_x25519_pub_b64url>` (fragment never sent over HTTP).
+   `crh+guest[+insecure]://<host><prefix>?key=<server_x25519_pub_b64url>#<secret_b64url>` (using
+   `crh+guest` for `https://` and `crh+guest+insecure` for `http://`; the secret stays in the fragment).
 2. **Claim**: `crhu pty '<url>'` generates an ephemeral in-memory X25519 key pair (discarded on exit) and
-   connects to `/guest` over Noise IK using the pinned server key from the fragment and the secret in the
-   client handshake payload ([Guest profile](protocol.md#guest-profile)). `crhs` verifies the secret,
-   binds the ephemeral key, transitions to `claimed`, and replies with `targets` (`[pty_id, rows, cols, scrollback_bytes]`).
+   connects to `/guest` over Noise IK using the pinned server key from `key` and the secret from the
+   fragment in the client handshake payload ([Guest profile](protocol.md#guest-profile)). `crhs` verifies
+   the secret, binds the ephemeral key, transitions to `claimed`, and replies with `targets`
+   (`[pty_id, rows, cols, scrollback_bytes]`).
    - Reconnecting with the **same** ephemeral key and secret is idempotent.
    - A **different** key presenting a claimed secret is rejected, increments `claim_conflict_count`, and
      records `pty.guest_claim_conflict` (surfaced as a warning in the WebUI).
-   - While still `invited` or `claimed`, the owner can **reissue** the invite (replacing the secret hash,
-     disconnecting any claimed peer, and resetting the invite timer).
+   - While still `invited` (before claim), the owner can **reissue** the invite (replacing the secret hash
+     and resetting the invite timer).
 3. **Local confirmation and accept**: `crhu` displays the server address, key fingerprint, terminal ID,
    command, user, and working directory, and asks the user to confirm (`-y` skips confirmation).
    - If the creator did not specify a size (`rows`/`cols` are `null`), `crhu` uses its local TTY size
@@ -140,8 +142,8 @@ prompts—while sharing the session with the WebUI and agent:
 - Because the user's real terminal already answers terminal queries (CPR, DA, OSC color queries),
   `guest.accept` reports `local_attached: true` and `crhs` suppresses its headless emulator's automatic
   query responses to avoid duplicate answers.
-- A telnet-style escape character (default `^]`, configurable with `-e`/`--escape`, disabled with
-  `-E`/`--no-escape`) detaches and closes the guest terminal; typing it twice sends the literal byte.
+- An escape character (default `^]`, configurable with `-e`/`--escape`) immediately detaches and closes
+  the guest terminal; pass `-E`/`--no-escape` when you need to send that byte literally to the local shell.
 - Local and remote readers share the PTY output ring buffer via a broadcast wake signal so neither side
   stalls the other.
 
@@ -176,7 +178,7 @@ Offered to all agent sessions while `pty.enabled` is true (never to MCP clients)
 
 | Tool | Behavior |
 |---|---|
-| `pty_open(node?, guest?, argv?, privileged?, size?, idle_timeout)` | Opens a node terminal or a guest terminal (`guest: true`, returning the one-time invite URL; requires `public_url`). `idle_timeout` is required; replayed calls in the same `crhs` process deduplicate by tool call key. |
+| `pty_open(node?, guest?, argv?, privileged?, size?, idle_timeout)` | Opens a node terminal or a guest terminal (`guest: true`, returning the one-time invite URL; requires `public_url`). `idle_timeout` is required; replayed or concurrent calls in the same `crhs` process deduplicate by `(session, callKey)` (replayed guest calls reuse the terminal without repeating the plaintext invite URL; after a `crhs` restart, in-memory terminals are gone and a replay starts fresh). |
 | `pty_list()` | Lists terminals created by or associated with the session (with `title_untrusted`). |
 | `pty_read(id)` | Non-blocking: rendered normal-buffer output since last read (≤ 40 KiB newest kept, oldest dropped) plus current screen with cursor (≤ 8 KiB) and `title_untrusted`. On alternate screen, returns screen only. |
 | `pty_scan_style(id, lines)` | Non-blocking: scans 1–4 visible screen rows (left-to-right) or columns (top-to-bottom), returning merged style spans with 1-based positions (`inverse` resolved; standard 16 colors named, 256/RGB as `#rrggbb`; blank cells drop fg and text styles except `underline`/`strikethrough`, keeping bg). |

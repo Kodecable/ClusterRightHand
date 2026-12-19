@@ -41,8 +41,8 @@ ClusterRightHand（CRH）是一个自托管的多节点 Agent 平台，带有严
  crha 特权模式（无网络，只执行已授权的任务）
 ```
 
-无论来自会话、计划任务、WebUI 还是 MCP 客户端，每个操作都通过同一个 API 变成任务，任何入口都绕不过这些检查。详见
-[Architecture](doc/design/architecture.md)。
+命令与文件操作（无论来自会话、计划任务、WebUI 还是 MCP 客户端）均通过统一任务 API 执行：Agent 会话、计划任务和 API Token 受规则链与审批约束，WebUI 直接任务需具备节点访问权限，特权任务另需节点验签。交互式终端（PTY）采用独立的 `pty.*` / `guest.pty.*` 规则，并仅记录生命周期与审批等会话级元数据（不逐键记录）。详见
+[Architecture](doc/design/architecture.md) 与 [Security](doc/guide/security.md)。
 
 ## 快速开始
 

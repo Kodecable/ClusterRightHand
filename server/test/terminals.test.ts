@@ -35,7 +35,7 @@ import type { Db } from "../src/storage/db.ts";
 import { defaultOrgId } from "../src/storage/org.ts";
 import { TerminalAttachServer } from "../src/terminals/attach.ts";
 import { INPUT_BUFFER_BYTES, TerminalService } from "../src/terminals/registry.ts";
-import { ptyWrite } from "../src/terminals/tools.ts";
+import { ptyOpen, ptyWrite } from "../src/terminals/tools.ts";
 import { createUser } from "../src/users/service.ts";
 import { newId } from "../src/util/id.ts";
 import { type FakeCrha, handshakeInit, PTY_REQUIRED_NAMES, TestAgentServer, waitFor } from "./helpers/agent.ts";
@@ -748,6 +748,74 @@ describe("terminals", () => {
 		await terminals.associate(terminal, session.id, userOf(owner) as never);
 		await new Promise((resolve) => setTimeout(resolve, 120));
 		expect(terminals.get(terminal.id)).toBeDefined();
+	});
+
+	it("deduplicates node ptyOpen replays by session and callKey (sequential, concurrent, in-approval, cross-session)", async () => {
+		const { node, crha } = await connect();
+		const orgId = await defaultOrgId(db);
+		const sessA = await createSessionRow(db, owner.id, "replay-a");
+		const sessB = await createSessionRow(db, owner.id, "replay-b");
+		const sessAsk = await createSessionRow(db, owner.id, "replay-ask");
+		await createRootRuleSet(db, orgId, { type: "session", id: sessA.id }, "yolo");
+		await createRootRuleSet(db, orgId, { type: "session", id: sessB.id }, "yolo");
+		await createRootRuleSet(db, orgId, { type: "session", id: sessAsk.id }, "ask");
+
+		// 1. Sequential replay on sessA opens only once.
+		const ctxA = {
+			db,
+			user: userOf(owner) as never,
+			actor: { type: "session" as const, id: sessA.id, onBehalfOfUserId: owner.id },
+			chain: [{ type: "session" as const, id: sessA.id }],
+			terminals,
+			callKey: "node-key-1",
+		};
+		const a1 = await ptyOpen(ctxA, { node: node.id, idle_timeout: 60 });
+		const a2 = await ptyOpen(ctxA, { node: node.id, idle_timeout: 60 });
+		expect((a2.details as { pty_id: string }).pty_id).toBe((a1.details as { pty_id: string }).pty_id);
+		expect(crha.ptyOpens).toHaveLength(1);
+
+		// 2. Concurrent replay on sessB with the same callKey opens one distinct terminal.
+		const ctxB = {
+			db,
+			user: userOf(owner) as never,
+			actor: { type: "session" as const, id: sessB.id, onBehalfOfUserId: owner.id },
+			chain: [{ type: "session" as const, id: sessB.id }],
+			terminals,
+			callKey: "node-key-1",
+		};
+		const [b1, b2] = await Promise.all([
+			ptyOpen(ctxB, { node: node.id, idle_timeout: 60 }),
+			ptyOpen(ctxB, { node: node.id, idle_timeout: 60 }),
+		]);
+		expect((b1.details as { pty_id: string }).pty_id).toBe((b2.details as { pty_id: string }).pty_id);
+		expect((b1.details as { pty_id: string }).pty_id).not.toBe((a1.details as { pty_id: string }).pty_id);
+		expect(crha.ptyOpens).toHaveLength(2);
+
+		// 3. Replay while waiting for approval coalesces into a single pending approval and pty.open.
+		const ctxAsk = {
+			db,
+			user: userOf(owner) as never,
+			actor: { type: "session" as const, id: sessAsk.id, onBehalfOfUserId: owner.id },
+			chain: [{ type: "session" as const, id: sessAsk.id }],
+			terminals,
+			callKey: "node-ask-1",
+		};
+		const p1 = ptyOpen(ctxAsk, { node: node.id, idle_timeout: 60 });
+		const pendingTerminal = await waitFor("pending node approval", async () => {
+			const views = await terminals.views(userOf(owner) as never);
+			const found = views.find((v) => v.creatingSessionId === sessAsk.id);
+			const terminal = found ? terminals.get(found.id) : undefined;
+			return terminal?.approval?.phase === "awaiting_user" ? terminal : undefined;
+		});
+		const p2 = ptyOpen(ctxAsk, { node: node.id, idle_timeout: 60 });
+		expect(
+			(await terminals.views(userOf(owner) as never)).filter((v) => v.creatingSessionId === sessAsk.id),
+		).toHaveLength(1);
+		await terminals.decideApproval(pendingTerminal, userOf(owner) as never, { decision: "approve" });
+		const [r1, r2] = await Promise.all([p1, p2]);
+		expect((r1.details as { pty_id: string }).pty_id).toBe(pendingTerminal.id);
+		expect((r2.details as { pty_id: string }).pty_id).toBe(pendingTerminal.id);
+		expect(crha.ptyOpens).toHaveLength(3);
 	});
 
 	/**

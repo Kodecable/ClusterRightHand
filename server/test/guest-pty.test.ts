@@ -458,36 +458,230 @@ describe("guest PTY", () => {
 		ctrl2.close();
 	});
 
-	it("enforces agent pty_open(guest: true) rules and guest_not_joined errors", async () => {
-		settings = SettingsStore.fromSystemSettings({ ...DEFAULT_SYSTEM_SETTINGS, publicUrl: baseUrl });
-		const ctx: PtyToolContext = {
-			db,
-			user: owner,
-			actor: { type: "session", id: "sess-1", onBehalfOfUserId: owner.userId },
-			chain: [],
-			terminals,
-		};
-		// Mutually exclusive / invalid args
-		await expect(ptyOpen(ctx, { node: "n1", guest: true, idle_timeout: 60 })).rejects.toThrow(/mutually exclusive/);
-		await expect(ptyOpen(ctx, { guest: true, argv: ["ls"], idle_timeout: 60 })).rejects.toThrow(/argv/);
-		await expect(ptyOpen(ctx, { guest: true, privileged: true, idle_timeout: 60 })).rejects.toThrow(/privileged/);
-
-		// Create guest terminal (ask preset allows guest.pty.create, or empty chain? let's use root preset via policy store)
-		// With empty chain loadChain throws; create a session rule chain or test openGuestForPerson + ptyRead/ptyWrite directly.
-		const { terminal, inviteUrl } = await terminals.openGuestForPerson({ user: owner, fallbackOrigin: baseUrl });
-		terminal.createdBySessionId = "sess-1";
-		await expect(ptyRead(ctx, { id: terminal.id })).rejects.toThrow(/has not joined yet/);
-		await expect(ptyWrite(ctx, { id: terminal.id, text: "hi" })).rejects.toThrow(/has not joined yet/);
-		// Error message must never contain the invite secret
+	it("validates pty_open(guest: true) arguments and rejects read/write before guest joins", async () => {
+		const orgId = await defaultOrgId(db);
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-1" }, "ask");
+		const agentSettings = SettingsStore.fromSystemSettings({ ...DEFAULT_SYSTEM_SETTINGS, publicUrl: baseUrl });
+		const agentTerminals = new TerminalService({ db, cluster, settings: agentSettings, audit });
+		agentTerminals.start();
+		const agentHub = new GuestHub({ sink: agentTerminals });
+		agentTerminals.setGuestHub(agentHub, identity.keyPair.publicKey);
 		try {
-			await ptyRead(ctx, { id: terminal.id });
-		} catch (err) {
-			expect(String(err)).not.toContain(inviteUrl.split("#")[1]);
+			const ctx: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-1", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-1" }],
+				terminals: agentTerminals,
+				callKey: "call-validate-1",
+			};
+			// Mutually exclusive / invalid args
+			await expect(ptyOpen(ctx, { node: "n1", guest: true, idle_timeout: 60 })).rejects.toThrow(/mutually exclusive/);
+			await expect(ptyOpen(ctx, { guest: true, argv: ["ls"], idle_timeout: 60 })).rejects.toThrow(/argv/);
+			await expect(ptyOpen(ctx, { guest: true, privileged: true, idle_timeout: 60 })).rejects.toThrow(/privileged/);
+
+			// Create guest terminal through the real ptyOpen tool entry point (ask preset allows guest.pty.create).
+			const opened = await ptyOpen(ctx, { guest: true, idle_timeout: 60 });
+			const details = opened.details as { pty_id: string; invite_url: string; creating_session_id: string };
+			expect(details.creating_session_id).toBe("sess-1");
+			expect(details.invite_url).toMatch(/^crh\+guest\+insecure:\/\//);
+
+			await expect(ptyRead(ctx, { id: details.pty_id })).rejects.toThrow(/has not joined yet/);
+			await expect(ptyWrite(ctx, { id: details.pty_id, text: "hi" })).rejects.toThrow(/has not joined yet/);
+			// Error message must never contain the invite secret
+			try {
+				await ptyRead(ctx, { id: details.pty_id });
+			} catch (err) {
+				expect(String(err)).not.toContain(details.invite_url.split("#")[1]);
+			}
+			// pty_close is allowed while awaiting_guest
+			const closed = await ptyClose(ctx, { id: details.pty_id });
+			expect(closed.content[0]?.type === "text" && closed.content[0].text).toContain("closed");
+			expect(agentTerminals.get(details.pty_id)).toBeUndefined();
+		} finally {
+			await agentTerminals.shutdown();
+			agentHub.shutdown();
 		}
-		// pty_close is allowed while awaiting_guest
-		const closed = await ptyClose(ctx, { id: terminal.id });
-		expect(closed.content[0]?.type === "text" && closed.content[0].text).toContain("closed");
-		expect(terminals.get(terminal.id)).toBeUndefined();
+	});
+
+	it("enforces guest.pty.create rules (allow, deny, approval, reject, cancel) through ptyOpen", async () => {
+		const orgId = await defaultOrgId(db);
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-deny" }, "ask", [
+			{ method: "guest.pty.create", action: "deny" },
+		]);
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-approve" }, "ask", [
+			{ method: "guest.pty.create", action: "require-approval" },
+		]);
+		const agentSettings = SettingsStore.fromSystemSettings({
+			...DEFAULT_SYSTEM_SETTINGS,
+			publicUrl: baseUrl,
+			pty: { ...DEFAULT_SYSTEM_SETTINGS.pty, maxGuests: 1, maxGuestsPerUser: 1, maxPerSession: 1 },
+		});
+		const agentTerminals = new TerminalService({ db, cluster, settings: agentSettings, audit });
+		const approvalEvents: string[] = [];
+		agentTerminals.setApprovalListener((sid) => approvalEvents.push(sid));
+		agentTerminals.start();
+		const agentHub = new GuestHub({ sink: agentTerminals });
+		agentTerminals.setGuestHub(agentHub, identity.keyPair.publicKey);
+
+		const waitForPending = async (sessionId: string) => {
+			const deadline = Date.now() + 2000;
+			while (Date.now() < deadline) {
+				const found = (await agentTerminals.list(owner)).terminals.find((t) => t.creatingSessionId === sessionId);
+				const terminal = found ? agentTerminals.get(found.id) : undefined;
+				if (terminal?.approval?.phase === "awaiting_user") return terminal;
+				await new Promise((r) => setTimeout(r, 10));
+			}
+			throw new Error(`timed out waiting for pending terminal of ${sessionId}`);
+		};
+
+		try {
+			// 1. Deny rule rejects without creating a terminal or consuming quota.
+			const denyCtx: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-deny", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-deny" }],
+				terminals: agentTerminals,
+				callKey: "deny-1",
+			};
+			await expect(ptyOpen(denyCtx, { guest: true, idle_timeout: 60 })).rejects.toMatchObject({ code: "rule_denied" });
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(0);
+
+			// 2. Require-approval: rejection discards the pending terminal and releases quota.
+			const approveCtx: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-approve", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-approve" }],
+				terminals: agentTerminals,
+				callKey: "reject-1",
+			};
+			const rejectRun = ptyOpen(approveCtx, { guest: true, idle_timeout: 60 });
+			const pendingReject = await waitForPending("sess-approve");
+			expect(approvalEvents).toContain("sess-approve");
+			await agentTerminals.decideApproval(pendingReject, owner, { decision: "reject", reason: "not now" });
+			await expect(rejectRun).rejects.toThrow(/not now/);
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(0);
+
+			// 3. Require-approval: abort/cancellation discards the pending terminal and releases quota.
+			const abort = new AbortController();
+			const cancelRun = ptyOpen(
+				{ ...approveCtx, callKey: "cancel-1", signal: abort.signal },
+				{ guest: true, idle_timeout: 60 },
+			);
+			await waitForPending("sess-approve");
+			abort.abort();
+			await expect(cancelRun).rejects.toThrow();
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(0);
+
+			// 4. Require-approval: approval issues the invite URL and transitions to awaiting_guest.
+			const approveRun = ptyOpen({ ...approveCtx, callKey: "approve-1" }, { guest: true, idle_timeout: 60 });
+			const pendingApprove = await waitForPending("sess-approve");
+			await agentTerminals.decideApproval(pendingApprove, owner, { decision: "approve" });
+			const approved = await approveRun;
+			const details = approved.details as { pty_id: string; state: string; invite_url: string };
+			expect(details.pty_id).toBe(pendingApprove.id);
+			expect(details.state).toBe("awaiting_guest");
+			expect(details.invite_url).toMatch(/^crh\+guest\+insecure:\/\//);
+		} finally {
+			await agentTerminals.shutdown();
+			agentHub.shutdown();
+		}
+	});
+
+	it("deduplicates pty_open(guest: true) replays by session and callKey", async () => {
+		const orgId = await defaultOrgId(db);
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-a" }, "ask");
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-b" }, "ask");
+		await createRootRuleSet(db, orgId, { type: "session", id: "sess-approval" }, "ask", [
+			{ method: "guest.pty.create", action: "require-approval" },
+		]);
+		const agentSettings = SettingsStore.fromSystemSettings({
+			...DEFAULT_SYSTEM_SETTINGS,
+			publicUrl: baseUrl,
+			pty: { ...DEFAULT_SYSTEM_SETTINGS.pty, maxGuests: 3, maxGuestsPerUser: 3, maxPerSession: 1 },
+		});
+		const agentTerminals = new TerminalService({ db, cluster, settings: agentSettings, audit });
+		agentTerminals.start();
+		const agentHub = new GuestHub({ sink: agentTerminals });
+		agentTerminals.setGuestHub(agentHub, identity.keyPair.publicKey);
+
+		const waitForPending = async (sessionId: string) => {
+			const deadline = Date.now() + 2000;
+			while (Date.now() < deadline) {
+				const found = (await agentTerminals.list(owner)).terminals.find((t) => t.creatingSessionId === sessionId);
+				const terminal = found ? agentTerminals.get(found.id) : undefined;
+				if (terminal?.approval?.phase === "awaiting_user") return terminal;
+				await new Promise((r) => setTimeout(r, 10));
+			}
+			throw new Error(`timed out waiting for pending terminal of ${sessionId}`);
+		};
+
+		try {
+			// 1. Sequential replay on sess-a (maxPerSession = 1): reuses terminal, omits invite_url on replay.
+			const ctxA: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-a", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-a" }],
+				terminals: agentTerminals,
+				callKey: "shared-key-1",
+			};
+			const first = await ptyOpen(ctxA, { guest: true, idle_timeout: 60 });
+			const second = await ptyOpen(ctxA, { guest: true, idle_timeout: 60 });
+			const firstDetails = first.details as { pty_id: string; invite_url?: string };
+			const secondDetails = second.details as { pty_id: string; invite_url?: string };
+			expect(firstDetails.invite_url).toMatch(/^crh\+guest\+insecure:\/\//);
+			expect(secondDetails.pty_id).toBe(firstDetails.pty_id);
+			expect(secondDetails.invite_url).toBeUndefined();
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(1);
+
+			// 2. Concurrent replay on sess-b with the same callKey creates a distinct terminal from sess-a,
+			//    and both concurrent calls coalesce into that single terminal.
+			const ctxB: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-b", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-b" }],
+				terminals: agentTerminals,
+				callKey: "shared-key-1",
+			};
+			const [b1, b2] = await Promise.all([
+				ptyOpen(ctxB, { guest: true, idle_timeout: 60 }),
+				ptyOpen(ctxB, { guest: true, idle_timeout: 60 }),
+			]);
+			const b1Details = b1.details as { pty_id: string };
+			const b2Details = b2.details as { pty_id: string };
+			expect(b1Details.pty_id).toBe(b2Details.pty_id);
+			expect(b1Details.pty_id).not.toBe(firstDetails.pty_id);
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(2);
+
+			// 3. Replay while waiting for approval coalesces into a single pending approval and terminal.
+			const ctxApproval: PtyToolContext = {
+				db,
+				user: owner,
+				actor: { type: "session", id: "sess-approval", onBehalfOfUserId: owner.userId },
+				chain: [{ type: "session", id: "sess-approval" }],
+				terminals: agentTerminals,
+				callKey: "approval-key-1",
+			};
+			const p1 = ptyOpen(ctxApproval, { guest: true, idle_timeout: 60 });
+			const pending = await waitForPending("sess-approval");
+			const p2 = ptyOpen(ctxApproval, { guest: true, idle_timeout: 60 });
+			// Still only one terminal for sess-approval while waiting.
+			expect(
+				(await agentTerminals.list(owner)).terminals.filter((t) => t.creatingSessionId === "sess-approval"),
+			).toHaveLength(1);
+			await agentTerminals.decideApproval(pending, owner, { decision: "approve" });
+			const [r1, r2] = await Promise.all([p1, p2]);
+			expect((r1.details as { pty_id: string }).pty_id).toBe(pending.id);
+			expect((r2.details as { pty_id: string }).pty_id).toBe(pending.id);
+			expect((await agentTerminals.list(owner)).terminals).toHaveLength(3);
+		} finally {
+			await agentTerminals.shutdown();
+			agentHub.shutdown();
+		}
 	});
 
 	it("closes an inactive guest control connection via idle timeout and triggers guest_lost", async () => {

@@ -50,8 +50,11 @@ privilege authorization and auditing.
  crha privileged mode (no network; runs only authorized tasks)
 ```
 
-Every action, whether from a session, a schedule, the WebUI or an MCP client, becomes a task through one
-API, so none of them can bypass the checks. See [Architecture](doc/design/architecture.md).
+Command and file actions—whether from a session, a schedule, the WebUI, or an MCP client—go through one
+task API (agents, schedules, and API tokens pass through session rules; direct WebUI tasks require node
+access; privileged tasks additionally require node-verified signatures). Interactive terminals (`pty`) use
+separate `pty.*` / `guest.pty.*` rules and record session-level lifecycle and approval metadata rather than
+per-keystroke logs. See [Architecture](doc/design/architecture.md) and [Security](doc/guide/security.md).
 
 ## Getting started
 

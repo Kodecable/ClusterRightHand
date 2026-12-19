@@ -92,9 +92,9 @@ without reading private keys directly, and verifies each signature before printi
 - Displays the server address, pinned key fingerprint, terminal ID, command, user, and working directory,
   and prompts for confirmation before starting the local shell (`-y`/`--yes` skips confirmation).
 - Attaches to the local TTY by default so you can type locally alongside WebUI viewers and the agent;
-  press the escape character (default `^]`, changed with `-e`/`--escape`, disabled with `-E`/`--no-escape`)
-  to close the guest terminal, or press it twice to send the literal character. Pass `--no-attach` to run
-  headless without attaching `/dev/tty`.
+  press the escape character (default `^]`, changed with `-e`/`--escape`) to immediately detach and close
+  the guest terminal. Pass `-E`/`--no-escape` if you need to send the escape character literally to the
+  shell, or `--no-attach` to run headless without attaching `/dev/tty`.
 - `--tls-verify` defaults to `full`; `none` skips TLS certificate checks (Noise still authenticates the
   pinned server key from the invite URL).
 

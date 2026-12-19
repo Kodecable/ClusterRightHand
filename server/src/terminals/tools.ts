@@ -37,6 +37,8 @@ export interface PtyToolContext {
 	actor: Actor;
 	chain: RuleRef[];
 	terminals?: TerminalService;
+	/** Stable durable call key for in-process replay deduplication of `pty_open`. */
+	callKey?: string;
 	/** The tool call's abort signal: a watch ends when the session stops. */
 	signal?: AbortSignal;
 	/** Whether Auto Review will judge a request on this chain (doc/design/access-control.md "Auto Review"). */
@@ -185,7 +187,7 @@ export async function ptyOpen(
 		if (args.privileged === true) {
 			throw new UserError("privileged cannot be true for a guest terminal", "invalid_argument");
 		}
-		let created: { terminal: Terminal; inviteUrl: string; inviteExpiresAt: string };
+		let created: { terminal: Terminal; inviteUrl: string | null; inviteExpiresAt: string };
 		try {
 			created = await service.openGuestForAgent({
 				user: ctx.user,
@@ -193,6 +195,7 @@ export async function ptyOpen(
 				chain: ctx.chain,
 				...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
 				idleTimeoutMs: args.idle_timeout * 1000,
+				...(ctx.callKey === undefined ? {} : { callKey: ctx.callKey }),
 				...(ctx.signal ? { signal: ctx.signal } : {}),
 				authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
 			});
@@ -211,33 +214,31 @@ export async function ptyOpen(
 		}
 		const { terminal, inviteUrl, inviteExpiresAt } = created;
 		const sizeText = terminal.rows !== null && terminal.cols !== null ? ` (${terminal.rows}x${terminal.cols})` : "";
-		return textResult(
-			[
-				{
-					output:
-						`Guest terminal ${terminal.id}${sizeText} is awaiting_guest.\n` +
-						`One-time invite URL (expires ${inviteExpiresAt}):\n` +
-						`${inviteUrl}\n` +
-						`Ask the user to run:\n` +
-						`  crhu pty '${inviteUrl}'\n` +
-						`This URL is returned only once. The idle_timeout (${args.idle_timeout}s) starts counting when crhu joins. ` +
-						"End this turn and hand the invite link to the user.",
-				},
-			],
-			{
-				details: {
-					pty_id: terminal.id,
-					host_kind: "guest",
-					guest_id: terminal.host.kind === "guest" ? terminal.host.guestId : undefined,
-					state: terminal.state,
-					invite_url: inviteUrl,
-					invite_expires_at: inviteExpiresAt,
-					rows: terminal.rows,
-					cols: terminal.cols,
-					creating_session_id: terminal.createdBySessionId,
-				},
+		const output =
+			inviteUrl !== null
+				? `Guest terminal ${terminal.id}${sizeText} is ${terminal.state}.\n` +
+					`One-time invite URL (expires ${inviteExpiresAt}):\n` +
+					`${inviteUrl}\n` +
+					`Ask the user to run:\n` +
+					`  crhu pty '${inviteUrl}'\n` +
+					`This URL is returned only once. The idle_timeout (${args.idle_timeout}s) starts counting when crhu joins. ` +
+					"End this turn and hand the invite link to the user."
+				: `Guest terminal ${terminal.id}${sizeText} already exists for this tool call (state: ${terminal.state}). ` +
+					"The one-time invite URL is not stored in plaintext and is not repeated on replay; " +
+					"if the user lost the invite link, ask them to reissue it from the WebUI.";
+		return textResult([{ output }], {
+			details: {
+				pty_id: terminal.id,
+				host_kind: "guest",
+				guest_id: terminal.host.kind === "guest" ? terminal.host.guestId : undefined,
+				state: terminal.state,
+				...(inviteUrl === null ? {} : { invite_url: inviteUrl }),
+				invite_expires_at: inviteExpiresAt,
+				rows: terminal.rows,
+				cols: terminal.cols,
+				creating_session_id: terminal.createdBySessionId,
 			},
-		);
+		});
 	}
 	let terminal: Terminal;
 	try {
@@ -250,6 +251,7 @@ export async function ptyOpen(
 			...(args.privileged === undefined ? {} : { privileged: args.privileged }),
 			...(args.size === undefined ? {} : { rows: args.size.rows, cols: args.size.cols }),
 			idleTimeoutMs: args.idle_timeout * 1000,
+			...(ctx.callKey === undefined ? {} : { callKey: ctx.callKey }),
 			...(ctx.signal ? { signal: ctx.signal } : {}),
 			authorize: (opening: Terminal, request: RuleApprovalRequest) => authorizePty(ctx, opening, request),
 		});

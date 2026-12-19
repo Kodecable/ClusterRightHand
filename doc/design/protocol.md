@@ -311,9 +311,9 @@ managed nodes ([Guest terminals](pty.md#guest-terminals)):
   `guest.activity`.
   - `guest.accept` (`crhu → crhs`, command): `[target_id, rows, cols, local_attached]`, answered with
     `Empty`; `crhu` waits for the response before dialing `/guest/pty`.
-  - `guest.decline` (`crhu → crhs`, event): `[target_id, reason]` (`user_declined`, `spawn_failed`, or
-    `no_tty`).
-  - `guest.resize` (`crhu → crhs`, event): `[target_id, rows, cols]` when the local TTY resizes.
+  - `guest.decline` (`crhu → crhs`, event): `[reason]` (`user_declined`, `spawn_failed`, or `no_tty`).
+  - `guest.resize` (`crhu → crhs`, command): `[target_id, rows, cols]`, answered with `Empty` when the local
+    TTY resizes.
   - `guest.activity` (`crhu → crhs`, event): `[target_id]` when local TTY input occurs.
 - **Data (`/guest/pty`, prologue `"crh-guest-pty/1"`):** identical handshake offsets and `[data]`/`[end]`/`[abort]`
   framing as `/agent/pty`, authenticated by the guest's ephemeral X25519 key.

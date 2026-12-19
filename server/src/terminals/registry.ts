@@ -210,6 +210,8 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 	#guestHub: GuestHub | undefined;
 	#serverPublicKey: Uint8Array | undefined;
 	readonly #terminals = new Map<string, Terminal>();
+	/** In-flight agent open requests keyed by `${sessionId}\0${callKey}` so concurrent replays share one creation. */
+	readonly #inflightOpens = new Map<string, Promise<unknown>>();
 	readonly #retention = new Map<string, NodeJS.Timeout>();
 	readonly #nodeNames = new Map<string, string>();
 	readonly #usernames = new Map<string, string | null>();
@@ -511,6 +513,39 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		return terminal;
 	}
 
+	#findByCallKey(sessionId: string, callKey: string): Terminal | undefined {
+		for (const existing of this.#terminals.values()) {
+			if (existing.callKey === callKey && existing.createdBySessionId === sessionId && !existing.closing) {
+				return existing;
+			}
+		}
+		return undefined;
+	}
+
+	/**
+	 * Deduplicates agent terminal creation by `(sessionId, callKey)`: concurrent or in-approval
+	 * replays await the same in-flight promise, and post-creation replays reuse the existing
+	 * terminal without allocating a second approval or quota slot.
+	 */
+	#deduplicateOpen<T>(
+		sessionId: string,
+		callKey: string | undefined,
+		onExisting: (existing: Terminal) => T,
+		start: () => Promise<T>,
+	): Promise<T> {
+		if (callKey === undefined) return start();
+		const key = `${sessionId}\0${callKey}`;
+		const inflight = this.#inflightOpens.get(key);
+		if (inflight !== undefined) return inflight as Promise<T>;
+		const existing = this.#findByCallKey(sessionId, callKey);
+		if (existing !== undefined) return Promise.resolve(onExisting(existing));
+		const promise = start().finally(() => {
+			if (this.#inflightOpens.get(key) === promise) this.#inflightOpens.delete(key);
+		});
+		this.#inflightOpens.set(key, promise);
+		return promise;
+	}
+
 	/**
 	 * An agent opens a terminal: rules judge `pty.create`, an approval waits for the user (or Auto
 	 * Review), and a privileged terminal then gets its authorization before `pty.open`.
@@ -527,72 +562,78 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 				`idle_timeout must be at most ${Math.floor(idleMax / 1000)} seconds`,
 			);
 		}
-		// A replayed pty_open finds the terminal its first run opened, by the in-memory call key.
-		if (input.callKey !== undefined) {
-			for (const existing of this.#terminals.values()) {
-				if (existing.callKey === input.callKey && existing.createdBySessionId === input.sessionId) return existing;
-			}
-		}
-		const prepared = await this.#prepare(input.user, input.node, {
-			argv: input.argv ?? [],
-			privileged: input.privileged === true,
-			rows: input.rows ?? DEFAULT_ROWS,
-			cols: input.cols ?? DEFAULT_COLS,
-			creatingSessionId: input.sessionId,
-			idleTimeoutMs: input.idleTimeoutMs,
-			callKey: input.callKey ?? null,
-		});
-		const evaluation = await this.#cluster.evaluateFor(
-			prepared.node,
-			{ kind: "pty.create", argv: prepared.argv } as TaskSpec,
-			input.chain,
-			prepared.privileged,
-		);
-		if (evaluation.result === "deny") {
-			throw new TerminalError("rule_denied", "the session's rules deny opening this terminal");
-		}
-		const terminal = this.#createTerminal(prepared, {
-			actor: { type: "session", id: input.sessionId, onBehalfOfUserId: input.user.userId },
-			username: input.user.username,
-		});
-		try {
-			if (evaluation.result === "require-approval") {
-				if (terminal.host.kind !== "node") throw new Error("expected node terminal");
-				const request: RuleApprovalRequest = {
-					method: "pty.create",
-					privileged: terminal.privileged,
-					host: { kind: "node", nodeId: terminal.host.nodeId, nodeName: terminal.host.nodeName },
-					sessionId: input.sessionId,
-					argv: [...terminal.argv],
-					input: null,
-					keys: [],
-					screen: "",
-					chain: [...input.chain],
-					attempt: terminal.authorization?.attempt ?? (terminal.privileged ? 1 : 0),
-				};
-				const outcome = await this.#ruleOutcome(terminal, request, input.authorize, input.signal);
-				if (outcome.decision !== "approved") {
-					const reason = outcome.reason?.trim() || undefined;
-					throw (
-						terminal.openError ??
-						new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
-							...(outcome.by ? { by: outcome.by } : {}),
-							...(reason ? { reason } : {}),
-						})
-					);
+		return this.#deduplicateOpen(
+			input.sessionId,
+			input.callKey,
+			(existing) => {
+				if (existing.host.kind !== "node") {
+					throw new TerminalError("invalid_argument", "call key already belongs to a guest terminal");
 				}
-			}
-			if (this.#beginAuthorization(terminal, prepared)) {
-				await this.#planAndOpen(terminal);
-				await this.#waitForRunning(terminal);
-			} else {
-				await this.#sendOpenOrFail(terminal, null);
-			}
-			return terminal;
-		} catch (err) {
-			this.#discardOpening(terminal);
-			throw err;
-		}
+				return existing;
+			},
+			async () => {
+				const prepared = await this.#prepare(input.user, input.node, {
+					argv: input.argv ?? [],
+					privileged: input.privileged === true,
+					rows: input.rows ?? DEFAULT_ROWS,
+					cols: input.cols ?? DEFAULT_COLS,
+					creatingSessionId: input.sessionId,
+					idleTimeoutMs: input.idleTimeoutMs,
+					callKey: input.callKey ?? null,
+				});
+				const evaluation = await this.#cluster.evaluateFor(
+					prepared.node,
+					{ kind: "pty.create", argv: prepared.argv } as TaskSpec,
+					input.chain,
+					prepared.privileged,
+				);
+				if (evaluation.result === "deny") {
+					throw new TerminalError("rule_denied", "the session's rules deny opening this terminal");
+				}
+				const terminal = this.#createTerminal(prepared, {
+					actor: { type: "session", id: input.sessionId, onBehalfOfUserId: input.user.userId },
+					username: input.user.username,
+				});
+				try {
+					if (evaluation.result === "require-approval") {
+						if (terminal.host.kind !== "node") throw new Error("expected node terminal");
+						const request: RuleApprovalRequest = {
+							method: "pty.create",
+							privileged: terminal.privileged,
+							host: { kind: "node", nodeId: terminal.host.nodeId, nodeName: terminal.host.nodeName },
+							sessionId: input.sessionId,
+							argv: [...terminal.argv],
+							input: null,
+							keys: [],
+							screen: "",
+							chain: [...input.chain],
+							attempt: terminal.authorization?.attempt ?? (terminal.privileged ? 1 : 0),
+						};
+						const outcome = await this.#ruleOutcome(terminal, request, input.authorize, input.signal);
+						if (outcome.decision !== "approved") {
+							const reason = outcome.reason?.trim() || undefined;
+							throw (
+								terminal.openError ??
+								new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
+									...(outcome.by ? { by: outcome.by } : {}),
+									...(reason ? { reason } : {}),
+								})
+							);
+						}
+					}
+					if (this.#beginAuthorization(terminal, prepared)) {
+						await this.#planAndOpen(terminal);
+						await this.#waitForRunning(terminal);
+					} else {
+						await this.#sendOpenOrFail(terminal, null);
+					}
+					return terminal;
+				} catch (err) {
+					this.#discardOpening(terminal);
+					throw err;
+				}
+			},
+		);
 	}
 
 	/** A person creates a guest terminal invite from the WebUI or API. */
@@ -631,7 +672,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		callKey?: string;
 		signal?: AbortSignal;
 		authorize?: (terminal: Terminal, request: RuleApprovalRequest) => Promise<ApprovalOutcome>;
-	}): Promise<{ terminal: Terminal; inviteUrl: string; inviteExpiresAt: string }> {
+	}): Promise<{ terminal: Terminal; inviteUrl: string | null; inviteExpiresAt: string }> {
 		this.#requireGuestEnabled();
 		const idleMax = this.#settings.current().pty.agentIdleTimeoutMaxMs;
 		if (!Number.isFinite(input.idleTimeoutMs) || input.idleTimeoutMs <= 0) {
@@ -647,95 +688,111 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		const rows = hasSize ? (input.rows ?? DEFAULT_ROWS) : null;
 		const cols = hasSize ? (input.cols ?? DEFAULT_COLS) : null;
 		if (rows !== null && cols !== null) this.#validateSize(rows, cols);
-		// Agent calls must have public_url configured (no HTTP request origin fallback).
-		const baseUrl = this.#resolveGuestBaseUrl(undefined);
-		this.#checkGuestLimits(input.user.userId, input.sessionId);
+		return this.#deduplicateOpen<{ terminal: Terminal; inviteUrl: string | null; inviteExpiresAt: string }>(
+			input.sessionId,
+			input.callKey,
+			(existing) => {
+				if (existing.host.kind !== "guest") {
+					throw new TerminalError("invalid_argument", "call key already belongs to a node terminal");
+				}
+				return {
+					terminal: existing,
+					inviteUrl: null,
+					inviteExpiresAt: new Date(existing.host.inviteExpiresAt).toISOString(),
+				};
+			},
+			async () => {
+				// Agent calls must have public_url configured (no HTTP request origin fallback).
+				const baseUrl = this.#resolveGuestBaseUrl(undefined);
+				this.#checkGuestLimits(input.user.userId, input.sessionId);
 
-		const chain = await loadChain(this.#db, input.chain);
-		const evaluation = evaluate(chain, {
-			method: "guest.pty.create",
-			target: "",
-			privileged: false,
-		});
-		if (evaluation.result === "deny") {
-			throw new TerminalError("rule_denied", "the session's rules deny creating a guest terminal");
-		}
-
-		// Re-check feature toggle and quotas synchronously right before registering into `#terminals`
-		// so concurrent async `loadChain` calls cannot exceed global/user/session limits.
-		this.#requireGuestEnabled();
-		this.#checkGuestLimits(input.user.userId, input.sessionId);
-
-		if (evaluation.result === "require-approval") {
-			const guestId = asGuestId(newId());
-			const pendingTerminal = this.#registerTerminal(
-				this.#buildTerminal({
-					host: {
-						kind: "guest",
-						guestId,
-						phase: "invited",
-						inviteExpiresAt: Date.now(),
-						claimDeadline: null,
-						connected: false,
-						hostname: null,
-						clientAddress: null,
-						crhuVersion: null,
-						claimConflict: false,
-						localAttached: false,
-					},
-					userId: input.user.userId,
-					username: input.user.username,
+				const chain = await loadChain(this.#db, input.chain);
+				const evaluation = evaluate(chain, {
+					method: "guest.pty.create",
+					target: "",
 					privileged: false,
-					argv: [],
+				});
+				if (evaluation.result === "deny") {
+					throw new TerminalError("rule_denied", "the session's rules deny creating a guest terminal");
+				}
+
+				// Re-check feature toggle and quotas synchronously right before registering into `#terminals`
+				// so concurrent async `loadChain` calls cannot exceed global/user/session limits.
+				this.#requireGuestEnabled();
+				this.#checkGuestLimits(input.user.userId, input.sessionId);
+
+				if (evaluation.result === "require-approval") {
+					const guestId = asGuestId(newId());
+					const pendingTerminal = this.#registerTerminal(
+						this.#buildTerminal({
+							host: {
+								kind: "guest",
+								guestId,
+								phase: "invited",
+								inviteExpiresAt: Date.now(),
+								claimDeadline: null,
+								connected: false,
+								hostname: null,
+								clientAddress: null,
+								crhuVersion: null,
+								claimConflict: false,
+								localAttached: false,
+							},
+							userId: input.user.userId,
+							username: input.user.username,
+							privileged: false,
+							argv: [],
+							rows,
+							cols,
+							creatingSessionId: input.sessionId,
+							idleTimeoutMs: input.idleTimeoutMs,
+							callKey: input.callKey ?? null,
+							state: "pending",
+						}),
+					);
+					try {
+						const request: RuleApprovalRequest = {
+							method: "guest.pty.create",
+							privileged: false,
+							host: { kind: "guest", guestId, hostname: null },
+							sessionId: input.sessionId,
+							argv: [],
+							input: null,
+							keys: [],
+							screen: "",
+							chain: [...input.chain],
+							attempt: 0,
+						};
+						const outcome = await this.#ruleOutcome(pendingTerminal, request, input.authorize, input.signal);
+						if (outcome.decision !== "approved") {
+							const reason = outcome.reason?.trim() || undefined;
+							throw (
+								pendingTerminal.openError ??
+								new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
+									...(outcome.by ? { by: outcome.by } : {}),
+									...(reason ? { reason } : {}),
+								})
+							);
+						}
+						this.#requireGuestEnabled();
+						return this.#issueInviteForTerminal(pendingTerminal, baseUrl, false);
+					} catch (err) {
+						this.#discardOpening(pendingTerminal);
+						throw err;
+					}
+				}
+
+				return this.#createGuestTerminal({
+					user: input.user,
 					rows,
 					cols,
 					creatingSessionId: input.sessionId,
 					idleTimeoutMs: input.idleTimeoutMs,
 					callKey: input.callKey ?? null,
-					state: "pending",
-				}),
-			);
-			try {
-				const request: RuleApprovalRequest = {
-					method: "guest.pty.create",
-					privileged: false,
-					host: { kind: "guest", guestId, hostname: null },
-					sessionId: input.sessionId,
-					argv: [],
-					input: null,
-					keys: [],
-					screen: "",
-					chain: [...input.chain],
-					attempt: 0,
-				};
-				const outcome = await this.#ruleOutcome(pendingTerminal, request, input.authorize, input.signal);
-				if (outcome.decision !== "approved") {
-					const reason = outcome.reason?.trim() || undefined;
-					throw (
-						pendingTerminal.openError ??
-						new TerminalError("approval_rejected", reason ?? APPROVAL_REJECTED_MESSAGE, {
-							...(outcome.by ? { by: outcome.by } : {}),
-							...(reason ? { reason } : {}),
-						})
-					);
-				}
-				this.#requireGuestEnabled();
-				return this.#issueInviteForTerminal(pendingTerminal, baseUrl, false);
-			} catch (err) {
-				this.#discardOpening(pendingTerminal);
-				throw err;
-			}
-		}
-
-		return this.#createGuestTerminal({
-			user: input.user,
-			rows,
-			cols,
-			creatingSessionId: input.sessionId,
-			idleTimeoutMs: input.idleTimeoutMs,
-			callKey: input.callKey ?? null,
-			baseUrl,
-		});
+					baseUrl,
+				});
+			},
+		);
 	}
 
 	/** Reissues a guest terminal's one-time invite URL (only in `awaiting_guest/invited` phase). */
@@ -2140,7 +2197,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 	 */
 	ptyConnectionOffset(nodeId: string, ptyId: string): number | undefined {
 		const terminal = this.#terminals.get(ptyId);
-		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
+		if (terminal?.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
 			return undefined;
 		}
 		return terminal.outputReceived;
@@ -2148,7 +2205,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 
 	onPtyExited(nodeId: string, exit: { ptyId: string; exitCode: number; reason: string }): void {
 		const terminal = this.#terminals.get(exit.ptyId);
-		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId) return;
+		if (terminal?.host.kind !== "node" || terminal.host.nodeId !== nodeId) return;
 		this.#markExited(terminal, exit.exitCode, exit.reason === "helper_lost" ? "helper_lost" : "exited");
 	}
 
@@ -2207,7 +2264,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 			return;
 		}
 		const terminal = this.#terminals.get(init.ptyId);
-		if (!terminal || terminal.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
+		if (terminal?.host.kind !== "node" || terminal.host.nodeId !== nodeId || terminal.closing) {
 			try {
 				ws.close(1008, "unknown terminal");
 			} catch {}
@@ -2221,7 +2278,7 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 		terminalId: string,
 	): (Terminal & { host: Extract<TerminalHost, { kind: "guest" }> }) | undefined {
 		const terminal = this.#terminals.get(terminalId);
-		if (!terminal || terminal.host.kind !== "guest" || terminal.host.guestId !== guestId || terminal.closing) {
+		if (terminal?.host.kind !== "guest" || terminal.host.guestId !== guestId || terminal.closing) {
 			return undefined;
 		}
 		return terminal as Terminal & { host: Extract<TerminalHost, { kind: "guest" }> };
@@ -2340,13 +2397,13 @@ export class TerminalService implements TerminalSink, GuestTerminalSink {
 
 	async onGuestResize(guestId: GuestId, terminalId: string, rows: number, cols: number): Promise<void> {
 		const terminal = this.#getGuestTerminal(guestId, terminalId);
-		if (!terminal || terminal.state !== "running") return;
+		if (terminal?.state !== "running") return;
 		await this.resize(terminal, rows, cols);
 	}
 
 	onGuestActivity(guestId: GuestId, terminalId: string): void {
 		const terminal = this.#getGuestTerminal(guestId, terminalId);
-		if (!terminal || terminal.state !== "running") return;
+		if (terminal?.state !== "running") return;
 		terminal.lastActivityAt = Date.now();
 		terminal.idleSince = null;
 	}
