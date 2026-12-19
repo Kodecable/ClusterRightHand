@@ -11,6 +11,7 @@ import { setSessionState } from "../src/agent/session-state.ts";
 import { Audit } from "../src/audit/audit.ts";
 import { ChannelManager } from "../src/channels/manager.ts";
 import { markdownEscapesToText } from "../src/channels/plain-text.ts";
+import { ChannelSessionWatcher } from "../src/channels/session-watcher.ts";
 import { bindThread } from "../src/channels/store.ts";
 import { TelegramChannel } from "../src/channels/telegram.ts";
 import { Cluster } from "../src/cluster/cluster.ts";
@@ -98,6 +99,20 @@ function newChannels(publicUrl: string | null): ChannelManager {
 	});
 }
 
+async function startChannels(publicUrl: string | null): Promise<void> {
+	channels = newChannels(publicUrl);
+	await channels.start();
+	app = makeApp(db, undefined, {
+		cluster,
+		taskGroups,
+		audit,
+		masterKey,
+		libraryBackend: backend,
+		agent: { runtime, models },
+		channels,
+	});
+}
+
 beforeAll(async () => {
 	db = await openTestDb("sqlite");
 	root = await mkdtemp(join(tmpdir(), "crhs-channels-"));
@@ -158,17 +173,7 @@ beforeAll(async () => {
 			.execute();
 	}
 	fake = await startFakeTelegram({ token: "123456:TEST_TOKEN" });
-	channels = newChannels("https://crh.example");
-	await channels.start();
-	app = makeApp(db, undefined, {
-		cluster,
-		taskGroups,
-		audit,
-		masterKey,
-		libraryBackend: backend,
-		agent: { runtime, models },
-		channels,
-	});
+	await startChannels("https://crh.example");
 	adminCookie = await login(app, "admin", "password-123");
 	aliceCookie = await login(app, "alice", "password-123");
 	const created = await call(app, "/api/channels/testbot", {
@@ -2003,6 +2008,57 @@ describe("channels", () => {
 		}
 	});
 
+	it("honors a Telegram draft stop already in flight when the manager shuts down", async () => {
+		const userId = 8603;
+		await link(userId);
+		const { sessionId } = await chatSession(userId);
+		await runtime.configure(sessionId, { model: slowModel() });
+		const shutdown = Promise.withResolvers<void>();
+		const original = ChannelSessionWatcher.prototype.onGenerationStopped;
+		const handler = vi.spyOn(ChannelSessionWatcher.prototype, "onGenerationStopped").mockImplementationOnce(function (
+			this: ChannelSessionWatcher,
+			row,
+			stop,
+		) {
+			// Start shutdown at the handler's first await, while it is looking up the chat thread.
+			const pending = original.call(this, row, stop);
+			shutdown.resolve(channels.stop());
+			return pending;
+		});
+		try {
+			const before = fake.calls.length;
+			slowFaux.setResponses([fauxAssistantMessage("slow ".repeat(200))]);
+			fake.text(userId, "keep going");
+			const draft = await fake.waitFor(
+				"sendMessageDraft",
+				(call) => fake.calls.indexOf(call) >= before && Number(call.body.chat_id) === userId,
+			);
+			const updateId = fake.stopGeneration(userId, { draftId: Number(draft.body.draft_id) });
+			await shutdown.promise;
+			const row = await db
+				.selectFrom("channels")
+				.select("cursor")
+				.where("name", "=", "testbot")
+				.executeTakeFirstOrThrow();
+			expect(Number(row.cursor)).toBe(updateId);
+			await audit.flush();
+			const event = await db
+				.selectFrom("audit_events")
+				.select("detail")
+				.where("action", "=", "session.stop")
+				.where("target_id", "=", sessionId)
+				.executeTakeFirstOrThrow();
+			expect(JSON.parse(event.detail ?? "{}")).toMatchObject({ source: "channel_draft_stop" });
+		} finally {
+			handler.mockRestore();
+			await channels.stop();
+			await runtime.abort(sessionId);
+			await runtime.waitForIdle();
+			await runtime.configure(sessionId, { model: model() });
+			await startChannels("https://crh.example");
+		}
+	});
+
 	it("ignores a stop for a stale or unknown draft and keeps the run going", async () => {
 		const userId = 8611;
 		await link(userId);
@@ -2151,17 +2207,7 @@ describe("channels", () => {
 
 		// Without a public URL the raw path is shown; its Markdown characters still have to be escaped.
 		await channels.stop();
-		channels = newChannels(null);
-		await channels.start();
-		app = makeApp(db, undefined, {
-			cluster,
-			taskGroups,
-			audit,
-			masterKey,
-			libraryBackend: backend,
-			agent: { runtime, models },
-			channels,
-		});
+		await startChannels(null);
 		try {
 			const rawPath = "docs/a_b*c.txt";
 			const rawUpload = beginLibraryUpload(db, backend, {
@@ -2194,17 +2240,7 @@ describe("channels", () => {
 			expect(markdownEscapesToText(sentText(rawDelivery))).toContain(rawPath);
 		} finally {
 			await channels.stop();
-			channels = newChannels("https://crh.example");
-			await channels.start();
-			app = makeApp(db, undefined, {
-				cluster,
-				taskGroups,
-				audit,
-				masterKey,
-				libraryBackend: backend,
-				agent: { runtime, models },
-				channels,
-			});
+			await startChannels("https://crh.example");
 		}
 	});
 
