@@ -3,9 +3,12 @@ import {
 	SystemSettingsPatchBodySchema,
 	SystemSettingsResponseSchema,
 	SystemSettingsUpdateResponseSchema,
+	SystemUpdateCheckQuerySchema,
+	SystemUpdateCheckResponseSchema,
 } from "@crh/api/schemas";
 import { HTTPException } from "hono/http-exception";
 import { userActor } from "../audit/audit.ts";
+import { type CrhsUpdateChecker, releaseArchOf } from "../cluster/update-check.ts";
 import {
 	defaultSystemSettings,
 	type SettingsChange,
@@ -13,6 +16,8 @@ import {
 	SettingsValidationError,
 } from "../settings/settings.ts";
 import type { Db } from "../storage/db.ts";
+import { isPostgres } from "../storage/dialect.ts";
+import { CRH_VERSION } from "../version.ts";
 import { requireAdmin } from "./middleware.ts";
 import { apiRouter, defineRoute, json } from "./openapi.ts";
 
@@ -45,11 +50,26 @@ const patchSettingsRoute = defineRoute({
 	},
 });
 
+const getUpdateCheckRoute = defineRoute({
+	method: "get",
+	path: "/system/update-check",
+	tags: TAGS,
+	summary: "Check GitHub Releases for a newer crhs version (administrators)",
+	agent: "allow",
+	middleware: [requireAdmin],
+	request: { query: SystemUpdateCheckQuerySchema },
+	responses: {
+		200: { description: "The update check result", ...json(SystemUpdateCheckResponseSchema) },
+	},
+});
+
 export interface SettingsRoutesOptions {
 	/** The live settings; main.ts loads them from the database. Omitted: load on first request. */
 	settings?: SettingsStore;
 	/** Called after a successful write, so consumers of a changed group apply it without a restart. */
 	onChanged?: (changes: readonly SettingsChange[]) => void;
+	/** Checks GitHub Releases for newer crhs versions; omitted in tests that do not exercise updates. */
+	updateChecker?: CrhsUpdateChecker;
 }
 
 /**
@@ -98,6 +118,33 @@ export function settingsRoutes(db: Db, options: SettingsRoutesOptions = {}) {
 			});
 		}
 		return c.json({ settings: result.settings }, 200);
+	});
+
+	app.openapi(getUpdateCheckRoute, async (c) => {
+		const query = c.req.valid("query");
+		if (!options.updateChecker) {
+			return c.json(
+				{
+					currentVersion: CRH_VERSION,
+					latestVersion: null,
+					hasUpdate: false,
+					status: "disabled" as const,
+					releaseUrl: null,
+					publishedAt: null,
+					checkedAt: null,
+					cached: false,
+					warning: null,
+					runtime: {
+						arch: releaseArchOf(),
+						databaseDriver: isPostgres(db) ? ("postgres" as const) : ("sqlite" as const),
+						inContainer: Boolean(process.env.CRHS_DATA_DIR),
+					},
+				},
+				200,
+			);
+		}
+		const result = await options.updateChecker.check({ force: query.force === "true" });
+		return c.json(result, 200);
 	});
 
 	return app;

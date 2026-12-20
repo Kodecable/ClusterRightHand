@@ -1,6 +1,7 @@
-import type { User } from "@crh/api";
+import type { SystemUpdateCheck, User } from "@crh/api";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { authStore } from "@/lib/session";
@@ -31,30 +32,70 @@ const ACCENT_FOREGROUND = [
 	"peer-data-active/menu-button:text-sidebar-accent-foreground",
 ] as const;
 
-async function renderSidebar(pendingApprovals: number, user: User = ADMIN, ptyEnabled = false): Promise<void> {
-	vi.stubGlobal(
-		"fetch",
-		vi.fn(async (input: RequestInfo | URL) => {
-			const url = new URL(String(input), "http://localhost").pathname;
-			const json = (payload: unknown) =>
-				new Response(JSON.stringify(payload), {
-					status: 200,
-					headers: { "content-type": "application/json" },
-				});
-			if (url === "/api/me") return json({ user });
-			if (url === "/api/ptys/enabled") return json({ enabled: ptyEnabled });
-			if (url === "/api/approvals") {
-				return json({
-					tasks: Array.from({ length: pendingApprovals }, () => ({})),
-					taskGroups: [],
-					externalCalls: [],
-					authorizations: { tasks: [], taskGroups: [], ptys: [] },
-					quotas: [],
-				});
-			}
-			return json({});
-		}),
-	);
+async function renderSidebar(
+	pendingApprovals: number,
+	user: User = ADMIN,
+	ptyEnabled = false,
+	updateCheck?: SystemUpdateCheck,
+): Promise<{ fetchMock: ReturnType<typeof vi.fn> }> {
+	const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input), "http://localhost").pathname;
+		const json = (payload: unknown) =>
+			new Response(JSON.stringify(payload), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		if (url === "/api/me") return json({ user });
+		if (url === "/api/ptys/enabled") return json({ enabled: ptyEnabled });
+		if (url === "/api/system/update-check") {
+			return json(
+				updateCheck ?? {
+					currentVersion: "0.4.0",
+					latestVersion: "0.4.0",
+					hasUpdate: false,
+					status: "ok",
+					releaseUrl: null,
+					publishedAt: null,
+					checkedAt: "2026-12-20T08:00:00Z",
+					cached: false,
+					warning: null,
+					runtime: { arch: "amd64", databaseDriver: "sqlite", inContainer: false },
+				},
+			);
+		}
+		if (url === "/api/models") {
+			return json({
+				models: [{ provider: "openai", modelId: "gpt-5", label: "GPT-5", thinkingLevels: [] }],
+			});
+		}
+		if (url === "/api/user/settings") return json({ settings: null });
+		if (url === "/api/settings/model-preset") return json({ preset: null });
+		if (url === "/api/sessions" && init?.method === "POST") {
+			return json({
+				session: {
+					id: "s-upgrade",
+					title: "Plan a crhs upgrade",
+					ownerUserId: user.id,
+					ownerUsername: user.username,
+					scheduleId: null,
+					state: "running",
+					waitingKind: null,
+					updatedAt: "2026-12-20T08:01:00Z",
+				},
+			});
+		}
+		if (url === "/api/approvals") {
+			return json({
+				tasks: Array.from({ length: pendingApprovals }, () => ({})),
+				taskGroups: [],
+				externalCalls: [],
+				authorizations: { tasks: [], taskGroups: [], ptys: [] },
+				quotas: [],
+			});
+		}
+		return json({});
+	});
+	vi.stubGlobal("fetch", fetchMock);
 	await authStore.load();
 	await renderWithRouter(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -63,6 +104,7 @@ async function renderSidebar(pendingApprovals: number, user: User = ADMIN, ptyEn
 			</SidebarProvider>
 		</QueryClientProvider>,
 	);
+	return { fetchMock };
 }
 
 afterEach(() => {
@@ -138,6 +180,80 @@ describe("AppSidebar administrator items", () => {
 
 		expect(screen.queryByTestId("nav-settings-system")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("nav-settings-models")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("crhs-update-trigger")).not.toBeInTheDocument();
 		expect(screen.getByTestId("nav-sessions")).toBeInTheDocument();
+	});
+});
+
+describe("AppSidebar crhs upgrade action", () => {
+	test("shows an update indicator and launches a planning session with ask preset", async () => {
+		const user = userEvent.setup();
+		const { fetchMock } = await renderSidebar(0, ADMIN, false, {
+			currentVersion: "0.4.0",
+			latestVersion: "0.4.1",
+			hasUpdate: true,
+			status: "ok",
+			releaseUrl: "https://github.com/Kodecable/ClusterRightHand/releases/tag/v0.4.1",
+			publishedAt: "2026-12-20T00:00:00Z",
+			checkedAt: "2026-12-20T08:00:00Z",
+			cached: false,
+			warning: null,
+			runtime: { arch: "amd64", databaseDriver: "sqlite", inContainer: false },
+		});
+
+		expect(await screen.findByTestId("crhs-update-dot")).toBeInTheDocument();
+		await user.click(screen.getByTestId("crhs-update-trigger"));
+		const planButton = await screen.findByTestId("crhs-plan-upgrade");
+		await user.click(planButton);
+
+		await waitFor(() => {
+			const createCall = fetchMock.mock.calls.find(
+				([input, init]) =>
+					new URL(String(input), "http://localhost").pathname === "/api/sessions" && init?.method === "POST",
+			);
+			expect(createCall).toBeDefined();
+			const body = JSON.parse(String(createCall?.[1]?.body)) as { message: string; rulePreset: string };
+			expect(body.rulePreset).toBe("ask");
+			expect(body.message).toContain("Plan a crhs upgrade: v0.4.0 -> v0.4.1");
+			expect(body.message).toContain("The user's browser language is");
+		});
+	});
+
+	test("shows an error instead of up-to-date when the initial update check fails", async () => {
+		const user = userEvent.setup();
+		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+			const url = new URL(String(input), "http://localhost").pathname;
+			const json = (payload: unknown, status = 200) =>
+				new Response(JSON.stringify(payload), {
+					status,
+					headers: { "content-type": "application/json" },
+				});
+			if (url === "/api/me") return json({ user: ADMIN });
+			if (url === "/api/ptys/enabled") return json({ enabled: false });
+			if (url === "/api/system/update-check") return json({ error: "Upstream unavailable" }, 500);
+			if (url === "/api/approvals") {
+				return json({
+					tasks: [],
+					taskGroups: [],
+					externalCalls: [],
+					authorizations: { tasks: [], taskGroups: [], ptys: [] },
+					quotas: [],
+				});
+			}
+			return json({});
+		});
+		vi.stubGlobal("fetch", fetchMock);
+		await authStore.load();
+		await renderWithRouter(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<SidebarProvider>
+					<AppSidebar />
+				</SidebarProvider>
+			</QueryClientProvider>,
+		);
+
+		await user.click(await screen.findByTestId("crhs-update-trigger"));
+		expect(await screen.findByTestId("crhs-update-error")).toHaveTextContent("Upstream unavailable");
+		expect(screen.queryByText("You are on the latest release.")).not.toBeInTheDocument();
 	});
 });

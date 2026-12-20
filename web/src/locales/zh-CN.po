@@ -1303,6 +1303,10 @@ msgstr "聊天附件"
 msgid "Chat Completions"
 msgstr "Chat Completions"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Check for updates"
+msgstr "检查更新"
+
 #: src/features/system-settings/repetition-detection-section.tsx
 msgid "Check model reasoning"
 msgstr "检测思考"
@@ -1314,6 +1318,10 @@ msgstr "检测正文"
 #: src/features/schedules/schedule-form.tsx
 msgid "Check the highlighted fields."
 msgstr "请检查标出的字段。"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Checking for updates…"
+msgstr "正在检查更新…"
 
 #: src/features/sessions/attachment-chip.tsx
 msgid "Checking the file…"
@@ -1530,6 +1538,10 @@ msgstr "已关闭"
 #: src/app/shell/nav.ts
 msgid "Cluster"
 msgstr "集群"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "ClusterRightHand"
+msgstr "ClusterRightHand"
 
 #: src/features/sessions/background-bar.tsx
 msgid "Collapse the subagent's jobs"
@@ -1767,6 +1779,10 @@ msgstr "可共同签名"
 msgid "cosignature unavailable"
 msgstr "无法共同签名"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Could not check for updates."
+msgstr "无法检查更新。"
+
 #: src/features/sessions/pages.tsx
 msgid "Couldn't find that message in this session."
 msgstr "在当前会话里找不到这条消息。"
@@ -1827,6 +1843,10 @@ msgstr "创建时间"
 #: src/features/terminals/pages.tsx
 msgid "Creating session"
 msgstr "创建会话"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Creating upgrade session…"
+msgstr "正在创建升级会话…"
 
 #: src/features/nodes/ssh-node-section.tsx
 #: src/features/nodes/ssh-route-editor.tsx
@@ -1899,6 +1919,10 @@ msgstr "累计结果"
 #: src/features/auth/change-password-dialog.tsx
 msgid "Current password"
 msgstr "当前密码"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Current version"
+msgstr "当前版本"
 
 #: src/features/settings/model-dialog.tsx
 #: src/features/settings/pages.tsx
@@ -2159,6 +2183,10 @@ msgstr "描述"
 #: src/features/audit/pages.tsx
 msgid "Detail of event {0}"
 msgstr "事件 {0} 的详情"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Development builds do not check for releases."
+msgstr "开发构建不检查版本更新。"
 
 #: src/features/nodes/node-trust.tsx
 msgid "Digest"
@@ -3733,6 +3761,10 @@ msgstr "新路径"
 msgid "New provider"
 msgstr "新建提供方"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "New release available"
+msgstr "有新版本可用"
+
 #: src/features/approvals/pages.tsx
 msgid "New requests appear here and in the sidebar badge."
 msgstr "新的请求会出现在这里和侧边栏角标中。"
@@ -4698,6 +4730,10 @@ msgstr "固定{0}的主机指纹？"
 msgid "Plain text shown to users before they link a chat, such as how to reach the bot."
 msgstr "在用户关联聊天前显示的纯文本，例如如何找到机器人。"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Plan upgrade"
+msgstr "计划升级"
+
 #: src/features/channels/channel-dialog.tsx
 #: src/features/nodes/pages.tsx
 msgid "Platform"
@@ -4943,6 +4979,10 @@ msgstr "正在重新连接终端…"
 msgid "Reconnecting…"
 msgstr "正在重新连接…"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Refresh update status"
+msgstr "刷新更新状态"
+
 #: src/features/signing-credentials/pages.tsx
 msgid "Register an SSH key"
 msgstr "注册 SSH 密钥"
@@ -4987,6 +5027,10 @@ msgstr "拒绝节点"
 #: src/components/task-outcome.tsx
 msgid "Rejected"
 msgstr "已拒绝"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Release checks are disabled by server configuration."
+msgstr "服务端配置已禁用版本检查。"
 
 #: src/features/system-settings/passkeys-section.tsx
 msgid "Relying party ID"
@@ -7006,6 +7050,11 @@ msgstr "两条用户消息之间最多自动运行 {0} 轮。"
 msgid "Update available"
 msgstr "可更新"
 
+#. placeholder {0}: data.latestVersion ?? ""
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Update available: v{0}"
+msgstr "有新版本可用：v{0}"
+
 #: src/components/file-manager/file-list.tsx
 #: src/features/nodes/node-trust.tsx
 #: src/features/users/pages.tsx
@@ -7268,6 +7317,10 @@ msgstr "查看全部任务"
 msgid "View logs"
 msgstr "查看日志"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "View release notes"
+msgstr "查看发布说明"
+
 #. placeholder {0}: row.original.name
 #: src/features/settings/extensions.tsx
 msgid "View tools of {0}"
@@ -7418,6 +7471,10 @@ msgstr "Yolo：所有操作都不经询问直接运行。"
 #: src/features/sessions/session-search-dialog.tsx
 msgid "You"
 msgstr "你"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "You are on the latest release."
+msgstr "当前已是最新版本。"
 
 #: src/features/users/kind-select.tsx
 msgid "You cannot change your own kind."

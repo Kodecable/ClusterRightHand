@@ -51,6 +51,19 @@ startup and are not reversible.
 
 - **crhs (tar without Node)**: replace the bundle directory, run `sudo npm ci --omit=dev`, and restart
   `crhs`.
+- **crhs (planned from the WebUI)**: administrators can click the update indicator beside the version in
+  the sidebar to open an upgrade-planning session. When assisting with a `crhs` upgrade from a CRH
+  session:
+  1. Perform read-only inspection first (host, deployment method, database driver, and release checksums in
+     `SHA256SUMS`; verify `SHA256SUMS.sigstore.json` with `cosign` when available).
+  2. Ask the operator whether to back up the database, master key, and configuration (or take a snapshot)
+     before making any changes.
+  3. Complete downloading, verification, extraction, and any requested backup while `crhs` is still
+     running. Because restarting `crhs` interrupts the active session, trigger the final switch and
+     restart detached from `crhs` (for example via `systemd-run --on-active=2s`), and inform the operator
+     that the WebUI will briefly disconnect.
+  4. After `crhs` comes back online, verify the new version and health, then offer to upgrade online
+     `crha` nodes.
 - **crha (from crhs)**: use **Upgrade crha** on a node or node group page. `crhs` previews eligible and
   skipped nodes plus running-task impact, fetches and verifies the matching `crha` release, and starts
   one privileged task group per architecture (compare the binary hash against

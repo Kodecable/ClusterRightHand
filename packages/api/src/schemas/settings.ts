@@ -220,3 +220,36 @@ export const SettingsValidationErrorSchema = ErrorResponseSchema.extend({
  * reporting every problem in `fields`.
  */
 export const SystemSettingsPatchBodySchema = z.record(z.string(), z.unknown());
+
+/** Query parameters for `GET /api/system/update-check`. */
+export const SystemUpdateCheckQuerySchema = z.object({
+	force: z
+		.enum(["true", "false"])
+		.optional()
+		.describe("Bypass the server-side cache (subject to a short cooldown) and query GitHub Releases."),
+});
+
+/** Non-sensitive runtime facts included in an update check to guide upgrade planning. */
+export const SystemUpdateCheckRuntimeSchema = z
+	.object({
+		arch: z.string().describe('Release architecture name, e.g. "amd64" or "arm64".'),
+		databaseDriver: z.enum(["sqlite", "postgres"]).describe("Configured database backend."),
+		inContainer: z.boolean().describe("Whether crhs runs with CRHS_DATA_DIR set (container layout)."),
+	})
+	.meta({ id: "SystemUpdateCheckRuntime" });
+
+/** `GET /api/system/update-check`: whether a newer crhs release is available. */
+export const SystemUpdateCheckResponseSchema = z
+	.object({
+		currentVersion: z.string(),
+		latestVersion: z.string().nullable(),
+		hasUpdate: z.boolean(),
+		status: z.enum(["ok", "disabled", "not_a_release", "error"]),
+		releaseUrl: z.string().nullable(),
+		publishedAt: z.string().nullable(),
+		checkedAt: z.string().nullable(),
+		cached: z.boolean(),
+		warning: z.string().nullable(),
+		runtime: SystemUpdateCheckRuntimeSchema,
+	})
+	.meta({ id: "SystemUpdateCheckResponse" });

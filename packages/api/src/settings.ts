@@ -23,6 +23,8 @@ import type {
 	SystemSettingsSchema,
 	SystemSettingsSkillsSchema,
 	SystemSettingsWebauthnSchema,
+	SystemUpdateCheckResponseSchema,
+	SystemUpdateCheckRuntimeSchema,
 } from "./schemas/settings.ts";
 
 /** How long crhs keeps finished tasks and authorizations, audit events and durable tool tasks. */
@@ -68,3 +70,9 @@ export type SystemSettingsResponse = z.infer<typeof SystemSettingsResponseSchema
 
 /** A partial update; omitted fields and groups keep their current value. */
 export type SystemSettingsPatch = z.infer<typeof SystemSettingsPatchSchema>;
+
+/** Non-sensitive runtime facts returned alongside an update check. */
+export type SystemUpdateCheckRuntime = z.infer<typeof SystemUpdateCheckRuntimeSchema>;
+
+/** Result of `GET /api/system/update-check`. */
+export type SystemUpdateCheck = z.infer<typeof SystemUpdateCheckResponseSchema>;

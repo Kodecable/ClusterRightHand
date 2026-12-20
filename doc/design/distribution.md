@@ -1,8 +1,8 @@
 # Distribution and setup
 
 How crhs and crha are packaged, how host setup (`crhs init`, `crha enroll`) maintains managed files
-and systemd units, and how crhs upgrades its crha nodes ([crha self-upgrade](#crha-self-upgrade)).
-crhs self-upgrade is not yet designed.
+and systemd units, how crhs checks for its own releases and launches upgrade-planning sessions, and how
+crhs upgrades its crha nodes ([crha self-upgrade](#crha-self-upgrade)).
 
 ## Artifacts
 
@@ -105,6 +105,21 @@ set** (`crha` binary, `crha.toml`, `privileged.toml`, `crha.service`, `crha-priv
 Managed units in `/etc/systemd/system/` carry `X-CRH-Managed=1` and `X-CRH-Meta` JSON metadata
 (version, mode, config path). Upgrades overwrite managed units freely; administrator customizations
 belong in `systemctl edit` drop-ins, which survive upgrades intact.
+
+## crhs self-upgrade
+
+`crhs` does not replace its own binaries in-place: `crhs.service` runs unprivileged under
+`ProtectSystem=strict` with `/opt/crhs` root-owned, and database migrations are forward-only. Instead:
+
+- `GET /api/system/update-check` (administrators) performs a read-only GitHub Releases lookup (cached
+  in memory for 6 hours, single-flight, skipped for non-release builds or when
+  `[crha_release] download = false`) and returns the latest version along with non-sensitive runtime
+  context (`arch`, `databaseDriver`, `inContainer`).
+- When a newer release is available, the WebUI sidebar surfaces an update popover with a **Plan
+  upgrade** button that opens a new `ask`-preset session seeded with an English upgrade-planning
+  prompt (replied to in the user's browser language). Actual inspection, backup confirmation,
+  checksum verification, and detached restart proceed under CRH's normal node-trust and approval
+  controls.
 
 ## crha self-upgrade
 

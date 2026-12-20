@@ -24,6 +24,7 @@ import { CrhaReleases } from "./cluster/crha-release.ts";
 import { loadServerIdentity } from "./cluster/identity.ts";
 import { nodeRoute } from "./cluster/ssh/nodes.ts";
 import { TaskGroups } from "./cluster/task-groups.ts";
+import { CrhsUpdateChecker } from "./cluster/update-check.ts";
 import { type Config, DEFAULT_CONFIG_PATH, loadConfig } from "./config.ts";
 import { CallRunner } from "./extensions/call-runner.ts";
 import { McpConnections } from "./extensions/connections.ts";
@@ -240,6 +241,12 @@ async function runServer(
 	// verified each time (doc/design/distribution.md "Fetching the release"). Other versions are stale.
 	const crhaReleases = new CrhaReleases({ dataDir, config: config.crhaRelease, version: CRH_VERSION });
 	await crhaReleases.removeOtherVersions();
+	const updateChecker = new CrhsUpdateChecker({
+		config: config.crhaRelease,
+		version: CRH_VERSION,
+		databaseDriver: config.database.driver,
+		inContainer: Boolean(process.env.CRHS_DATA_DIR),
+	});
 	// The one library object store (doc/design/library.md "Metadata and objects"); objects live under the data directory
 	// with the staging area.
 	const libraryBackend = createLibraryBackend(config.library, join(dataDir, "library"));
@@ -412,6 +419,7 @@ async function runServer(
 		terminalAttachments: ptyAttach,
 		modelCatalogue,
 		crhaReleases,
+		updateChecker,
 		scheduler,
 		channels,
 		drain,

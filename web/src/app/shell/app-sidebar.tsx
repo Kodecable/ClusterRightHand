@@ -23,6 +23,7 @@ import { usePtyEnabled } from "@/features/terminals/api";
 import { useAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { CRH_VERSION, versionLabel } from "@/lib/version";
+import { CrhsUpgradeMenuAction } from "./crhs-upgrade";
 import { NAV_GROUPS, type NavItem, navItemForPath } from "./nav";
 import { UserMenu } from "./user-menu";
 
@@ -113,6 +114,7 @@ export function AppSidebar() {
 								</span>
 							</div>
 						</SidebarMenuButton>
+						<CrhsUpgradeMenuAction />
 					</SidebarMenuItem>
 				</SidebarMenu>
 			</SidebarHeader>

@@ -5,6 +5,7 @@ import type {
 	SystemSettings,
 	SystemSettingsPatch,
 	SystemSettingsResponse,
+	SystemUpdateCheck,
 } from "@crh/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { nodeKeys } from "@/features/nodes/api";
@@ -14,7 +15,33 @@ export const systemSettingsKeys = {
 	all: ["system-settings"] as const,
 	settings: () => ["system-settings", "settings"] as const,
 	signingKeys: () => ["system-settings", "signing-keys"] as const,
+	updateCheck: () => ["system-settings", "update-check"] as const,
 };
+
+/** Read-only check for a newer crhs release (administrators). */
+export function useUpdateCheck(enabled = true) {
+	return useQuery({
+		queryKey: systemSettingsKeys.updateCheck(),
+		enabled,
+		staleTime: 30 * 60 * 1000,
+		retry: false,
+		refetchOnWindowFocus: false,
+		meta: { toast: false },
+		queryFn: ({ signal }) => http.get<SystemUpdateCheck>("/system/update-check", { signal }),
+	});
+}
+
+/** Forces a fresh GitHub Releases lookup (subject to server cooldown) and updates the cache. */
+export function useRefreshUpdateCheck() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		meta: { toast: false },
+		mutationFn: () => http.get<SystemUpdateCheck>("/system/update-check?force=true"),
+		onSuccess: (data) => {
+			queryClient.setQueryData(systemSettingsKeys.updateCheck(), data);
+		},
+	});
+}
 
 /** The runtime settings and the defaults a value falls back to. */
 export function useSystemSettings() {

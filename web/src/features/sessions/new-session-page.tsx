@@ -29,6 +29,7 @@ import {
 	UnknownCommandHint,
 	useTextareaAutosize,
 } from "./composer-input";
+import { consumePendingSessionDraft, subscribePendingSessionDraft } from "./draft-prefill";
 import { ExtensionsButton, ExtensionsDialog } from "./extensions-dialog";
 import {
 	executeFrontendSlashCommand,
@@ -78,6 +79,11 @@ export function NewSessionPage() {
 		[disabledExtensions, extensions],
 	);
 	const [text, setText] = useState("");
+	useEffect(() => {
+		const initial = consumePendingSessionDraft();
+		if (initial !== undefined) setText(initial);
+		return subscribePendingSessionDraft((draft) => setText(draft));
+	}, []);
 	const [sendError, setSendError] = useState<string>();
 	const attachments = useComposerAttachments(auth.user?.username);
 	const [pickerOpen, setPickerOpen] = useState(false);

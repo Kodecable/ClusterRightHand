@@ -1303,6 +1303,10 @@ msgstr "Chat attachments"
 msgid "Chat Completions"
 msgstr "Chat Completions"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Check for updates"
+msgstr "Check for updates"
+
 #: src/features/system-settings/repetition-detection-section.tsx
 msgid "Check model reasoning"
 msgstr "Check model reasoning"
@@ -1314,6 +1318,10 @@ msgstr "Check response text"
 #: src/features/schedules/schedule-form.tsx
 msgid "Check the highlighted fields."
 msgstr "Check the highlighted fields."
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Checking for updates…"
+msgstr "Checking for updates…"
 
 #: src/features/sessions/attachment-chip.tsx
 msgid "Checking the file…"
@@ -1530,6 +1538,10 @@ msgstr "closed"
 #: src/app/shell/nav.ts
 msgid "Cluster"
 msgstr "Cluster"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "ClusterRightHand"
+msgstr "ClusterRightHand"
 
 #: src/features/sessions/background-bar.tsx
 msgid "Collapse the subagent's jobs"
@@ -1767,6 +1779,10 @@ msgstr "cosignature available"
 msgid "cosignature unavailable"
 msgstr "cosignature unavailable"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Could not check for updates."
+msgstr "Could not check for updates."
+
 #: src/features/sessions/pages.tsx
 msgid "Couldn't find that message in this session."
 msgstr "Couldn't find that message in this session."
@@ -1827,6 +1843,10 @@ msgstr "Created"
 #: src/features/terminals/pages.tsx
 msgid "Creating session"
 msgstr "Creating session"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Creating upgrade session…"
+msgstr "Creating upgrade session…"
 
 #: src/features/nodes/ssh-node-section.tsx
 #: src/features/nodes/ssh-route-editor.tsx
@@ -1899,6 +1919,10 @@ msgstr "Cumulative result"
 #: src/features/auth/change-password-dialog.tsx
 msgid "Current password"
 msgstr "Current password"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Current version"
+msgstr "Current version"
 
 #: src/features/settings/model-dialog.tsx
 #: src/features/settings/pages.tsx
@@ -2159,6 +2183,10 @@ msgstr "Description"
 #: src/features/audit/pages.tsx
 msgid "Detail of event {0}"
 msgstr "Detail of event {0}"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Development builds do not check for releases."
+msgstr "Development builds do not check for releases."
 
 #: src/features/nodes/node-trust.tsx
 msgid "Digest"
@@ -3733,6 +3761,10 @@ msgstr "New path"
 msgid "New provider"
 msgstr "New provider"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "New release available"
+msgstr "New release available"
+
 #: src/features/approvals/pages.tsx
 msgid "New requests appear here and in the sidebar badge."
 msgstr "New requests appear here and in the sidebar badge."
@@ -4698,6 +4730,10 @@ msgstr "Pin the host fingerprint of the {0}?"
 msgid "Plain text shown to users before they link a chat, such as how to reach the bot."
 msgstr "Plain text shown to users before they link a chat, such as how to reach the bot."
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Plan upgrade"
+msgstr "Plan upgrade"
+
 #: src/features/channels/channel-dialog.tsx
 #: src/features/nodes/pages.tsx
 msgid "Platform"
@@ -4943,6 +4979,10 @@ msgstr "Reconnecting to the terminal…"
 msgid "Reconnecting…"
 msgstr "Reconnecting…"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Refresh update status"
+msgstr "Refresh update status"
+
 #: src/features/signing-credentials/pages.tsx
 msgid "Register an SSH key"
 msgstr "Register an SSH key"
@@ -4987,6 +5027,10 @@ msgstr "Reject node"
 #: src/components/task-outcome.tsx
 msgid "Rejected"
 msgstr "Rejected"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Release checks are disabled by server configuration."
+msgstr "Release checks are disabled by server configuration."
 
 #: src/features/system-settings/passkeys-section.tsx
 msgid "Relying party ID"
@@ -7006,6 +7050,11 @@ msgstr "Up to {0} automatic rounds between user messages."
 msgid "Update available"
 msgstr "Update available"
 
+#. placeholder {0}: data.latestVersion ?? ""
+#: src/app/shell/crhs-upgrade.tsx
+msgid "Update available: v{0}"
+msgstr "Update available: v{0}"
+
 #: src/components/file-manager/file-list.tsx
 #: src/features/nodes/node-trust.tsx
 #: src/features/users/pages.tsx
@@ -7268,6 +7317,10 @@ msgstr "View all tasks"
 msgid "View logs"
 msgstr "View logs"
 
+#: src/app/shell/crhs-upgrade.tsx
+msgid "View release notes"
+msgstr "View release notes"
+
 #. placeholder {0}: row.original.name
 #: src/features/settings/extensions.tsx
 msgid "View tools of {0}"
@@ -7418,6 +7471,10 @@ msgstr "Yolo: everything runs without asking."
 #: src/features/sessions/session-search-dialog.tsx
 msgid "You"
 msgstr "You"
+
+#: src/app/shell/crhs-upgrade.tsx
+msgid "You are on the latest release."
+msgstr "You are on the latest release."
 
 #: src/features/users/kind-select.tsx
 msgid "You cannot change your own kind."

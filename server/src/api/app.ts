@@ -13,6 +13,7 @@ import { Audit } from "../audit/audit.ts";
 import type { ChannelManager } from "../channels/manager.ts";
 import type { CrhaReleases } from "../cluster/crha-release.ts";
 import { TaskGroups } from "../cluster/task-groups.ts";
+import type { CrhsUpdateChecker } from "../cluster/update-check.ts";
 import type { WebauthnConfig } from "../config.ts";
 import { configureBuiltinExtensions } from "../extensions/builtin.ts";
 import { CallRunner } from "../extensions/call-runner.ts";
@@ -164,6 +165,8 @@ export interface AppOptions extends AuthRoutesOptions {
 	modelCatalogue?: ModelCatalogue;
 	/** The crha release cache behind node upgrades (doc/design/distribution.md); without it upgrades answer 503. */
 	crhaReleases?: CrhaReleases;
+	/** Checks GitHub Releases for newer crhs versions behind `GET /api/system/update-check`. */
+	updateChecker?: CrhsUpdateChecker;
 	/** The scheduler that fires and submits scheduled runs (doc/design/scheduling.md); with it come the schedule routes. */
 	scheduler?: Scheduler;
 	/** The terminal subsystem behind the Terminals page and the agent tools (doc/design/pty.md). */
@@ -336,6 +339,7 @@ export function createApp(db: Db, options: AppOptions = {}): OpenAPIHono<AppEnv>
 		"/api",
 		settingsRoutes(db, {
 			...(options.settings ? { settings: options.settings } : {}),
+			...(options.updateChecker ? { updateChecker: options.updateChecker } : {}),
 			onChanged: (changes) => {
 				if (changes.some((change) => change.key.startsWith("pty."))) {
 					options.terminals?.applySettings();
