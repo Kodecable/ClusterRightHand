@@ -43,8 +43,10 @@ One version resolver drives builds, packaging, and releases:
 | Unbundled / no git | — | `dev` |
 
 A **release version** is `x.y.z[-pre]` with no build metadata (tagged `v<version>`). Any build
-between tags carries build metadata and is excluded from self-upgrade on both crhs and crha (tested
-against shared interop cases).
+between tags carries build metadata, is excluded from self-upgrade on both crhs and crha (tested
+against shared interop cases), and carries no compatibility guarantee
+([Release scope](compatibility.md#release-scope)). Not every prerelease/RC tag is promoted to a
+corresponding stable release.
 
 ## Releases
 

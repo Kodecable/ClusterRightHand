@@ -1,11 +1,26 @@
 # Compatibility
 
-What a release of CRH keeps working for the deployments of earlier releases, and what it does not.
-`v0.4.0-rc.1` is the first release under these rules; every later release keeps them.
+What a `0.x` release of CRH keeps working for deployments of earlier releases, and what it does not.
 
 A promise here is a promise to the operator: an upgrade needs no manual step beyond installing the new
 release, unless the release notes name one. Behavior may still change, a default may move, a feature
 may go; the release notes say so.
+
+## Release scope
+
+These rules apply to tagged `0.x` releases from `v0.4.0-rc.1` up to (and excluding) `v1.0.0`.
+
+- **Prereleases and releases share the same guarantees.** Both tagged prereleases/RCs
+  (`v0.x.y-<pre>`, such as `v0.4.0-rc.1`) and tagged stable releases (`v0.x.y`) are covered equally
+  by the compatibility rules below.
+- **Not every prerelease/RC is promoted to a stable release.** A prerelease or RC series may be
+  superseded directly by a later version without publishing a corresponding `v0.x.y` release;
+  deployments running it remain covered when upgrading forward to subsequent tagged `0.x` releases.
+- **Untagged builds carry no compatibility guarantee.** Any commit or build without a release tag
+  (builds between tags carrying build metadata such as `+4.gabc1234` or `.dirty`, `0.0.0+gabc1234`,
+  `dev`, etc.; see [Versions](distribution.md#versions)) is outside these rules. Its database
+  migrations, configuration, and protocol may change or break freely before a tag is cut, and
+  upgrading to or from an untagged build is not supported.
 
 ## What is kept
 
