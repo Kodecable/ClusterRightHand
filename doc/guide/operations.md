@@ -145,6 +145,12 @@ Test a restore on a spare host before you need one.
   JSON-lines `log` file in `privileged.toml` (not rotated automatically; use `logrotate` with
   `copytruncate`) and mirrors a summary to stderr/journald.
 
+For quick deployment debugging, administrators can also open **System settings → Server logs** in the
+WebUI, which displays an in-memory 1024-line buffer of `crhs` application logs and HTTP access logs
+(cleared on restart; HTTP access logs are buffered in memory only and not written to stdout). This viewer
+does not replace external logging infrastructure: collect process logs via journald or a log shipper, and
+handle persistent HTTP request logging at the reverse proxy (such as nginx).
+
 ## Retention and cleanup
 
 Retention windows for finished tasks, audit events, and agent tool records are configured in

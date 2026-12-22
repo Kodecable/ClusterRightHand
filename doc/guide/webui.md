@@ -362,6 +362,10 @@ This page also manages **Authorization signing keys** (used by crhs to sign/cosi
 a new key to get its public key line for `privileged.toml`, inspect how many nodes still trust each key,
 and delete retired keys ([Rotating and revoking node keys](operations.md#rotating-and-revoking-node-keys)).
 
+**Server logs** links to an in-memory 1024-line buffer of `crhs` application and HTTP access logs for
+deployment debugging only. It is cleared on restart and does not replace external logging infrastructure
+or reverse-proxy request logs such as nginx ([Logs](operations.md#logs)).
+
 ## API tokens
 
 **API tokens** manages tokens for external MCP clients ([Create an API token](mcp.md#create-an-api-token)):
