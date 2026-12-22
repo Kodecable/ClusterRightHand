@@ -14,6 +14,14 @@ crhs runs on the server host; crha runs on each node that is not reached over SS
 | Network from each node to crhs | crha nodes dial out to crhs, never the reverse |
 | SSH from crhs to each SSH node and jump hosts | SSH nodes only |
 
+### Sizing
+
+- **crhs**: 1 vCPU and 1 GiB of RAM available to `crhs` is sufficient for typical single-user use with up
+  to 64 nodes. `crhs` resource usage is driven primarily by active agent sessions, while idle nodes add
+  minimal overhead.
+- **crha**: Overhead is minimal—about 16 MiB RAM when idle, and about 25 MiB RAM with ~10% of 1 vCPU
+  under heavy load.
+
 ## Verify a release
 
 Verify `SHA256SUMS` (and optionally the container image) with Cosign before installing:
