@@ -102,6 +102,38 @@ test("the owner gets an extensions button that opens the per-extension toggles",
 	expect(dialog).toHaveTextContent("beta");
 });
 
+test("extensions dialog scrolls long lists and truncates long names and descriptions", async () => {
+	const user = userEvent.setup();
+	const longName = "very-long-extension-name-for-truncation-verification";
+	const longDescription = "A".repeat(200);
+	const manyExtensions: SessionExtension[] = [
+		{
+			name: longName,
+			kind: "mcp",
+			description: longDescription,
+			enabled: true,
+			available: true,
+			listDirectly: false,
+		},
+		...EXTENSIONS,
+	];
+
+	await renderWithRouter(<SessionHeader session={session({ extensions: manyExtensions })} />);
+	await user.click(screen.getByTestId("session-extensions"));
+
+	const list = await screen.findByTestId("extensions-list");
+	expect(list).toHaveAttribute("data-slot", "dialog-scroll-area");
+	expect(list).toHaveClass("max-h-[60vh]", "overflow-y-auto");
+
+	const nameEl = screen.getByText(longName);
+	expect(nameEl).toHaveClass("truncate");
+	expect(nameEl).toHaveAttribute("title", longName);
+
+	const descEl = screen.getByText(longDescription);
+	expect(descEl).toHaveClass("line-clamp-2", "break-words", "[overflow-wrap:anywhere]");
+	expect(descEl).toHaveAttribute("title", longDescription);
+});
+
 test("administrators and share viewers do not see the extensions button", async () => {
 	for (const relationship of ["admin", "shared"] as const) {
 		const view = await renderWithRouter(<SessionHeader session={session({ relationship, extensions: EXTENSIONS })} />);

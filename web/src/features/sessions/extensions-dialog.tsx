@@ -4,7 +4,7 @@ import { BlocksIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogScrollArea, DialogTitle } from "@/components/ui/dialog";
 import { usePatchSession } from "./api";
 
 /** The blocks icon and the on/total count: the session header's button and the draft's. */
@@ -68,31 +68,39 @@ export function ExtensionsDialog({
 						<Trans>Extensions</Trans>
 					</DialogTitle>
 				</DialogHeader>
-				<div className="grid gap-2">
+				<DialogScrollArea className="grid max-h-[60vh] grid-cols-[minmax(0,1fr)] gap-2" data-testid="extensions-list">
 					{extensions.map((extension) => (
 						<label
 							key={extension.name}
 							htmlFor={`session-extension-${extension.name}`}
-							className="flex items-start gap-2 text-sm"
+							className="flex min-w-0 items-start gap-2 text-sm"
 						>
 							<Checkbox
 								id={`session-extension-${extension.name}`}
+								className="mt-0.5 shrink-0"
 								checked={!disabled.includes(extension.name)}
 								disabled={pending}
 								onCheckedChange={() => toggle(extension.name)}
 							/>
-							<span className="grid gap-0.5">
-								<code className="text-xs">{extension.name}</code>
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+								<code className="truncate text-xs" title={extension.name}>
+									{extension.name}
+								</code>
 								{extension.description !== null && (
-									<span className="text-xs text-muted-foreground">{extension.description}</span>
+									<span
+										className="line-clamp-2 text-xs text-muted-foreground break-words [overflow-wrap:anywhere]"
+										title={extension.description}
+									>
+										{extension.description}
+									</span>
 								)}
 							</span>
 						</label>
 					))}
-					<p className="text-xs text-muted-foreground">
-						<Trans>An extension that is off is hidden from the model. The change applies to the next turn.</Trans>
-					</p>
-				</div>
+				</DialogScrollArea>
+				<p className="text-xs text-muted-foreground">
+					<Trans>An extension that is off is hidden from the model. The change applies to the next turn.</Trans>
+				</p>
 			</DialogContent>
 		</Dialog>
 	);
