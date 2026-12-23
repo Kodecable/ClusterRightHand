@@ -1251,10 +1251,6 @@ msgstr "Change the session rule preset."
 msgid "Change the thinking level; it applies from the next turn."
 msgstr "Change the thinking level; it applies from the next turn."
 
-#: src/features/settings/model-presets.tsx
-msgid "Changes take effect on the next model request."
-msgstr "Changes take effect on the next model request."
-
 #: src/features/settings/provider-dialog.tsx
 #: src/features/settings/providers.ts
 msgid "Changing the base URL requires re-entering the API key."
@@ -4716,10 +4712,6 @@ msgstr "Person"
 #: src/features/settings/provider-dialog.tsx
 msgid "Pi built-in"
 msgstr "Pi built-in"
-
-#: src/features/settings/pages.tsx
-msgid "Pi built-in providers and custom endpoints; their keys are never shown back."
-msgstr "Pi built-in providers and custom endpoints; their keys are never shown back."
 
 #. placeholder {0}: hopName(i18n, hops, candidate.hop)
 #: src/features/nodes/ssh-route-editor.tsx

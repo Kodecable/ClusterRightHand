@@ -166,7 +166,7 @@ export function AuditPage() {
 					<Input
 						id={`${prefix}-target-id`}
 						value={targetId}
-						placeholder="tsk_…"
+						placeholder="01a1…"
 						className="w-56 font-mono"
 						onChange={(event) => setTargetId(event.target.value)}
 					/>

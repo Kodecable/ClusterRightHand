@@ -40,14 +40,9 @@ export function ModelPresetsSection() {
 
 	return (
 		<section className="grid gap-3" aria-labelledby="model-presets-heading" data-testid="model-presets">
-			<div>
-				<h2 id="model-presets-heading" className="text-sm font-medium">
-					<Trans>Model presets</Trans>
-				</h2>
-				<p className="text-sm text-muted-foreground">
-					<Trans>Changes take effect on the next model request.</Trans>
-				</p>
-			</div>
+			<h2 id="model-presets-heading" className="text-sm font-medium">
+				<Trans>Model presets</Trans>
+			</h2>
 			{presets.isLoading && <ListSkeleton rows={3} />}
 			{presets.isError && <ErrorState error={presets.error} retry={() => void presets.refetch()} compact />}
 			<div className="grid gap-3 lg:grid-cols-3">

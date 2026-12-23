@@ -130,15 +130,10 @@ export function ModelSettingsPage() {
 			<PageHeader title={<Trans>Models</Trans>} />
 			<ModelPresetsSection />
 			<section className="grid gap-3" aria-labelledby="model-providers-heading" data-testid="model-providers">
-				<div className="flex flex-wrap items-start justify-between gap-2">
-					<div>
-						<h2 id="model-providers-heading" className="text-sm font-medium">
-							<Trans>Model providers</Trans>
-						</h2>
-						<p className="text-sm text-muted-foreground">
-							<Trans>Pi built-in providers and custom endpoints; their keys are never shown back.</Trans>
-						</p>
-					</div>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 id="model-providers-heading" className="text-sm font-medium">
+						<Trans>Model providers</Trans>
+					</h2>
 					<Button type="button" onClick={() => setEditing("new")} data-testid="add-provider">
 						<PlusIcon />
 						<Trans>New provider</Trans>
