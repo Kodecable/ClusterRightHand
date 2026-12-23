@@ -9,7 +9,7 @@ crhs upgrades its crha nodes ([crha self-upgrade](#crha-self-upgrade)).
 | Artifact | Contents | Upgrade mechanism |
 |---|---|---|
 | `crhs-<v>.tar.gz` | Bundled `crhs.mjs`, WebUI, `doc/` (without images/proposals), `package.json`, licenses | Manual (`npm ci --omit=dev` for native `re2`) |
-| `crhs-<v>-linux-<arch>.tar.gz` | Same bundle plus official Node binary, prebuilt `re2`, `bin/crhs`, `install.sh` | Side-by-side `/opt/crhs/versions/<v>` symlink switch (self-update planned) |
+| `crhs-<v>-linux-<arch>.tar.gz` | Same bundle plus official Node binary, prebuilt `re2`, `bin/crhs`, `install.sh` | Side-by-side `/opt/crhs/versions/<v>` symlink switch ([crhs self-upgrade](#crhs-self-upgrade)) |
 | `crha-<v>-linux-<arch>.tar.gz` | Static Go `crha` binary, `install.sh`, licenses | Pushed by crhs ([crha self-upgrade](#crha-self-upgrade)) or `install.sh` |
 | `crhu-<v>-linux-<arch>.tar.gz` | Static Go `crhu` binary, licenses | Manual (self-update planned) |
 | `ghcr.io/kodecable/crhs:<v>` | OCI image with Node, bundle, WebUI, docs, prebuilt `re2` | Pull new image |

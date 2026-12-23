@@ -150,9 +150,6 @@ Not implemented, but accounted for in the design:
 ## Known limitations
 
 - **SSH nodes must be reachable from crhs**, and crha nodes must be able to reach crhs.
-- **No crhs self-upgrade.** crhs upgrades eligible crha nodes
-  ([crha self-upgrade](distribution.md#crha-self-upgrade)), but not itself or package/manual nodes
-  ([Upgrades](../guide/operations.md#upgrades)).
 - **No MCP stdio bridge:** MCP clients connect to crhs over HTTP.
 - **No redaction** of command output or file contents sent to model providers
   ([Prompt injection](agent-runtime.md#prompt-injection)).

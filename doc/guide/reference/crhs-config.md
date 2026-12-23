@@ -91,12 +91,14 @@ The model catalogue used to populate discovered models for custom providers
 ## [crha_release]
 
 Where crhs fetches the `crha` release matching its own version (`v<version>`) for remote node upgrades
-([crha self-upgrade](../../design/distribution.md#crha-self-upgrade)). The whole table is optional.
+([crha self-upgrade](../../design/distribution.md#crha-self-upgrade)) and checks for newer `crhs`
+releases ([crhs self-upgrade](../../design/distribution.md#crhs-self-upgrade)). The whole table is
+optional.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `url` | URL | `https://github.com/Kodecable/ClusterRightHand` | Repository hosting release assets at `<url>/releases/download/v<version>/` (trailing `/` or `.git` stripped). |
-| `download` | boolean | `true` | Whether crhs may download missing release assets into `crha-releases/<version>/` under its data directory. With `false`, place `crha-<version>-linux-<arch>.tar.gz` (and optionally `SHA256SUMS`) there manually; crhs will not delete local files. |
+| `url` | URL | `https://github.com/Kodecable/ClusterRightHand` | Repository hosting release assets at `<url>/releases/download/v<version>/` (trailing `/` or `.git` stripped). When pointing to `github.com`, also queried for newer `crhs` releases. |
+| `download` | boolean | `true` | Whether crhs may download missing release assets into `crha-releases/<version>/` under its data directory and check GitHub Releases for newer `crhs` versions. With `false`, outbound update checks are disabled, and you must place `crha-<version>-linux-<arch>.tar.gz` (and optionally `SHA256SUMS`) in `crha-releases/<version>/` manually; crhs will not delete local files. |
 | `verify` | boolean | `true` | Whether to verify the Sigstore signature of `SHA256SUMS` against the release workflow of `url` at the tag (requires GitHub and Sigstore access; no offline fallback). With `false`, `SHA256SUMS` is still checked when present. Non-release builds cannot upgrade nodes. |
 
 ## System settings
