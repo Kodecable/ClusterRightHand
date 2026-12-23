@@ -173,13 +173,17 @@ describe("extensions settings page", () => {
 		expect(screen.getByText("Ada, Platform")).toBeInTheDocument();
 		expect(screen.queryByText("u1")).not.toBeInTheDocument();
 		expect(screen.getByText("Everyone")).toBeInTheDocument();
-		// The MCP extension has all four actions; the built-in only edit and tools.
+		// The Tools column renders an underlined count trigger; actions have edit/reconnect/delete for MCP and edit only for built-ins.
+		const githubTools = screen.getByRole("button", { name: "View tools of github" });
+		expect(githubTools).toHaveTextContent("3 tools");
+		expect(githubTools).toHaveClass("underline");
+		const builtinTools = screen.getByRole("button", { name: "View tools of crhs-docs" });
+		expect(builtinTools).toHaveTextContent("0 tools");
+		expect(builtinTools).toHaveClass("underline");
 		expect(screen.getByRole("button", { name: "Edit github" })).toHaveAttribute("title", "Edit");
-		expect(screen.getByRole("button", { name: "View tools of github" })).toHaveAttribute("title", "Tools");
 		expect(screen.getByRole("button", { name: "Reconnect github" })).toHaveAttribute("title", "Reconnect");
 		expect(screen.getByRole("button", { name: "Delete github" })).toHaveAttribute("title", "Delete");
 		expect(screen.getByRole("button", { name: "Edit crhs-docs" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "View tools of crhs-docs" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Reconnect crhs-docs" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Delete crhs-docs" })).not.toBeInTheDocument();
 	});

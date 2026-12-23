@@ -1,8 +1,8 @@
 import type { ExtensionView } from "@crh/api";
 import { formatList } from "@crh/api";
-import { Trans, useLingui } from "@lingui/react/macro";
+import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
-import { PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon, WrenchIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { actionsHeader, DataTable, type DataTableColumn } from "@/components/data-table";
 import { ConfirmDialog } from "@/components/dialogs";
@@ -164,8 +164,17 @@ export function ExtensionsPage() {
 			{
 				id: "tools",
 				header: t`Tools`,
-				size: 64,
-				cell: ({ row }) => row.original.status.toolCount,
+				size: 96,
+				cell: ({ row }) => (
+					<button
+						type="button"
+						className="cursor-pointer text-left underline underline-offset-3 transition-colors hover:text-foreground focus-visible:rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label={t`View tools of ${row.original.name}`}
+						onClick={() => setViewing(row.original)}
+					>
+						<Plural value={row.original.status.toolCount} one="# tool" other="# tools" />
+					</button>
+				),
 			},
 			{
 				id: "availability",
@@ -213,8 +222,8 @@ export function ExtensionsPage() {
 			{
 				id: "actions",
 				header: actionsHeader,
-				// Built-ins have two actions, MCP extensions four; the column keeps room for the widest.
-				size: 140,
+				// Built-ins have one action, MCP extensions three; the column keeps room for the widest.
+				size: 110,
 				cell: ({ row }) => (
 					<span className="flex flex-nowrap items-center gap-1">
 						<Button
@@ -226,16 +235,6 @@ export function ExtensionsPage() {
 							onClick={() => setEditing(row.original)}
 						>
 							<PencilIcon />
-						</Button>
-						<Button
-							type="button"
-							size="icon-xs"
-							variant="outline"
-							title={t`Tools`}
-							aria-label={t`View tools of ${row.original.name}`}
-							onClick={() => setViewing(row.original)}
-						>
-							<WrenchIcon />
 						</Button>
 						{row.original.kind === "mcp" && (
 							<>

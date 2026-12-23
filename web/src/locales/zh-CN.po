@@ -74,6 +74,11 @@ msgstr "{0, plural, one {# 个任务} other {# 个任务}}"
 msgid "{0, plural, one {# token in total} other {# tokens in total}}"
 msgstr "{0, plural, one {共 # 个令牌} other {共 # 个令牌}}"
 
+#. placeholder {0}: row.original.status.toolCount
+#: src/features/settings/extensions.tsx
+msgid "{0, plural, one {# tool} other {# tools}}"
+msgstr "{0, plural, one {# 个工具} other {# 个工具}}"
+
 #. placeholder {0}: nodes.length - shown.length
 #: src/features/system-settings/signing-keys-section.tsx
 msgid "{0, plural, one {and # more} other {and # more}}"
