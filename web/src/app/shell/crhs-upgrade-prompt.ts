@@ -23,7 +23,7 @@ export function buildCrhsUpgradePrompt(check: SystemUpdateCheck, browserLanguage
 		"Start with read-only inspection and planning only. Do not make any changes or restart services until I explicitly confirm:",
 		"1. Identify the host running crhs and its deployment method (bundled /opt/crhs, container, or source). If the host cannot be confirmed or is not managed by CRH, report this to me and provide manual upgrade instructions instead.",
 		"2. Ask whether I want to back up the database or create a temporary restore point, and confirm my preferences.",
-		`3. Consult the built-in operations guide's upgrade section, verify the release hashes for v${target}, and propose an upgrade plan (keeping in mind that restarting crhs interrupts this session).`,
+		`3. Read the release notes for v${target} (highlighting any breaking changes or manual upgrade steps), consult the built-in operations guide's upgrade section, verify the release hashes for v${target}, and propose an upgrade plan (keeping in mind that restarting crhs interrupts this session).`,
 		"4. Execute only after my confirmation. Once crhs is back online, verify the new version and service health, and ask whether to upgrade online crha nodes as well.",
 		"",
 		`The user's browser language is ${lang}. Reply in that language.`,

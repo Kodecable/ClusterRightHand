@@ -32,6 +32,7 @@ describe("buildCrhsUpgradePrompt", () => {
 		expect(prompt).toContain("Release URL: https://github.com/Kodecable/ClusterRightHand/releases/tag/v0.4.1");
 		expect(prompt).toContain("linux/amd64, database: sqlite, container: no");
 		expect(prompt).toContain("Ask whether I want to back up the database or create a temporary restore point");
+		expect(prompt).toContain("Read the release notes for v0.4.1");
 		expect(prompt).toContain("verify the release hashes for v0.4.1");
 		expect(prompt.endsWith("The user's browser language is zh-CN. Reply in that language.")).toBe(true);
 	});
