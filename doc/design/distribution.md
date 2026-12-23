@@ -118,10 +118,10 @@ belong in `systemctl edit` drop-ins, which survive upgrades intact.
   `[crha_release] download = false`) and returns the latest version along with non-sensitive runtime
   context (`arch`, `databaseDriver`, `inContainer`).
 - When a newer release is available, the WebUI sidebar surfaces an update popover with a **Plan
-  upgrade** button that opens a new `ask`-preset session seeded with an English upgrade-planning
-  prompt (replied to in the user's browser language). Actual inspection, backup confirmation,
-  checksum verification, and detached restart proceed under CRH's normal node-trust and approval
-  controls.
+  upgrade** button that opens a new session (using the user's default model and rule preset,
+  downgrading `yolo` to `auto_review`) seeded with an English upgrade-planning prompt (replied to in
+  the user's browser language). Actual inspection, backup confirmation, checksum verification, and
+  detached restart proceed under CRH's normal node-trust and approval controls.
 
 ## crha self-upgrade
 

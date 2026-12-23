@@ -5,7 +5,7 @@ import {
 	setPendingSessionDraft,
 	subscribePendingSessionDraft,
 } from "@/features/sessions/draft-prefill";
-import { buildCrhsUpgradePrompt } from "./crhs-upgrade-prompt";
+import { buildCrhsUpgradePrompt, resolveCrhsUpgradeRulePreset } from "./crhs-upgrade-prompt";
 
 const CHECK: SystemUpdateCheck = {
 	currentVersion: "0.4.0",
@@ -40,6 +40,16 @@ describe("buildCrhsUpgradePrompt", () => {
 	test("falls back to English when browserLanguage is blank", () => {
 		const prompt = buildCrhsUpgradePrompt(CHECK, "   ");
 		expect(prompt.endsWith("The user's browser language is en. Reply in that language.")).toBe(true);
+	});
+});
+
+describe("resolveCrhsUpgradeRulePreset", () => {
+	test("keeps ask and auto_review, defaults unset to ask, and downgrades yolo to auto_review", () => {
+		expect(resolveCrhsUpgradeRulePreset(undefined)).toBe("ask");
+		expect(resolveCrhsUpgradeRulePreset(null)).toBe("ask");
+		expect(resolveCrhsUpgradeRulePreset("ask")).toBe("ask");
+		expect(resolveCrhsUpgradeRulePreset("auto_review")).toBe("auto_review");
+		expect(resolveCrhsUpgradeRulePreset("yolo")).toBe("auto_review");
 	});
 });
 

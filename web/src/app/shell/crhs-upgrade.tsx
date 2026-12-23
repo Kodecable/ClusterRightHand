@@ -17,7 +17,7 @@ import { errorMessage } from "@/lib/api/client";
 import { useAuth } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { CRH_VERSION, versionLabel } from "@/lib/version";
-import { buildCrhsUpgradePrompt } from "./crhs-upgrade-prompt";
+import { buildCrhsUpgradePrompt, resolveCrhsUpgradeRulePreset } from "./crhs-upgrade-prompt";
 
 interface UpgradeLaunchButtonProps {
 	data: SystemUpdateCheck;
@@ -36,11 +36,12 @@ function UpgradeLaunchButton({ data, onClose }: UpgradeLaunchButtonProps) {
 	const userSettings = useUserSettings();
 	const sessionPreset = useSessionModelPreset();
 	const createSession = useCreateSession();
+	const defaultsLoading = models.isPending || userSettings.isPending || sessionPreset.isPending;
 
 	const browserLanguage = () => (typeof navigator !== "undefined" && navigator.language) || i18n.locale || "en";
 
 	const handlePlanUpgrade = async () => {
-		if (createSession.isPending) return;
+		if (createSession.isPending || defaultsLoading) return;
 		setLaunchError(undefined);
 		const prompt = buildCrhsUpgradePrompt(data, browserLanguage());
 		const resolved = resolveNewSessionDefaults(
@@ -59,7 +60,7 @@ function UpgradeLaunchButton({ data, onClose }: UpgradeLaunchButtonProps) {
 				requestId: crypto.randomUUID(),
 				message: prompt,
 				model: resolved.model,
-				rulePreset: "ask",
+				rulePreset: resolveCrhsUpgradeRulePreset(userSettings.data?.defaultRulePreset),
 			});
 			if (auth.user !== null) {
 				insertSessionIntoListCaches(queryClient, session, {
@@ -81,7 +82,7 @@ function UpgradeLaunchButton({ data, onClose }: UpgradeLaunchButtonProps) {
 				type="button"
 				size="sm"
 				className="w-full"
-				disabled={createSession.isPending}
+				disabled={createSession.isPending || defaultsLoading}
 				onClick={() => void handlePlanUpgrade()}
 				data-testid="crhs-plan-upgrade"
 			>

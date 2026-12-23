@@ -1,4 +1,13 @@
-import type { SystemUpdateCheck } from "@crh/api";
+import type { RulePreset, SystemUpdateCheck } from "@crh/api";
+
+/**
+ * Resolves the rule preset for a crhs upgrade-planning session from the user's default:
+ * keeps `ask` and `auto_review`, and downgrades `yolo` to `auto_review`.
+ */
+export function resolveCrhsUpgradeRulePreset(defaultRulePreset: RulePreset | null | undefined): RulePreset {
+	if (defaultRulePreset === "yolo" || defaultRulePreset === "auto_review") return "auto_review";
+	return "ask";
+}
 
 /**
  * Builds the English upgrade-planning prompt for a crhs update session, instructing the agent to
