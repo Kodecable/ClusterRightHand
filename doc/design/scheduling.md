@@ -143,4 +143,5 @@ trust entry can require a crhs cosignature: each run then carries crhs's cosign 
   independent roots still resolve.
 - Unlinking a chat account that is a schedule's report target clears the target and audits the schedule
   change, so a report is never sent to an account that is no longer the owner's.
-- Schedules cannot be shared, and only the WebUI and the API manage them, not MCP or agent tools.
+- Schedules cannot be shared; they have no dedicated MCP or built-in cluster tools, and agents manage
+  them through the `crhs-api` extension under the session's API rules.

@@ -139,8 +139,8 @@ describe("API document", () => {
 		app.route("/api", scheduleRoutes(db, { scheduler, models, cluster, taskGroups: new TaskGroups(db, cluster) }));
 		const doc = apiDocument(app);
 		expect(doc.paths?.["/api/schedules"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");
-		expect(doc.paths?.["/api/schedules"]?.post?.[AGENT_ACCESS_EXTENSION]).toBe("deny");
-		expect(doc.paths?.["/api/schedules/{id}"]?.patch?.[AGENT_ACCESS_EXTENSION]).toBe("deny");
+		expect(doc.paths?.["/api/schedules"]?.post?.[AGENT_ACCESS_EXTENSION]).toBe("ask");
+		expect(doc.paths?.["/api/schedules/{id}"]?.patch?.[AGENT_ACCESS_EXTENSION]).toBe("ask");
 		expect(doc.paths?.["/api/schedules/{id}/run"]?.post?.[AGENT_ACCESS_EXTENSION]).toBe("ask");
 		expect(doc.paths?.["/api/schedules/{id}/runs"]?.get?.[AGENT_ACCESS_EXTENSION]).toBe("allow");
 		expect(doc.components?.schemas?.ScheduleView).toBeDefined();

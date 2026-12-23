@@ -68,7 +68,7 @@ const createRoute = defineRoute({
 	path: "/schedules",
 	tags: TAGS,
 	summary: "Create a schedule; it fires its prompt as the caller with its rule preset",
-	agent: "deny", // a schedule with a permissive preset authorizes future calls without the user present
+	agent: "ask",
 	request: { body: { required: true, ...json(ScheduleCreateBodySchema) } },
 	responses: { 201: { description: "The new schedule", ...json(ScheduleResponseSchema) } },
 });
@@ -88,7 +88,7 @@ const patchRoute = defineRoute({
 	path: "/schedules/{id}",
 	tags: TAGS,
 	summary: "Update a schedule; only cron, timezone and enabled change its next run",
-	agent: "deny", // a rule preset change re-arms future calls
+	agent: "ask",
 	request: { params: IdParamSchema, body: { required: true, ...json(SchedulePatchBodySchema) } },
 	responses: { 200: { description: "The updated schedule", ...json(ScheduleResponseSchema) } },
 });
