@@ -17,6 +17,7 @@ master_key_file = "/etc/crhs/master.key"
 [listen]
 host = "127.0.0.1"
 port = 8080
+# insecure_cookies = false
 
 [database]
 driver = "sqlite"
@@ -52,6 +53,7 @@ path = "/var/lib/crhs/crhs.db"
 |---|---|---|---|
 | `host` | string | `"127.0.0.1"` | Address to listen on. |
 | `port` | integer 0–65535 | `8080` | Port to listen on. `0` picks a free port. |
+| `insecure_cookies` | boolean | `false` | Omit the `Secure` attribute on WebUI session cookies for non-loopback hosts. Use only on a trusted LAN or private tunnel ([LAN deployment without a public domain](../install.md#lan-deployment-without-a-public-domain)). |
 
 The client address header is configured in **System settings → General → Real client IP header** below.
 

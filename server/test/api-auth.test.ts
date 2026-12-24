@@ -1,6 +1,7 @@
 import { argon2Sync } from "node:crypto";
 import { LOGIN_USERNAME_MAX_CHARS } from "@crh/api/schemas";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/api/app.ts";
 import { LoginLimiter } from "../src/auth/login-limiter.ts";
 import { createWebSession, SESSION_TTL_MS } from "../src/auth/sessions.ts";
 import type { Db } from "../src/storage/db.ts";
@@ -57,6 +58,32 @@ describeBackends("api auth", (backend) => {
 			});
 			expect(res.status).toBe(200);
 			expect(res.headers.get("set-cookie")).toMatch(/Secure/i);
+		});
+
+		it("omits Secure on a non-loopback host when insecureCookies is enabled", async () => {
+			const insecureApp = createApp(db, { captcha: "none", insecureCookies: true });
+			const loginRes = await call(insecureApp, "/api/auth/login", {
+				body: { username: "alice", password: "alice-password" },
+				headers: { host: "192.168.1.10:8080" },
+			});
+			expect(loginRes.status).toBe(200);
+			const loginCookieHeader = loginRes.headers.get("set-cookie") ?? "";
+			expect(loginCookieHeader).toMatch(/HttpOnly/i);
+			expect(loginCookieHeader).toMatch(/SameSite=Strict/i);
+			expect(loginCookieHeader).not.toMatch(/Secure/i);
+
+			const cookie = sessionCookie(loginRes);
+			expect(cookie).toBeDefined();
+			const renewRes = await call(insecureApp, "/api/auth/renew", {
+				cookie,
+				body: {},
+				headers: { host: "192.168.1.10:8080" },
+			});
+			expect(renewRes.status).toBe(200);
+			const renewCookieHeader = renewRes.headers.get("set-cookie") ?? "";
+			expect(renewCookieHeader).toMatch(/HttpOnly/i);
+			expect(renewCookieHeader).toMatch(/SameSite=Strict/i);
+			expect(renewCookieHeader).not.toMatch(/Secure/i);
 		});
 
 		it("rejects wrong password and unknown user with the same 401 message", async () => {

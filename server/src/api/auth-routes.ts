@@ -132,6 +132,8 @@ export interface AuthRoutesOptions {
 	 * app wires it to SessionStreams and the session-list hub; the 15 s ping check is the fallback.
 	 */
 	revalidateWebSessions?: (userId: string) => Promise<void> | void;
+	/** Omit the Secure flag on WebUI session cookies on non-loopback hosts (listen.insecure_cookies). */
+	insecureCookies?: boolean;
 }
 
 /** A rejection that keeps the API's usual JSON error shape and any status-specific headers. */
@@ -148,6 +150,7 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 	const limiter = options.limiter ?? new LoginLimiter();
 	// Read at use time: System settings takes effect without a restart.
 	const captchaMode = () => options.settings?.current().auth.captcha ?? options.captcha ?? "cap";
+	const insecureCookies = options.insecureCookies === true;
 	const app = apiRouter();
 
 	const logoutRoute = defineRoute({
@@ -315,7 +318,7 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 			limiter.clearUser(keys.userKey);
 			if (keys.addressKey !== undefined) limiter.refund(keys.addressKey);
 			const { token, expiresAt } = session;
-			setSessionCookie(c, token, expiresAt);
+			setSessionCookie(c, token, expiresAt, insecureCookies);
 			log.info("user {username} ({userId}) signed in (clientIp={clientIp})", {
 				username: user.username,
 				userId: user.id,
@@ -339,7 +342,7 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 		if (!token) throw rejected(c, 401, "not signed in", {});
 		const expiresAt = await renewWebSession(db, token);
 		if (!expiresAt) throw rejected(c, 401, "not signed in", {});
-		setSessionCookie(c, token, new Date(expiresAt));
+		setSessionCookie(c, token, new Date(expiresAt), insecureCookies);
 		return c.json(webSessionLifetime(expiresAt), 200);
 	});
 
@@ -453,12 +456,12 @@ export function authRoutes(db: Db, options: AuthRoutesOptions = {}) {
 	return app;
 }
 
-function setSessionCookie(c: Context, token: string, expires: Date): void {
+function setSessionCookie(c: Context, token: string, expires: Date, insecureCookies: boolean): void {
 	setCookie(c, SESSION_COOKIE, token, {
 		path: "/",
 		httpOnly: true,
 		sameSite: "Strict",
-		secure: !isLoopbackHost(c.req.header("host")),
+		secure: !insecureCookies && !isLoopbackHost(c.req.header("host")),
 		expires,
 	});
 }

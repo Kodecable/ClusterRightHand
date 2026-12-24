@@ -64,6 +64,8 @@ export interface CrhaReleaseConfig {
 export interface ListenConfig {
 	host: string;
 	port: number;
+	/** Omit the Secure attribute on session cookies for non-loopback hosts (trusted-LAN HTTP only). */
+	insecureCookies: boolean;
 }
 
 /**
@@ -171,7 +173,7 @@ export function parseConfig(text: string): Config {
 	rejectUnknown(raw, "", [...TOP_LEVEL_KEYS]);
 	const listen = table(raw, "listen");
 	const database = table(raw, "database");
-	rejectUnknown(listen, "listen.", ["host", "port"]);
+	rejectUnknown(listen, "listen.", ["host", "port", "insecure_cookies"]);
 	rejectUnknown(database, "database.", ["driver", "path", "url"]);
 	const library = parseLibraryConfig(table(raw, "library"));
 	const models = parseModelsConfig(table(raw, "models"));
@@ -191,11 +193,15 @@ export function parseConfig(text: string): Config {
 	if (typeof port !== "number" || !Number.isInteger(port) || port < 0 || port > 65535) {
 		throw new Error("listen.port must be an integer between 0 and 65535");
 	}
+	if (listen.insecure_cookies !== undefined && typeof listen.insecure_cookies !== "boolean") {
+		throw new Error("listen.insecure_cookies must be true or false");
+	}
 
 	return {
 		listen: {
 			host: str(listen, "host", "listen.host", "127.0.0.1"),
 			port,
+			insecureCookies: (listen.insecure_cookies as boolean | undefined) ?? false,
 		},
 		database: db,
 		library,

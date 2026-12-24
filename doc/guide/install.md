@@ -10,7 +10,7 @@ crhs runs on the server host; crha runs on each node that is not reached over SS
 | Standard shared libraries required by Node (e.g. `libatomic1` on minimal systems) | crhs tar with Node (`install.sh` verifies startup before installing) |
 | Node.js 24.7 or newer and npm | crhs tar without Node |
 | SQLite (built in) or PostgreSQL 14+ | Database ([choosing](operations.md#sqlite-and-postgresql)) |
-| A reverse proxy with TLS | Anything beyond a local test (crhs speaks plain HTTP) |
+| A reverse proxy with TLS | Anything beyond a local test (crhs speaks plain HTTP; see [LAN deployment without a public domain](#lan-deployment-without-a-public-domain) for private networks) |
 | Network from each node to crhs | crha nodes dial out to crhs, never the reverse |
 | SSH from crhs to each SSH node and jump hosts | SSH nodes only |
 
@@ -204,8 +204,110 @@ server {
 - Configure the proxy to **overwrite** the header set in **System settings → General → Real client IP
   header** (here `X-Forwarded-For`).
 - HTTPS with a hostname is required for Passkeys (matching **Passkeys → Relying party ID** and **Allowed
-  origins**) and for the session cookie outside localhost.
+  origins**) and for the session cookie outside localhost (unless `listen.insecure_cookies` is enabled for
+  a trusted LAN).
 - Set **System settings → General → Public URL** so returned links use the external address.
+
+### LAN deployment without a public domain
+
+On a trusted private network or VPN tunnel without a public domain, importing a private CA onto every user
+device is often impractical. The recommended layout keeps `crhs` on `127.0.0.1:8080` behind one reverse
+proxy with two listeners:
+
+- **HTTP** (for example port `80`) for the WebUI, API, MCP, and `crhu pty` guest connections.
+- **Self-signed HTTPS** (for example port `8443`) for `crha` nodes. `crha` rejects non-loopback `http://`
+  addresses, while a self-signed certificate with `tls_verify = "none"` remains safe because `crha`
+  authenticates `crhs` via the pinned server key inside Noise ([Transport security](security.md#transport-security)).
+
+Keeping both listeners behind the same proxy avoids exposing `crhs` directly and ensures the proxy
+consistently overwrites **Real client IP header** (`X-Forwarded-For`) for all traffic.
+
+1. Enable `insecure_cookies` in `/etc/crhs/crhs.toml` and restart `crhs` (otherwise browsers drop the
+   `Secure` session cookie on non-localhost HTTP origins):
+
+   ```toml
+   [listen]
+   host = "127.0.0.1"
+   port = 8080
+   insecure_cookies = true
+   ```
+
+2. Generate a self-signed certificate for the `crha` listener (for example on `/etc/nginx/crha-selfsigned.{crt,key}`):
+
+   ```sh
+   sudo openssl req -x509 -newkey ed25519 -nodes -days 3650 \
+     -subj "/CN=crhs-agent" \
+     -keyout /etc/nginx/crha-selfsigned.key \
+     -out /etc/nginx/crha-selfsigned.crt
+   ```
+
+3. Configure nginx with an HTTP server for the WebUI and a separate self-signed HTTPS server for `crha`:
+
+   ```nginx
+   map $http_upgrade $connection_upgrade {
+       default upgrade;
+       ''      close;
+   }
+
+   # WebUI, API, MCP, WebUI terminals, and crhu guest terminals (HTTP on trusted LAN)
+   server {
+       listen 80;
+       client_max_body_size 96m;
+
+       location / {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $connection_upgrade;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $remote_addr;
+           proxy_buffering off;
+           proxy_read_timeout 1h;
+           proxy_send_timeout 1h;
+       }
+   }
+
+   # crha node connections (self-signed HTTPS; nodes use tls_verify = "none")
+   server {
+       listen 8443 ssl;
+       ssl_certificate     /etc/nginx/crha-selfsigned.crt;
+       ssl_certificate_key /etc/nginx/crha-selfsigned.key;
+       client_max_body_size 96m;
+
+       location ^~ /agent {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection $connection_upgrade;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $remote_addr;
+           proxy_read_timeout 1h;
+           proxy_send_timeout 1h;
+       }
+   }
+   ```
+
+4. Set **System settings → General → Public URL** to the WebUI HTTP address (for example
+   `http://192.168.1.10`) so WebUI links, chat notifications, MCP links, and `crhu pty` invite URLs work.
+5. When enrolling a node with `crha enroll`, enter the self-signed HTTPS address (for example
+   `https://192.168.1.10:8443`) instead of the HTTP `public_url`, and set `tls_verify = "none"` (answer
+   **no** to checking the TLS certificate against system CAs).
+
+**Security trade-offs**
+
+- **WebUI and MCP traffic is plaintext on the LAN:** login passwords, session cookies, API tokens, session
+  transcripts, and WebUI terminal input/output are not TLS-encrypted between the user's device and the
+  reverse proxy. Use this setup only on a trusted private network or inside an encrypted tunnel (such as
+  WireGuard or Tailscale), and never expose it to the public internet.
+- **`crha` node traffic stays encrypted:** Noise authenticates `crhs` against its pinned key and encrypts
+  every control, file-transfer, and PTY frame regardless of the self-signed outer certificate.
+
+**Feature limitations**
+
+- **Passkeys (WebAuthn) are unavailable:** browsers require HTTPS with a domain name for WebAuthn. Use
+  `crhu sign` (SSH keys) or local `crha approve` windows to authorize privileged tasks.
+- **`crhu pty` uses `ws://`:** invite URLs use the `crh+guest+insecure://` scheme and `crhu` prints a
+  warning, while the inner Noise channel still encrypts and authenticates the terminal stream.
 
 ## Install crha
 

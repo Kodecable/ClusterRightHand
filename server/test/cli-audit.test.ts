@@ -22,7 +22,7 @@ const cli = cliDetail();
 
 function configFor(masterKeyFile: string): Config {
 	return {
-		listen: { host: "127.0.0.1", port: 18080 },
+		listen: { host: "127.0.0.1", port: 18080, insecureCookies: false },
 		database: { driver: "sqlite", path: ":memory:" },
 		masterKeyFile,
 		library: { backend: "local" },

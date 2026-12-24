@@ -398,6 +398,7 @@ async function runServer(
 	const drain = new RequestDrain();
 	const app = createApp(db, {
 		clientAddress: createClientAddress(() => settings.current().realIpHeader),
+		insecureCookies: config.listen.insecureCookies,
 		settings,
 		serverFingerprint: identity.fingerprint,
 		serverPublicKey: identity.keyPair.publicKey,
@@ -433,6 +434,11 @@ async function runServer(
 			fingerprint: identity.fingerprint,
 			signingKeys: signingKeys.describe(),
 		});
+		if (config.listen.insecureCookies) {
+			log.warn(
+				"listen.insecure_cookies is enabled: WebUI session cookies are sent without Secure; use only on a trusted LAN or tunnel",
+			);
+		}
 	}) as Server;
 	server.on("upgrade", (req, socket, head) => {
 		try {

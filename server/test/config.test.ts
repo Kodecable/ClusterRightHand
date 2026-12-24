@@ -4,7 +4,7 @@ import { parseConfig } from "../src/config.ts";
 describe("parseConfig", () => {
 	it("applies defaults", () => {
 		expect(parseConfig("")).toEqual({
-			listen: { host: "127.0.0.1", port: 8080 },
+			listen: { host: "127.0.0.1", port: 8080, insecureCookies: false },
 			database: { driver: "sqlite", path: "/var/lib/crhs/crhs.db" },
 			library: { backend: "local" },
 			models: { catalogDownload: true },
@@ -70,15 +70,16 @@ describe("parseConfig", () => {
 
 	it("reads the listen address and the database settings", () => {
 		const config = parseConfig(
-			'[listen]\nhost = "0.0.0.0"\nport = 9000\n[database]\ndriver = "postgres"\nurl = "postgres://localhost/crh"\n',
+			'[listen]\nhost = "0.0.0.0"\nport = 9000\ninsecure_cookies = true\n[database]\ndriver = "postgres"\nurl = "postgres://localhost/crh"\n',
 		);
-		expect(config.listen).toEqual({ host: "0.0.0.0", port: 9000 });
+		expect(config.listen).toEqual({ host: "0.0.0.0", port: 9000, insecureCookies: true });
 		expect(config.database).toEqual({ driver: "postgres", url: "postgres://localhost/crh" });
 	});
 
-	it("rejects unknown drivers and bad ports", () => {
+	it("rejects unknown drivers, bad ports and non-boolean insecure_cookies", () => {
 		expect(() => parseConfig('[database]\ndriver = "mysql"\n')).toThrow(/database.driver/);
 		expect(() => parseConfig("[listen]\nport = 70000\n")).toThrow(/listen.port/);
+		expect(() => parseConfig('[listen]\ninsecure_cookies = "yes"\n')).toThrow(/listen\.insecure_cookies/);
 		expect(() => parseConfig('[database]\ndriver = "postgres"\n')).toThrow(/database.url/);
 	});
 

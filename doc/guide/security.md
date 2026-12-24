@@ -39,7 +39,9 @@ Not protected against:
 - **Passwords** (Argon2id with bounded concurrency) are the only sign-in method. Failed logins are
   rate-limited per address and per address+username (10 failures in 15 minutes), protected by an
   invisible proof-of-work check by default ([System settings](reference/crhs-config.md#system-settings)).
-- **WebUI sessions** use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` outside localhost) lasting
+- **WebUI sessions** use an `HttpOnly`, `SameSite=Strict` cookie (`Secure` outside localhost, unless
+  `listen.insecure_cookies = true` is explicitly set in `crhs.toml` for a trusted LAN; see
+  [LAN deployment without a public domain](install.md#lan-deployment-without-a-public-domain)) lasting
   seven days and auto-renewing when ≤ 3 days remain. Changing your password signs out other sessions and
   closes their terminal attachments (with an option to revoke API tokens).
 - **API tokens** authenticate MCP clients under the owner's node access and the token's own rules (Ask or
